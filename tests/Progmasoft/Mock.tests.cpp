@@ -19,15 +19,19 @@
 namespace
 {
     using Catch::Matchers::ContainsSubstring;
+    using Catch::Matchers::EndsWith;
     using Catch::Matchers::StartsWith;
     using FixtureClient::ExitCode;
     using FixtureClient::RunFixture;
     using FixtureClient::Scratch;
+    using Progmasoft::Catch3::AllOf;
     using Progmasoft::Catch3::Any;
+    using Progmasoft::Catch3::AnyOf;
     using Progmasoft::Catch3::MockFunction;
     using Progmasoft::Catch3::MockStrictness;
     using Progmasoft::Catch3::NaggyMock;
     using Progmasoft::Catch3::NiceMock;
+    using Progmasoft::Catch3::Not;
     using Progmasoft::Catch3::StrictMock;
     using Progmasoft::Catch3::ScopedSeam;
     using Progmasoft::Catch3::Sequence;
@@ -469,6 +473,11 @@ TEST_CASE("Failures of mocks fail the test case that owns them",
     CHECK_THAT(message("fixture mock nice unexpected arguments"),
                ContainsSubstring("unexpected call: Next(5), expected\n"
                                  "  Next(1)"));
+    CHECK_THAT(
+        message("fixture mock combined matcher unexpected call"),
+        ContainsSubstring(
+            "unexpected call: Get(\"ab\"), expected\n"
+            "  Get(( starts with: \"a\" and not ( \"ab\" or \"ac\" ) ))"));
 
     const auto leaving = message("fixture mock left by a failure");
     CHECK_THAT(leaving, ContainsSubstring("the test's own failure"));
@@ -590,4 +599,85 @@ TEST_CASE("Nice, naggy and strict mocks report as they should",
     CHECK_THAT(text,
                ContainsSubstring("uninteresting call: Next(3), nothing was "
                                  "expected of this mock"));
+}
+
+TEST_CASE("AllOf, AnyOf and Not own their parts and compose",
+          "[progmasoft][mock]")
+{
+    MockStore store;
+    // Temporary Catch matchers, values, Where, and nested combinators survive
+    // after the expectation statement finishes.
+    CATCH3_EXPECT_CALL(store.GetMock)(
+        AllOf(StartsWith("a"), EndsWith("z"), Not(ContainsSubstring("x"))))
+        .Times(2)
+        .Returns(1);
+    CATCH3_EXPECT_CALL(store.GetMock)(AnyOf("guest", "anon", StartsWith("sys")))
+        .Times(3)
+        .Returns(2);
+    CATCH3_EXPECT_CALL(store.GetMock)(Not(AnyOf("blocked", "banned")))
+        .Returns(3);
+
+    CHECK(store.Get("abz") == 1);
+    CHECK(store.Get("az") == 1);
+    CHECK(store.Get("guest") == 2);
+    CHECK(store.Get("anon") == 2);
+    CHECK(store.Get("system") == 2);
+    CHECK(store.Get("other") == 3);
+}
+
+TEST_CASE("Combined matchers short-circuit and work with lvalues and defaults",
+          "[progmasoft][mock]")
+{
+    CATCH3_MOCK_FUNCTION(check, int(int));
+    int rightEvaluations = 0;
+    auto neverReached = Where(
+        [&rightEvaluations](int) {
+            ++rightEvaluations;
+            return true;
+        },
+        "counted");
+    const auto positive = Where(
+        [](int value) {
+            return value > 0;
+        },
+        "positive");
+    const auto small = Where(
+        [](int value) {
+            return value < 10;
+        },
+        "small");
+    const auto negative = Where(
+        [](int value) {
+            return value < 0;
+        },
+        "negative");
+
+    CATCH3_ON_CALL(check)(AnyOf(0, -1)).Returns(99);
+    CATCH3_EXPECT_CALL(check)(AllOf(positive, small)).Returns(1);
+    CATCH3_EXPECT_CALL(check)(AllOf(positive, negative, neverReached))
+        .AnyTimes()
+        .Returns(2);
+    CATCH3_EXPECT_CALL(check)(Not(positive)).Times(2);
+    CATCH3_EXPECT_CALL(check)(AnyOf(100, neverReached)).Returns(3);
+
+    CHECK(check(5) == 1);
+    // Short-circuits on `positive` returning false for -1 and 0; falls through
+    // to Not(positive) and uses the CATCH3_ON_CALL default.
+    CHECK(check(-1) == 99);
+    CHECK(check(0) == 99);
+    // Short-circuits on `negative` in AllOf and on 100 in AnyOf.
+    CHECK(check(100) == 3);
+    CHECK(rightEvaluations == 0);
+}
+
+TEST_CASE("Combined matchers work with single parts, double negation and C strings",
+          "[progmasoft][mock]")
+{
+    CATCH3_MOCK_FUNCTION(label, int(const char *));
+    CATCH3_EXPECT_CALL(label)(AllOf(Not(nullptr), Not(Not("ok")))).Returns(1);
+    CATCH3_EXPECT_CALL(label)(AnyOf(nullptr)).Returns(2);
+
+    const std::string ok = "ok";
+    CHECK(label(ok.c_str()) == 1);
+    CHECK(label(nullptr) == 2);
 }

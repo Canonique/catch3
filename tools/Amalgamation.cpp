@@ -68,9 +68,11 @@ namespace Progmasoft::Catch3::Tools
         constexpr std::string_view kComparisons
             = "Progmasoft/Catch3/Comparisons.hpp";
 
-        /// The mocks, and the actions Mock.hpp includes at its end, which
-        /// include it back: each is put in place of its include once.
+        /// The mocks, the argument matchers, and the actions Mock.hpp
+        /// includes: each is put in place of its include once.
         constexpr std::string_view kMock = "Progmasoft/Catch3/Mock.hpp";
+        constexpr std::string_view kMockMatchers
+            = "Progmasoft/Catch3/MockMatchers.hpp";
         constexpr std::string_view kMockActions
             = "Progmasoft/Catch3/MockActions.hpp";
 
@@ -366,7 +368,8 @@ namespace Progmasoft::Catch3::Tools
                 if (upstream.count("src/" + include->Name) != 0
                     || include->Name == kUserConfig
                     || include->Name == kComparisons
-                    || include->Name == kMock || include->Name == kMockActions)
+                    || include->Name == kMock || include->Name == kMockMatchers
+                    || include->Name == kMockActions)
                 {
                     return include->Name;
                 }

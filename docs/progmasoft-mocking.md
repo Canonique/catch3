@@ -73,11 +73,24 @@ accepts any arguments; otherwise each parameter takes one of these:
 | a Catch matcher, such as `StartsWith("a")` | what the matcher accepts |
 | `Any` | anything |
 | `Where(predicate, "description")` | what the predicate accepts |
+| `AllOf(matchers...)` | what every listed matcher, value, `Where`, or nested combinator accepts |
+| `AnyOf(matchers...)` | what at least one listed matcher, value, `Where`, or nested combinator accepts |
+| `Not(matcher)` | what the inner matcher, value, `Where`, or nested combinator does not accept |
 
-A composition such as `StartsWith("a") && EndsWith("z")` refers to temporaries
-that are gone when the mock is called, and Catch's vector matchers, such as
-`Equals(vector)`, refer to their vector. Neither compiles here; put them in a
-`Where`. A matcher of your own has to hold what it compares with.
+Catch's own operator compositions such as `StartsWith("a") && EndsWith("z")`
+refer to temporaries that are gone when the mock is called, so they do not
+compile here; write `AllOf(StartsWith("a"), EndsWith("z"))`, `AnyOf(...)`,
+and `Not(...)` instead, which own their parts by value and compose freely:
+
+```cpp
+CATCH3_EXPECT_CALL(store.GetMock)(
+    AllOf(StartsWith("a"), Not(ContainsSubstring("tmp")))).Returns(1);
+CATCH3_ON_CALL(store.GetMock)(AnyOf("guest", "anon")).Returns(0);
+```
+
+Catch's vector matchers, such as `Equals(vector)`, refer to their vector and
+still do not compile here; put them in a `Where`. A matcher of your own has
+to hold what it compares with.
 
 The result of `CATCH3_EXPECT_CALL` takes these, in any order:
 

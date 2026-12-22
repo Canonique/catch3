@@ -6,9 +6,7 @@
 
 #include <Progmasoft/Catch3/Internal/Enforce.hpp>
 #include <Progmasoft/Catch3/Internal/SourceLineInfo.hpp>
-#include <Progmasoft/Catch3/Matchers/Matchers.hpp>
-#include <Progmasoft/Catch3/Matchers/Templated.hpp>
-#include <Progmasoft/Catch3/Matchers/Vector.hpp>
+#include <Progmasoft/Catch3/MockMatchers.hpp>
 #include <Progmasoft/Catch3/ToString.hpp>
 #include <cstddef>
 #include <cstdlib>
@@ -173,231 +171,6 @@ namespace Progmasoft::Catch3
         /// The type of a parameter of a mocked method.
         template<std::size_t Index, typename Signature>
         using MockArgument = typename MockArgumentOf<Index, Signature>::Type;
-
-        template<typename T>
-        struct IsComposedMatcher: std::false_type
-        {
-        };
-        template<typename T>
-        struct IsComposedMatcher<Catch::Matchers::Detail::MatchAllOf<T>>
-            : std::true_type
-        {
-        };
-        template<typename T>
-        struct IsComposedMatcher<Catch::Matchers::Detail::MatchAnyOf<T>>
-            : std::true_type
-        {
-        };
-        template<typename T>
-        struct IsComposedMatcher<Catch::Matchers::Detail::MatchNotOf<T>>
-            : std::true_type
-        {
-        };
-        template<typename... Ts>
-        struct IsComposedMatcher<
-            Catch::Matchers::Detail::MatchAllOfGeneric<Ts...>>: std::true_type
-        {
-        };
-        template<typename... Ts>
-        struct IsComposedMatcher<
-            Catch::Matchers::Detail::MatchAnyOfGeneric<Ts...>>: std::true_type
-        {
-        };
-        template<typename T>
-        struct IsComposedMatcher<Catch::Matchers::Detail::MatchNotOfGeneric<T>>
-            : std::true_type
-        {
-        };
-
-        /// Catch's vector matchers refer to what they compare with.
-        template<typename T>
-        struct HoldsReference: std::false_type
-        {
-        };
-        template<typename T, typename Alloc>
-        struct HoldsReference<
-            Catch::Matchers::VectorContainsElementMatcher<T, Alloc>>
-            : std::true_type
-        {
-        };
-        template<typename T, typename AllocComp, typename AllocMatch>
-        struct HoldsReference<
-            Catch::Matchers::ContainsMatcher<T, AllocComp, AllocMatch>>
-            : std::true_type
-        {
-        };
-        template<typename T, typename AllocComp, typename AllocMatch>
-        struct HoldsReference<
-            Catch::Matchers::EqualsMatcher<T, AllocComp, AllocMatch>>
-            : std::true_type
-        {
-        };
-        template<typename T, typename AllocComp, typename AllocMatch>
-        struct HoldsReference<
-            Catch::Matchers::ApproxMatcher<T, AllocComp, AllocMatch>>
-            : std::true_type
-        {
-        };
-        template<typename T, typename AllocComp, typename AllocMatch>
-        struct HoldsReference<
-            Catch::Matchers::UnorderedEqualsMatcher<T, AllocComp, AllocMatch>>
-            : std::true_type
-        {
-        };
-
-        /// Whether two integers have the same value, whatever their types.
-        template<typename Left, typename Right>
-        [[nodiscard]] constexpr bool
-        SameInteger(Left left, Right right) noexcept
-        {
-            if constexpr (std::is_signed_v<Left> == std::is_signed_v<Right>)
-            {
-                return left == right;
-            }
-            else if constexpr (std::is_signed_v<Left>)
-            {
-                return left >= 0
-                       && static_cast<std::make_unsigned_t<Left>>(left)
-                              == right;
-            }
-            else
-            {
-                return right >= 0
-                       && left
-                              == static_cast<std::make_unsigned_t<Right>>(
-                                  right);
-            }
-        }
-
-        /// How one argument of a call is judged.
-        template<typename Argument>
-        struct ArgumentMatcher final
-        {
-            std::function<bool(const Argument &)> Test;
-            std::string Description;
-        };
-    } // namespace Detail
-
-    /// Accepts any value of an argument.
-    struct AnyArgument final
-    {};
-    inline constexpr AnyArgument Any{};
-
-    /// Accepts the values `predicate` accepts; `description` names it in
-    /// reports.
-    template<typename Predicate>
-    struct WhereArgument final
-    {
-        Predicate Test;
-        std::string Description;
-    };
-
-    template<typename Predicate>
-    [[nodiscard]] WhereArgument<std::decay_t<Predicate>>
-    Where(Predicate &&predicate, std::string description)
-    {
-        return { std::forward<Predicate>(predicate), std::move(description) };
-    }
-
-    namespace Detail
-    {
-        template<typename Argument, typename Expected>
-        [[nodiscard]] ArgumentMatcher<Argument>
-        MakeArgumentMatcher(Expected &&expected)
-        {
-            using Stored = std::decay_t<Expected>;
-            if constexpr (std::is_same_v<Stored, AnyArgument>)
-            {
-                return { [](const Argument &) {
-                            return true;
-                        },
-                         "any" };
-            }
-            else if constexpr (std::is_base_of_v<
-                                   Catch::Matchers::MatcherUntypedBase,
-                                   Stored>)
-            {
-                static_assert(!IsComposedMatcher<Stored>::value,
-                              "A composed matcher refers to temporaries that "
-                              "are gone when the mock is called; use Where.");
-                static_assert(!HoldsReference<Stored>::value,
-                              "A vector matcher refers to its vector, which "
-                              "can be gone when the mock is called; use "
-                              "Where.");
-                auto matcher = std::make_shared<Stored>(
-                    std::forward<Expected>(expected));
-                auto description = matcher->toString();
-                return { [matcher](const Argument &value) {
-                            return matcher->match(value);
-                        },
-                         std::move(description) };
-            }
-            else if constexpr (!std::is_null_pointer_v<Stored>
-                               && std::is_constructible_v<std::string, Stored>
-                               && std::is_constructible_v<std::string,
-                                                          Argument>)
-            {
-                // Strings are compared by value, also as `const char *`.
-                if constexpr (std::is_pointer_v<Stored>)
-                {
-                    if (expected == nullptr)
-                    {
-                        return { []([[maybe_unused]] const Argument &value) {
-                                    if constexpr (std::is_pointer_v<Argument>)
-                                    {
-                                        return value == nullptr;
-                                    }
-                                    else
-                                    {
-                                        return false;
-                                    }
-                                },
-                                 "nullptr" };
-                    }
-                }
-                std::string text{ std::forward<Expected>(expected) };
-                auto description = Catch::Detail::stringify(text);
-                return { [text = std::move(text)](const Argument &value) {
-                            if constexpr (std::is_pointer_v<Argument>)
-                            {
-                                return value != nullptr && text == value;
-                            }
-                            else
-                            {
-                                return text == value;
-                            }
-                        },
-                         std::move(description) };
-            }
-            else if constexpr (std::is_integral_v<Argument>
-                               && std::is_integral_v<Stored>
-                               && !std::is_same_v<Argument, bool>
-                               && !std::is_same_v<Stored, bool>)
-            {
-                // A literal is an int, whatever the type of the parameter.
-                const Stored value = expected;
-                return { [value](const Argument &argument) {
-                            return SameInteger(argument, value);
-                        },
-                         Catch::Detail::stringify(value) };
-            }
-            else
-            {
-                auto description = Catch::Detail::stringify(expected);
-                return { [value = std::forward<Expected>(expected)](
-                             const Argument &argument) {
-                            return argument == value;
-                        },
-                         std::move(description) };
-            }
-        }
-
-        template<typename Argument, typename Predicate>
-        [[nodiscard]] ArgumentMatcher<Argument>
-        MakeArgumentMatcher(WhereArgument<Predicate> where)
-        {
-            return { std::move(where.Test), std::move(where.Description) };
-        }
     } // namespace Detail
 
     /// Calls that have to come in the order their expectations were declared
@@ -1442,14 +1215,16 @@ namespace Progmasoft::Catch3
     }
 
 /// Expects a call of `mock`, a `MockFunction`, and takes what its arguments
-/// have to match: values, Catch matchers, `Any` or `Where`, or nothing to
-/// accept any. Failures of the expectation point at this line.
+/// have to match: values, Catch matchers, `Any`, `Where`, `AllOf`, `AnyOf` or
+/// `Not`, or nothing to accept any. Failures of the expectation point at this
+/// line.
 #define CATCH3_EXPECT_CALL(mock) (mock).Expect(CATCH_INTERNAL_LINEINFO)
 
 /// Sets the default action of `mock`, a `MockFunction`, for calls whose
 /// arguments match what follows, as `CATCH3_EXPECT_CALL` does: values, Catch
-/// matchers, `Any` or `Where`, or nothing to accept any. It takes `Returns`,
-/// `Does` or `Throws`, expects nothing and is never verified.
+/// matchers, `Any`, `Where`, `AllOf`, `AnyOf` or `Not`, or nothing to accept
+/// any. It takes `Returns`, `Does` or `Throws`, expects nothing and is never
+/// verified.
 #define CATCH3_ON_CALL(mock) (mock).OnCall()
 
 // The actions to compose come with the mocks.
