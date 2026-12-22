@@ -88,6 +88,7 @@ progmasoft_property_tests = executable(
     'Progmasoft/RunnerCoverage.tests.cpp',
     'Progmasoft/RunnerOutput.tests.cpp',
     'Progmasoft/Snapshot.tests.cpp',
+    'Progmasoft/Fixture.tests.cpp',
     'Progmasoft/IsolatedFilesystem.tests.cpp',
     'Progmasoft/VirtualClock.tests.cpp',
     'Progmasoft/Death.tests.cpp',

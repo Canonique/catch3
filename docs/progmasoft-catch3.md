@@ -220,6 +220,57 @@ CHECK(fs.ReadFile("config/app.ini") == "mode=test\n");
   isolated across parallel worker processes of the Catch3 runner and runs
   sequentially under `--in-process`.
 
+## Fixture lifecycle extensions
+
+`<Progmasoft/Catch3/Fixture.hpp>` extends Catch2's constructor/destructor
+fixtures with explicit setup/teardown phases and deterministic LIFO resource
+management that also run when a test fails, skips, or is retried.
+
+```cpp
+using Progmasoft::Catch3::IsolatedFilesystem;
+using Progmasoft::Catch3::LifecycleFixture;
+
+class WorkspaceFixture : public LifecycleFixture
+{
+public:
+    void SetUp()
+    {
+        workspace = &Own<IsolatedFilesystem>("work-");
+        OnTeardown([this] { /* runs before workspace is removed */ });
+    }
+
+    void TearDown()
+    {
+        if (TestFailed() && workspace != nullptr)
+        {
+            workspace->Keep();
+        }
+    }
+
+    IsolatedFilesystem *workspace = nullptr;
+};
+
+CATCH3_FIXTURE_TEST_CASE(WorkspaceFixture, "Runs with explicit lifecycle")
+{
+    workspace->WriteFile("data.txt", "ok");
+    CHECK(workspace->ReadFile("data.txt") == "ok");
+}
+```
+
+- `ResourceScope` can be used directly inside any `TEST_CASE` as well as
+  through `LifecycleFixture`: `Own<T>(args...)`, `OwnWithDeleter(value, fn)`,
+  and `OnTeardown(fn)` release every registered resource and callback in strict
+  reverse (LIFO) order, continuing through remaining steps even if one throws.
+- `CATCH3_FIXTURE_TEST_CASE(FixtureClass, ...)` runs `SetUp()`, the test body,
+  `TearDown()`, and LIFO cleanup fresh for each section. If `SetUp()` fails
+  partway through, `TearDown()` is skipped while every resource acquired before
+  the failure is still released in LIFO order.
+- `CATCH3_PERSISTENT_FIXTURE_TEST_CASE(FixtureClass, ...)` runs `SetUp()` once
+  across all `SECTION`s, wraps each section with `BeforeSection()` and
+  `AfterSection()`, and runs `TearDown()` plus LIFO cleanup once after all
+  sections finish. `TestFailed()` and `AttemptCount()` expose the run state to
+  hooks.
+
 ## Structured results and XML
 
 `<Progmasoft/Catch3/Results.hpp>` defines the model the runner's reports are
