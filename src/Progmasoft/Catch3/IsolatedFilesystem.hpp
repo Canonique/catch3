@@ -405,17 +405,10 @@ namespace Progmasoft::Catch3
 
             WorkingDirectoryScope(const IsolatedFilesystem &filesystem,
                                   const std::filesystem::path &relativeSubdir)
-                : current_(filesystem.Path(relativeSubdir))
+                : previous_(CurrentWorkingDirectory())
+                , current_(filesystem.Path(relativeSubdir))
             {
                 std::error_code error;
-                previous_ = std::filesystem::current_path(error);
-                if (error)
-                {
-                    throw std::runtime_error(
-                        "IsolatedFilesystem::WorkingDirectoryScope: could not "
-                        "read current working directory: "
-                        + error.message());
-                }
                 std::filesystem::current_path(current_, error);
                 if (error)
                 {
@@ -453,6 +446,21 @@ namespace Progmasoft::Catch3
             }
 
         private:
+            static std::filesystem::path
+            CurrentWorkingDirectory()
+            {
+                std::error_code error;
+                const auto directory = std::filesystem::current_path(error);
+                if (error)
+                {
+                    throw std::runtime_error(
+                        "IsolatedFilesystem::WorkingDirectoryScope: could not "
+                        "read current working directory: "
+                        + error.message());
+                }
+                return directory;
+            }
+
             std::filesystem::path previous_;
             std::filesystem::path current_;
             bool active_ = false;
@@ -461,10 +469,8 @@ namespace Progmasoft::Catch3
     private:
         IsolatedFilesystem(const std::filesystem::path &parent,
                            std::string_view prefix)
-        {
-            ValidatePrefix(prefix);
-            root_ = CreateUniqueRoot(parent, prefix);
-        }
+            : root_(CreateUniqueRoot(parent, prefix))
+        {}
 
         static std::filesystem::path
         DefaultParentDirectory()
@@ -508,6 +514,7 @@ namespace Progmasoft::Catch3
         CreateUniqueRoot(const std::filesystem::path &parent,
                          std::string_view prefix)
         {
+            ValidatePrefix(prefix);
             if (parent.empty())
             {
                 throw std::invalid_argument(
