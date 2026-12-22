@@ -187,6 +187,39 @@ thread; any thread may read `now()`. Tests that use it in parallel worker
 processes of the Catch3 runner are independent, but two tests of one process
 must not use it at the same time (`--in-process` runs them one after another).
 
+## Isolated filesystem
+
+`<Progmasoft/Catch3/IsolatedFilesystem.hpp>` provides `IsolatedFilesystem`, a
+fresh temporary directory created for one test and removed automatically when
+it goes out of scope. Every operation takes paths relative to `Root()` and
+rejects absolute paths, `..` traversal, and symbolic links that escape the
+sandbox.
+
+```cpp
+using Progmasoft::Catch3::IsolatedFilesystem;
+
+IsolatedFilesystem fs;
+fs.WriteFile("config/app.ini", "mode=test\n");
+CHECK(fs.ReadFile("config/app.ini") == "mode=test\n");
+```
+
+- `IsolatedFilesystem(prefix)` allocates a unique directory under
+  `std::filesystem::temp_directory_path()` (which the Catch3 runner already
+  points at the test's own temporary directory). `IsolatedFilesystem::Under`
+  creates one under an explicit parent directory.
+- `WriteFile`, `WriteBytes`, `AppendFile`, `ReadFile`, `ReadBytes`,
+  `CreateDirectory`, `CopyIn`, `Remove`, `Exists`, `IsFile`, `IsDirectory`,
+  `FileSize`, `List`, and `ListRecursive` operate strictly inside `Root()` in
+  binary mode and return deterministic sorted listings.
+- On destruction, read-only files created inside the sandbox are made writable
+  before removal so cleanup succeeds across platforms. Call `Keep()` to leave
+  the directory on disk for post-mortem inspection.
+- `IsolatedFilesystem::WorkingDirectoryScope` switches the process working
+  directory to `Root()` or a subdirectory and restores the previous working
+  directory on scope exit. Because the working directory is process-wide, it is
+  isolated across parallel worker processes of the Catch3 runner and runs
+  sequentially under `--in-process`.
+
 ## Structured results and XML
 
 `<Progmasoft/Catch3/Results.hpp>` defines the model the runner's reports are
