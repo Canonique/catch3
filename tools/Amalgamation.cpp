@@ -72,7 +72,7 @@ namespace Progmasoft::Catch3::Tools
         /// includes: each is put in place of its include once.
         constexpr std::string_view kMock = "Progmasoft/Catch3/Mock.hpp";
         constexpr std::string_view kMockMatchers
-            = "Progmasoft/Catch3/MockMatchers.hpp";
+            = "Canonique/Catch3/MockMatchers.hpp";
         constexpr std::string_view kMockActions
             = "Progmasoft/Catch3/MockActions.hpp";
 
@@ -126,7 +126,8 @@ namespace Progmasoft::Catch3::Tools
             return line.substr(0, end);
         }
 
-        /// A runner's include: `<Progmasoft/...>` or, inside one directory,
+        /// A runner's include: `<Progmasoft/...>`, `<Canonique/...>` or, inside
+        /// one directory,
         /// `"Name.hpp"`.
         [[nodiscard]] std::optional<IncludedFile>
         ParseRunnerInclude(std::string_view line)
@@ -136,10 +137,12 @@ namespace Progmasoft::Catch3::Tools
             {
                 return std::nullopt;
             }
-            const bool found = include->Angled
-                                   ? StartsWith(include->Name, "Progmasoft/")
-                                   : EndsWith(include->Name, ".hpp")
-                                         && Consists(include->Name, "/.");
+            const bool found
+                = include->Angled
+                      ? StartsWith(include->Name, "Progmasoft/")
+                            || StartsWith(include->Name, "Canonique/")
+                      : EndsWith(include->Name, ".hpp")
+                            && Consists(include->Name, "/.");
             return found ? include : std::nullopt;
         }
 
@@ -361,7 +364,8 @@ namespace Progmasoft::Catch3::Tools
             {
                 const auto include = ParseInclude(line);
                 if (!include || !include->Angled
-                    || !StartsWith(include->Name, "Progmasoft/Catch3/"))
+                    || !(StartsWith(include->Name, "Progmasoft/Catch3/")
+                         || StartsWith(include->Name, "Canonique/Catch3/")))
                 {
                     return std::nullopt;
                 }
@@ -541,7 +545,8 @@ namespace Progmasoft::Catch3::Tools
                 return std::nullopt;
             }
             const auto name = line.substr(open + 1, close - open - 1);
-            if (StartsWith(name, "Progmasoft/"))
+            if (StartsWith(name, "Progmasoft/")
+                || StartsWith(name, "Canonique/"))
             {
                 return std::nullopt;
             }

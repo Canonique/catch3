@@ -11763,17 +11763,18 @@ namespace Catch {
 // Copyright (c) 2026 Progmasoft.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-
 // Copyright (c) 2026 Progmasoft.
+// Copyright (c) 2026 Canonique.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
+#include <string_view>
 
 // Owning argument matchers and combinators for `CATCH3_EXPECT_CALL` and
 // `CATCH3_ON_CALL`: `Any`, `Where`, `AllOf`, `AnyOf` and `Not`. Each owns
 // its parts by value so temporary Catch matchers and values stay alive until
 // the mock is called.
 
-namespace Progmasoft::Catch3
+namespace Canonique::Catch3
 {
     /// Accepts any value of an argument.
     struct AnyArgument final
@@ -11796,6 +11797,52 @@ namespace Progmasoft::Catch3
         return { std::forward<Predicate>(predicate), std::move(description) };
     }
 
+    namespace Detail
+    {
+        /// A C string in a combinator. The combinator may outlive the
+        /// characters, so they are copied; the pointer is kept for arguments
+        /// that are pointers but no strings, and null stays null.
+        struct OwnedCString final
+        {
+            explicit OwnedCString(const char *text)
+                : Pointer(text)
+            {
+                if (text != nullptr)
+                {
+                    Text.emplace(text);
+                }
+            }
+
+            const char *Pointer;
+            std::optional<std::string> Text;
+        };
+
+        /// What a combinator keeps of a part: text by value, all else as it
+        /// is.
+        template<typename Part>
+        struct OwnedPart
+        {
+            using Type = Part;
+        };
+        template<>
+        struct OwnedPart<const char *>
+        {
+            using Type = OwnedCString;
+        };
+        template<>
+        struct OwnedPart<char *>
+        {
+            using Type = OwnedCString;
+        };
+        template<>
+        struct OwnedPart<std::string_view>
+        {
+            using Type = std::string;
+        };
+        template<typename Part>
+        using OwnedPartT = typename OwnedPart<std::decay_t<Part>>::Type;
+    } // namespace Detail
+
     /// Accepts a value when every sub-matcher accepts it. Owns its parts, so
     /// temporary Catch matchers, values, `Where`, and nested combinators stay
     /// alive when the mock is called.
@@ -11808,13 +11855,13 @@ namespace Progmasoft::Catch3
     /// Combines argument matchers so all of them must accept the call's
     /// argument, owning every part by value.
     template<typename... Parts>
-    [[nodiscard]] AllOfArgument<std::decay_t<Parts>...>
+    [[nodiscard]] AllOfArgument<Detail::OwnedPartT<Parts>...>
     AllOf(Parts &&...parts)
     {
         static_assert(sizeof...(Parts) > 0,
                       "AllOf requires at least one argument matcher.");
-        return { std::tuple<std::decay_t<Parts>...>{
-            std::forward<Parts>(parts)... } };
+        return { std::tuple<Detail::OwnedPartT<Parts>...>{
+            Detail::OwnedPartT<Parts>(std::forward<Parts>(parts))... } };
     }
 
     /// Accepts a value when at least one sub-matcher accepts it. Owns its
@@ -11829,13 +11876,13 @@ namespace Progmasoft::Catch3
     /// Combines argument matchers so at least one of them must accept the
     /// call's argument, owning every part by value.
     template<typename... Parts>
-    [[nodiscard]] AnyOfArgument<std::decay_t<Parts>...>
+    [[nodiscard]] AnyOfArgument<Detail::OwnedPartT<Parts>...>
     AnyOf(Parts &&...parts)
     {
         static_assert(sizeof...(Parts) > 0,
                       "AnyOf requires at least one argument matcher.");
-        return { std::tuple<std::decay_t<Parts>...>{
-            std::forward<Parts>(parts)... } };
+        return { std::tuple<Detail::OwnedPartT<Parts>...>{
+            Detail::OwnedPartT<Parts>(std::forward<Parts>(parts))... } };
     }
 
     /// Accepts a value when `Inner` does not accept it. Owns `Inner`, so a
@@ -11849,10 +11896,10 @@ namespace Progmasoft::Catch3
 
     /// Negates an argument matcher, owning it by value.
     template<typename Part>
-    [[nodiscard]] NotArgument<std::decay_t<Part>>
+    [[nodiscard]] NotArgument<Detail::OwnedPartT<Part>>
     Not(Part &&part)
     {
-        return { std::forward<Part>(part) };
+        return { Detail::OwnedPartT<Part>(std::forward<Part>(part)) };
     }
 
     namespace Detail
@@ -12097,6 +12144,17 @@ namespace Progmasoft::Catch3
                              std::move(expected.Description) };
                 }
             }
+            else if constexpr (std::is_same_v<Stored, OwnedCString>)
+            {
+                if constexpr (std::is_constructible_v<std::string, Argument>)
+                {
+                    if (expected.Text)
+                    {
+                        return MakeArgumentMatcher<Argument>(*expected.Text);
+                    }
+                }
+                return MakeArgumentMatcher<Argument>(expected.Pointer);
+            }
             else if constexpr (IsAllOfArgument<Stored>::value)
             {
                 return MakeAllOfMatcher<Argument>(
@@ -12198,12 +12256,19 @@ namespace Progmasoft::Catch3
             }
         }
     } // namespace Detail
-} // namespace Progmasoft::Catch3
+} // namespace Canonique::Catch3
 #include <cstdlib>
 #include <mutex>
 
 namespace Progmasoft::Catch3
 {
+    // The argument matchers this header has had since before Catch3 became
+    // Canonique's. The newer ones, AllOf, AnyOf and Not, have no name here.
+    using Canonique::Catch3::Any;
+    using Canonique::Catch3::AnyArgument;
+    using Canonique::Catch3::Where;
+    using Canonique::Catch3::WhereArgument;
+
     template<typename Signature>
     class MockExpectation;
     template<typename Signature>
@@ -12223,6 +12288,9 @@ namespace Progmasoft::Catch3
 
     namespace Detail
     {
+        using Canonique::Catch3::Detail::ArgumentMatcher;
+        using Canonique::Catch3::Detail::MakeArgumentMatcher;
+
         inline constexpr std::size_t kUnlimitedCalls
             = std::numeric_limits<std::size_t>::max();
 

@@ -80,9 +80,15 @@ accepts any arguments; otherwise each parameter takes one of these:
 Catch's own operator compositions such as `StartsWith("a") && EndsWith("z")`
 refer to temporaries that are gone when the mock is called, so they do not
 compile here; write `AllOf(StartsWith("a"), EndsWith("z"))`, `AnyOf(...)`,
-and `Not(...)` instead, which own their parts by value and compose freely:
+and `Not(...)` instead, which own their parts by value, the characters of a C
+string or a `std::string_view` included, and compose freely. As new parts of
+Catch3 they are in the namespace `Canonique::Catch3`:
 
 ```cpp
+using Canonique::Catch3::AllOf;
+using Canonique::Catch3::AnyOf;
+using Canonique::Catch3::Not;
+
 CATCH3_EXPECT_CALL(store.GetMock)(
     AllOf(StartsWith("a"), Not(ContainsSubstring("tmp")))).Returns(1);
 CATCH3_ON_CALL(store.GetMock)(AnyOf("guest", "anon")).Returns(0);

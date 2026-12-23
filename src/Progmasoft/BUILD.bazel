@@ -87,7 +87,10 @@ cc_library(
         ],
         exclude = ["Catch3/Internal/Main.cpp"],
     ),
-    hdrs = glob(["**/*.hpp"]) + [":Catch3/UserConfig.hpp"],
+    hdrs = glob(["**/*.hpp"]) + [
+        ":Catch3/UserConfig.hpp",
+        "//src/Canonique:headers",
+    ],
     copts = CPP17,
     linkstatic = True,
     strip_include_prefix = "/src",

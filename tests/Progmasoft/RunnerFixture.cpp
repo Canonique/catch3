@@ -301,10 +301,10 @@ TEST_CASE("fixture mock call after retirement", "[fixture][mock]")
 TEST_CASE("fixture mock combined matcher unexpected call", "[fixture][mock]")
 {
     Progmasoft::Catch3::MockFunction<int(std::string)> get{ "Get" };
-    CATCH3_EXPECT_CALL(get)(Progmasoft::Catch3::AllOf(
-                                Catch::Matchers::StartsWith("a"),
-                                Progmasoft::Catch3::Not(
-                                    Progmasoft::Catch3::AnyOf("ab", "ac"))))
+    CATCH3_EXPECT_CALL(get)(
+        Canonique::Catch3::AllOf(
+            Catch::Matchers::StartsWith("a"),
+            Canonique::Catch3::Not(Canonique::Catch3::AnyOf("ab", "ac"))))
         .Returns(1);
     CHECK(get("az") == 1);
     CHECK(get("ab") == 0);

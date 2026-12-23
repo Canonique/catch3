@@ -21,6 +21,7 @@ subdir('third_party/yyjson')
 subdir('third_party/pugixml')
 subdir('src/Progmasoft/Catch3')
 subdir('src/Progmasoft')
+subdir('src/Canonique')
 if get_option('tests')
   subdir('tests')
 endif

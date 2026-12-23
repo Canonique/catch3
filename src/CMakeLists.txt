@@ -464,9 +464,11 @@ if(NOT_SUBPROJECT)
     DESTINATION
       ${CATCH3_CMAKE_CONFIG_DESTINATION}
   )
-  # Install the headers, with the generated one, below include/Progmasoft.
+  # Install the headers, with the generated one, below include/Progmasoft and
+  # include/Canonique.
   install(
     DIRECTORY
+      "${CATCH_DIR}/src/Canonique"
       "${CATCH_DIR}/src/Progmasoft"
       "${PROJECT_BINARY_DIR}/generated-includes/Progmasoft"
     DESTINATION

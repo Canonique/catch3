@@ -2,13 +2,12 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #pragma once
 
-#include <cstdint>
-
+#include <Canonique/Catch3/MockMatchers.hpp>
 #include <Progmasoft/Catch3/Internal/Enforce.hpp>
 #include <Progmasoft/Catch3/Internal/SourceLineInfo.hpp>
-#include <Progmasoft/Catch3/MockMatchers.hpp>
 #include <Progmasoft/Catch3/ToString.hpp>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <exception>
 #include <functional>
@@ -24,6 +23,13 @@
 
 namespace Progmasoft::Catch3
 {
+    // The argument matchers this header has had since before Catch3 became
+    // Canonique's. The newer ones, AllOf, AnyOf and Not, have no name here.
+    using Canonique::Catch3::Any;
+    using Canonique::Catch3::AnyArgument;
+    using Canonique::Catch3::Where;
+    using Canonique::Catch3::WhereArgument;
+
     template<typename Signature>
     class MockExpectation;
     template<typename Signature>
@@ -43,6 +49,9 @@ namespace Progmasoft::Catch3
 
     namespace Detail
     {
+        using Canonique::Catch3::Detail::ArgumentMatcher;
+        using Canonique::Catch3::Detail::MakeArgumentMatcher;
+
         inline constexpr std::size_t kUnlimitedCalls
             = std::numeric_limits<std::size_t>::max();
 
