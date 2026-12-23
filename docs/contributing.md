@@ -10,7 +10,7 @@
 [Code of Conduct](#code-of-conduct)<br>
 
 Progmasoft maintains Catch3. Issues and pull requests are welcome on
-[Progmasoft/catch3](https://github.com/Progmasoft/catch3); pull requests go
+[Canonique/catch3](https://github.com/Canonique/catch3); pull requests go
 to the `devel` branch. Report security problems privately, as described in
 [SECURITY.md](../SECURITY.md), not in a public issue.
 

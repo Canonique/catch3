@@ -134,7 +134,7 @@ their package, target, header and pkg-config names differ.
 - [Catch2 upstream project and source history](https://github.com/catchorg/Catch2)
 
 Issues and feature requests for Progmasoft Catch3 belong in the
-[Progmasoft/Catch3 issue tracker](https://github.com/Progmasoft/catch3/issues).
+[Canonique/Catch3 issue tracker](https://github.com/Canonique/catch3/issues).
 
 ## License
 

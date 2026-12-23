@@ -78,8 +78,8 @@ avoid conflicts and minimize harm.
 
 When an incident does occur, it is important to report it promptly. To report a
 possible violation, email
-[support@progmasoft.com](mailto:support@progmasoft.com). Reports are read by the
-maintainers of Progmasoft's projects, who act as the Community Moderators.
+[contact@canonique.co](mailto:contact@canonique.co). Reports are read by the
+maintainers of Canonique's projects, who act as the Community Moderators.
 
 Community Moderators take reports of violations seriously and will make every
 effort to respond in a timely manner. They will investigate all reports of code
