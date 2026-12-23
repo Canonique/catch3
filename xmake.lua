@@ -43,6 +43,7 @@ target("catch3")
     )
     add_includedirs("src", {public = true})
     add_headerfiles("src/(Progmasoft/**.hpp)")
+    add_headerfiles("src/(Canonique/**.hpp)")
     -- The JSON and XML libraries of the runner are compiled into its own
     -- translation units.
     add_deps("catch3_yyjson", "catch3_pugixml")

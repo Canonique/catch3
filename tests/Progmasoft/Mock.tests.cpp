@@ -11,6 +11,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -18,7 +19,11 @@
 
 namespace
 {
+    using Canonique::Catch3::AllOf;
+    using Canonique::Catch3::AnyOf;
+    using Canonique::Catch3::Not;
     using Catch::Matchers::ContainsSubstring;
+    using Catch::Matchers::EndsWith;
     using Catch::Matchers::StartsWith;
     using FixtureClient::ExitCode;
     using FixtureClient::RunFixture;
@@ -28,9 +33,9 @@ namespace
     using Progmasoft::Catch3::MockStrictness;
     using Progmasoft::Catch3::NaggyMock;
     using Progmasoft::Catch3::NiceMock;
-    using Progmasoft::Catch3::StrictMock;
     using Progmasoft::Catch3::ScopedSeam;
     using Progmasoft::Catch3::Sequence;
+    using Progmasoft::Catch3::StrictMock;
     using Progmasoft::Catch3::Where;
 
     using Scores = std::map<std::string, int>;
@@ -469,6 +474,11 @@ TEST_CASE("Failures of mocks fail the test case that owns them",
     CHECK_THAT(message("fixture mock nice unexpected arguments"),
                ContainsSubstring("unexpected call: Next(5), expected\n"
                                  "  Next(1)"));
+    CHECK_THAT(
+        message("fixture mock combined matcher unexpected call"),
+        ContainsSubstring(
+            "unexpected call: Get(\"ab\"), expected\n"
+            "  Get(( starts with: \"a\" and not ( \"ab\" or \"ac\" ) ))"));
 
     const auto leaving = message("fixture mock left by a failure");
     CHECK_THAT(leaving, ContainsSubstring("the test's own failure"));
@@ -590,4 +600,124 @@ TEST_CASE("Nice, naggy and strict mocks report as they should",
     CHECK_THAT(text,
                ContainsSubstring("uninteresting call: Next(3), nothing was "
                                  "expected of this mock"));
+}
+
+TEST_CASE("AllOf, AnyOf and Not own their parts and compose",
+          "[progmasoft][mock]")
+{
+    MockStore store;
+    // Temporary Catch matchers, values, Where, and nested combinators survive
+    // after the expectation statement finishes.
+    CATCH3_EXPECT_CALL(store.GetMock)(
+        AllOf(StartsWith("a"), EndsWith("z"), Not(ContainsSubstring("x"))))
+        .Times(2)
+        .Returns(1);
+    CATCH3_EXPECT_CALL(store.GetMock)(AnyOf("guest", "anon", StartsWith("sys")))
+        .Times(3)
+        .Returns(2);
+    CATCH3_EXPECT_CALL(store.GetMock)(Not(AnyOf("blocked", "banned")))
+        .Returns(3);
+
+    CHECK(store.Get("abz") == 1);
+    CHECK(store.Get("az") == 1);
+    CHECK(store.Get("guest") == 2);
+    CHECK(store.Get("anon") == 2);
+    CHECK(store.Get("system") == 2);
+    CHECK(store.Get("other") == 3);
+}
+
+TEST_CASE("Combined matchers short-circuit and work with lvalues and defaults",
+          "[progmasoft][mock]")
+{
+    CATCH3_MOCK_FUNCTION(check, int(int));
+    int rightEvaluations = 0;
+    auto neverReached = Where(
+        [&rightEvaluations](int) {
+            ++rightEvaluations;
+            return true;
+        },
+        "counted");
+    const auto positive = Where(
+        [](int value) {
+            return value > 0;
+        },
+        "positive");
+    const auto small = Where(
+        [](int value) {
+            return value < 10;
+        },
+        "small");
+    const auto negative = Where(
+        [](int value) {
+            return value < 0;
+        },
+        "negative");
+
+    CATCH3_ON_CALL(check)(AnyOf(0, -1)).Returns(99);
+    CATCH3_EXPECT_CALL(check)(AllOf(positive, small)).Returns(1);
+    CATCH3_EXPECT_CALL(check)(AllOf(positive, negative, neverReached))
+        .AnyTimes()
+        .Returns(2);
+    CATCH3_EXPECT_CALL(check)(Not(positive)).Times(2);
+    CATCH3_EXPECT_CALL(check)(AnyOf(100, neverReached)).Returns(3);
+
+    CHECK(check(5) == 1);
+    // Short-circuits on `positive` returning false for -1 and 0; falls through
+    // to Not(positive) and uses the CATCH3_ON_CALL default.
+    CHECK(check(-1) == 99);
+    CHECK(check(0) == 99);
+    // Short-circuits on `negative` in AllOf and on 100 in AnyOf.
+    CHECK(check(100) == 3);
+    CHECK(rightEvaluations == 0);
+}
+
+TEST_CASE("Combined matchers own the text they are given", "[progmasoft][mock]")
+{
+    // Long enough to be on the heap, and gone before the matchers are used.
+    auto text = std::make_unique<std::string>(
+        "a text that no small string buffer holds");
+    const std::string same = *text;
+    const auto pointer = AnyOf(text->c_str(), "literal");
+    const auto view = AllOf(std::string_view(*text));
+    const auto nested = Not(AnyOf(Not(text->c_str())));
+    const auto mutableText = AnyOf(text->data());
+    text->assign(text->size(), 'x');
+    text.reset();
+
+    const auto accepts = [](const auto &matcher, const std::string &value) {
+        CATCH3_MOCK_FUNCTION(get, bool(const std::string &));
+        CATCH3_ON_CALL(get)(matcher).Returns(true);
+        CATCH3_EXPECT_CALL(get)(Any);
+        return get(value);
+    };
+    CHECK(accepts(pointer, same));
+    CHECK(accepts(pointer, "literal"));
+    CHECK(accepts(view, same));
+    CHECK(accepts(nested, same));
+    CHECK(accepts(mutableText, same));
+    CHECK_FALSE(accepts(pointer, std::string(same.size(), 'x')));
+}
+
+TEST_CASE("A C string in a combinator is a pointer to a pointer argument",
+          "[progmasoft][mock]")
+{
+    const char *const address = "address";
+    const std::string copy = address;
+    CATCH3_MOCK_FUNCTION(take, int(const void *));
+    CATCH3_EXPECT_CALL(take)(AnyOf(address)).Returns(1);
+    CATCH3_EXPECT_CALL(take)(Not(address)).Returns(2);
+    CHECK(take(address) == 1);
+    CHECK(take(copy.c_str()) == 2);
+}
+
+TEST_CASE("Combined matchers work with single parts, double negation and C strings",
+          "[progmasoft][mock]")
+{
+    CATCH3_MOCK_FUNCTION(label, int(const char *));
+    CATCH3_EXPECT_CALL(label)(AllOf(Not(nullptr), Not(Not("ok")))).Returns(1);
+    CATCH3_EXPECT_CALL(label)(AnyOf(nullptr)).Returns(2);
+
+    const std::string ok = "ok";
+    CHECK(label(ok.c_str()) == 1);
+    CHECK(label(nullptr) == 2);
 }
