@@ -7,7 +7,9 @@
 
 #include <Progmasoft/Catch3/Interfaces/IResultCapture.hpp>
 
+#include <Progmasoft/Catch3/Approval.hpp>
 #include <Progmasoft/Catch3/ForAll.hpp>
+#include <Progmasoft/Catch3/GoldenMaster.hpp>
 #include <Progmasoft/Catch3/Property.hpp>
 #include <Progmasoft/Catch3/Snapshot.hpp>
 #include <Progmasoft/Catch3/Strategy/Context.hpp>
@@ -97,6 +99,66 @@
                                                          options );             \
         INFO( catch3SnapshotResult.Message );                                   \
         REQUIRE( catch3SnapshotResult.Succeeded() );                            \
+    } while ( false )
+
+/// Verifies text, JSON, or XML output against its approved baseline and writes
+/// a received file beside it on mismatch.
+#define CATCH3_CHECK_APPROVAL( name, actual, options )                    \
+    do {                                                                  \
+        const auto catch3ApprovalResult =                                 \
+            ::Progmasoft::Catch3::VerifyApproval( name, actual, options ); \
+        INFO( catch3ApprovalResult.Message );                             \
+        CHECK( catch3ApprovalResult.Succeeded() );                        \
+    } while ( false )
+
+/// As CATCH3_CHECK_APPROVAL, but ends the test case on failure.
+#define CATCH3_REQUIRE_APPROVAL( name, actual, options )                  \
+    do {                                                                  \
+        const auto catch3ApprovalResult =                                 \
+            ::Progmasoft::Catch3::VerifyApproval( name, actual, options ); \
+        INFO( catch3ApprovalResult.Message );                             \
+        REQUIRE( catch3ApprovalResult.Succeeded() );                      \
+    } while ( false )
+
+/// Verifies binary output against its approved baseline and writes a received
+/// file beside it on mismatch.
+#define CATCH3_CHECK_BINARY_APPROVAL( name, actual, options )                   \
+    do {                                                                        \
+        const auto catch3ApprovalResult =                                       \
+            ::Progmasoft::Catch3::VerifyBinaryApproval( name, actual, options ); \
+        INFO( catch3ApprovalResult.Message );                                   \
+        CHECK( catch3ApprovalResult.Succeeded() );                              \
+    } while ( false )
+
+/// As CATCH3_CHECK_BINARY_APPROVAL, but ends the test case on failure.
+#define CATCH3_REQUIRE_BINARY_APPROVAL( name, actual, options )                 \
+    do {                                                                        \
+        const auto catch3ApprovalResult =                                       \
+            ::Progmasoft::Catch3::VerifyBinaryApproval( name, actual, options ); \
+        INFO( catch3ApprovalResult.Message );                                   \
+        REQUIRE( catch3ApprovalResult.Succeeded() );                            \
+    } while ( false )
+
+/// Runs a golden master batch and reports any drifted or failing cases.
+#define CATCH3_CHECK_GOLDEN_MASTER( cases, producer, options )             \
+    do {                                                                   \
+        const auto catch3GoldenResult =                                    \
+            ::Progmasoft::Catch3::VerifyGoldenMaster( cases,               \
+                                                      producer,            \
+                                                      options );           \
+        INFO( catch3GoldenResult.Describe() );                             \
+        CHECK( catch3GoldenResult.Succeeded() );                           \
+    } while ( false )
+
+/// As CATCH3_CHECK_GOLDEN_MASTER, but ends the test case on failure.
+#define CATCH3_REQUIRE_GOLDEN_MASTER( cases, producer, options )           \
+    do {                                                                   \
+        const auto catch3GoldenResult =                                    \
+            ::Progmasoft::Catch3::VerifyGoldenMaster( cases,               \
+                                                      producer,            \
+                                                      options );           \
+        INFO( catch3GoldenResult.Describe() );                             \
+        REQUIRE( catch3GoldenResult.Succeeded() );                         \
     } while ( false )
 
 /// Runs ForAll( [options,] strategy..., body ) under the name of the

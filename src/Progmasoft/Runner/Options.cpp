@@ -787,6 +787,35 @@ namespace Progmasoft::Catch3::Runner
                      options.analyticsJson = value.has_value();
                      return Status::Ok();
                  }},
+                // Approvals.
+                {"approve",
+                 '\0',
+                 Takes::kOptionalValue,
+                 "DIR",
+                 "Approvals",
+                 "promote *.received.* approval files under DIR (default .) "
+                 "to *.approved.* and exit",
+                 [](Options &options, const std::optional<std::string> &value) {
+                     if (value && value->empty())
+                     {
+                         return Status{
+                             Error{"--approve directory cannot be empty"}};
+                     }
+                     options.mode = Mode::kApprove;
+                     options.approveDirectory = value ? *value : ".";
+                     return Status::Ok();
+                 }},
+                {"approve-dry-run",
+                 '\0',
+                 Takes::kNothing,
+                 "",
+                 "Approvals",
+                 "with --approve, list pending *.received.* files without "
+                 "modifying disk",
+                 [](Options &options, const std::optional<std::string> &) {
+                     options.approveDryRun = true;
+                     return Status::Ok();
+                 }},
                 // Output.
                 {"verbose",
                  'v',
@@ -1150,6 +1179,11 @@ namespace Progmasoft::Catch3::Runner
         {
             return Error{ "--coverage runs every test in a process of its own, "
                           "so it cannot be used with --in-process or --break" };
+        }
+        if (options.approveDryRun && options.mode != Mode::kApprove)
+        {
+            return Error{
+                "--approve-dry-run can only be used with --approve" };
         }
         return options;
     }

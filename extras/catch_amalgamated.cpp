@@ -950,6 +950,8 @@ namespace Progmasoft::Catch3::Runner
         kAnalytics,
         /// Read the reports of other test frameworks.
         kImport,
+        /// Promote pending `*.received.*` approval files to `*.approved.*`.
+        kApprove,
         kHelp,
         kVersion,
         /// Internal: run tests on behalf of a runner, over the protocol.
@@ -1117,6 +1119,10 @@ namespace Progmasoft::Catch3::Runner
         /// as flaky. Without it, only retries in the reports do.
         std::string importRevision;
 
+        // Approvals.
+        std::string approveDirectory;
+        bool approveDryRun = false;
+
         // Output.
         Verbosity verbosity = Verbosity::kNormal;
         ColorMode color = ColorMode::kAuto;
@@ -1259,6 +1265,54 @@ namespace Progmasoft::Catch3::Runner
     /// A test spec that matches exactly this name.
     [[nodiscard]] std::string
     QuoteTestSpec(const std::string &name);
+} // namespace Progmasoft::Catch3::Runner
+// Copyright (c) 2026 Progmasoft.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+
+namespace Progmasoft::Catch3::Runner
+{
+    /// One pending approval file promoted from received to approved.
+    struct ApprovalPromotionEntry final
+    {
+        std::filesystem::path received;
+        std::filesystem::path approved;
+    };
+
+    /// One error encountered while inspecting or promoting approval files.
+    struct ApprovalPromotionError final
+    {
+        std::filesystem::path file;
+        std::string message;
+    };
+
+    /// Result of scanning a directory tree for pending received approval files.
+    struct ApprovalPromotionResult final
+    {
+        std::vector<ApprovalPromotionEntry> promoted;
+        std::vector<ApprovalPromotionError> errors;
+        bool dryRun = false;
+
+        [[nodiscard]] bool
+        Succeeded() const noexcept
+        {
+            return errors.empty();
+        }
+    };
+
+    /// Maps a received approval path (`name.received.ext`) to its matching
+    /// approved path (`name.approved.ext`). Returns `std::nullopt` when the
+    /// filename does not match that pattern.
+    [[nodiscard]] std::optional<std::filesystem::path>
+    ApprovedPathForReceived(const std::filesystem::path &receivedPath);
+
+    /// Recursively finds received approval files beneath `rootDirectory` and
+    /// promotes each regular file to its matching approved file atomically
+    /// (or reports what would be promoted when `dryRun` is true). Symbolic
+    /// links and non-regular files are refused.
+    [[nodiscard]] ApprovalPromotionResult
+    ApproveReceivedFiles(const std::filesystem::path &rootDirectory,
+                         bool dryRun = false);
 } // namespace Progmasoft::Catch3::Runner
 // Copyright (c) 2026 Progmasoft.
 // SPDX-License-Identifier: LGPL-3.0-or-later
@@ -10420,6 +10474,223 @@ namespace Progmasoft::Catch3::Runner
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 
+#include <system_error>
+
+namespace Progmasoft::Catch3::Runner
+{
+    namespace
+    {
+        constexpr std::string_view kReceivedMarker = ".received.";
+        constexpr std::string_view kApprovedMarker = ".approved.";
+
+        bool
+        IsUnsafeTarget(const std::filesystem::path &path,
+                       bool &exists,
+                       std::string &errorMessage)
+        {
+            std::error_code error;
+            const auto status = std::filesystem::symlink_status(path, error);
+            if (error)
+            {
+                if (error == std::errc::no_such_file_or_directory)
+                {
+                    exists = false;
+                    return false;
+                }
+                errorMessage = "failed to inspect '" + path.string()
+                               + "': " + error.message();
+                return true;
+            }
+            if (status.type() == std::filesystem::file_type::not_found)
+            {
+                exists = false;
+                return false;
+            }
+            if (status.type() == std::filesystem::file_type::symlink)
+            {
+                errorMessage = "refusing to use symbolic link '"
+                               + path.string() + "'";
+                return true;
+            }
+            if (status.type() != std::filesystem::file_type::regular)
+            {
+                errorMessage = "path '" + path.string()
+                               + "' is not a regular file";
+                return true;
+            }
+            exists = true;
+            return false;
+        }
+    } // namespace
+
+    std::optional<std::filesystem::path>
+    ApprovedPathForReceived(const std::filesystem::path &receivedPath)
+    {
+        const std::string filename = receivedPath.filename().string();
+        const std::size_t marker = filename.rfind(kReceivedMarker);
+        if (marker == std::string::npos || marker == 0)
+        {
+            return std::nullopt;
+        }
+        const std::size_t extensionStart = marker + kReceivedMarker.size();
+        if (extensionStart >= filename.size())
+        {
+            return std::nullopt;
+        }
+        std::string approvedName;
+        approvedName.reserve(filename.size());
+        approvedName.append(filename, 0, marker);
+        approvedName.append(kApprovedMarker);
+        approvedName.append(filename, extensionStart);
+        return receivedPath.parent_path() / approvedName;
+    }
+
+    ApprovalPromotionResult
+    ApproveReceivedFiles(const std::filesystem::path &rootDirectory,
+                         bool dryRun)
+    {
+        ApprovalPromotionResult result;
+        result.dryRun = dryRun;
+
+        if (rootDirectory.empty())
+        {
+            result.errors.push_back(
+                { rootDirectory, "approval directory cannot be empty" });
+            return result;
+        }
+
+        std::error_code error;
+        const auto rootStatus
+            = std::filesystem::symlink_status(rootDirectory, error);
+        if (error || rootStatus.type() == std::filesystem::file_type::not_found)
+        {
+            result.errors.push_back(
+                { rootDirectory,
+                  "approval directory '" + rootDirectory.string()
+                      + "' does not exist" });
+            return result;
+        }
+        if (rootStatus.type() == std::filesystem::file_type::symlink)
+        {
+            result.errors.push_back(
+                { rootDirectory,
+                  "refusing to traverse symbolic link directory '"
+                      + rootDirectory.string() + "'" });
+            return result;
+        }
+        if (rootStatus.type() != std::filesystem::file_type::directory)
+        {
+            result.errors.push_back(
+                { rootDirectory,
+                  "approval path '" + rootDirectory.string()
+                      + "' is not a directory" });
+            return result;
+        }
+
+        std::vector<ApprovalPromotionEntry> candidates;
+        std::filesystem::recursive_directory_iterator iterator(
+            rootDirectory, std::filesystem::directory_options::none, error);
+        if (error)
+        {
+            result.errors.push_back(
+                { rootDirectory,
+                  "failed to scan approval directory '" + rootDirectory.string()
+                      + "': " + error.message() });
+            return result;
+        }
+
+        const std::filesystem::recursive_directory_iterator end;
+        for (; iterator != end; iterator.increment(error))
+        {
+            if (error)
+            {
+                result.errors.push_back(
+                    { rootDirectory,
+                      "failed while scanning approval directory: "
+                          + error.message() });
+                break;
+            }
+            const auto &entryPath = iterator->path();
+            auto approvedPath = ApprovedPathForReceived(entryPath);
+            if (!approvedPath)
+            {
+                continue;
+            }
+            candidates.push_back({ entryPath, std::move(*approvedPath) });
+        }
+
+        std::sort(candidates.begin(),
+                  candidates.end(),
+                  [](const ApprovalPromotionEntry &left,
+                     const ApprovalPromotionEntry &right) {
+                      return left.received.generic_string()
+                             < right.received.generic_string();
+                  });
+
+        for (auto &candidate : candidates)
+        {
+            bool receivedExists = false;
+            std::string problem;
+            if (IsUnsafeTarget(candidate.received, receivedExists, problem))
+            {
+                result.errors.push_back(
+                    { candidate.received, std::move(problem) });
+                continue;
+            }
+            if (!receivedExists)
+            {
+                continue;
+            }
+
+            bool approvedExists = false;
+            if (IsUnsafeTarget(candidate.approved, approvedExists, problem))
+            {
+                result.errors.push_back(
+                    { candidate.approved, std::move(problem) });
+                continue;
+            }
+
+            if (dryRun)
+            {
+                result.promoted.push_back(std::move(candidate));
+                continue;
+            }
+
+            auto contents = ReadFile(candidate.received);
+            if (!contents)
+            {
+                result.errors.push_back(
+                    { candidate.received, contents.GetError().Message() });
+                continue;
+            }
+            auto written = WriteFileAtomically(candidate.approved, *contents);
+            if (!written)
+            {
+                result.errors.push_back(
+                    { candidate.approved, written.GetError().Message() });
+                continue;
+            }
+            std::error_code removeError;
+            std::filesystem::remove(candidate.received, removeError);
+            if (removeError)
+            {
+                result.errors.push_back(
+                    { candidate.received,
+                      "promoted to '" + candidate.approved.string()
+                          + "', but failed to remove received file: "
+                          + removeError.message() });
+                continue;
+            }
+            result.promoted.push_back(std::move(candidate));
+        }
+
+        return result;
+    }
+} // namespace Progmasoft::Catch3::Runner
+// Copyright (c) 2026 Progmasoft.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+
 namespace Progmasoft::Catch3::Runner
 {
     namespace
@@ -11237,7 +11508,6 @@ namespace Progmasoft::Catch3::Runner
 // Copyright (c) 2026 Progmasoft.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #include <atomic>
-#include <system_error>
 
 
 namespace Progmasoft::Catch3::Runner
@@ -14963,6 +15233,35 @@ namespace Progmasoft::Catch3::Runner
                      options.analyticsJson = value.has_value();
                      return Status::Ok();
                  }},
+                // Approvals.
+                {"approve",
+                 '\0',
+                 Takes::kOptionalValue,
+                 "DIR",
+                 "Approvals",
+                 "promote *.received.* approval files under DIR (default .) "
+                 "to *.approved.* and exit",
+                 [](Options &options, const std::optional<std::string> &value) {
+                     if (value && value->empty())
+                     {
+                         return Status{
+                             Error{"--approve directory cannot be empty"}};
+                     }
+                     options.mode = Mode::kApprove;
+                     options.approveDirectory = value ? *value : ".";
+                     return Status::Ok();
+                 }},
+                {"approve-dry-run",
+                 '\0',
+                 Takes::kNothing,
+                 "",
+                 "Approvals",
+                 "with --approve, list pending *.received.* files without "
+                 "modifying disk",
+                 [](Options &options, const std::optional<std::string> &) {
+                     options.approveDryRun = true;
+                     return Status::Ok();
+                 }},
                 // Output.
                 {"verbose",
                  'v',
@@ -15326,6 +15625,11 @@ namespace Progmasoft::Catch3::Runner
         {
             return Error{ "--coverage runs every test in a process of its own, "
                           "so it cannot be used with --in-process or --break" };
+        }
+        if (options.approveDryRun && options.mode != Mode::kApprove)
+        {
+            return Error{
+                "--approve-dry-run can only be used with --approve" };
         }
         return options;
     }
@@ -20640,6 +20944,40 @@ namespace Progmasoft::Catch3
         }
 
         int
+        Approve(const Runner::Options &options)
+        {
+            const std::filesystem::path directory
+                = options.approveDirectory.empty()
+                      ? std::filesystem::path{ "." }
+                      : std::filesystem::path{ options.approveDirectory };
+            const auto result
+                = Runner::ApproveReceivedFiles(directory, options.approveDryRun);
+            for (const auto &entry : result.promoted)
+            {
+                std::printf("%s: %s -> %s\n",
+                            result.dryRun ? "would approve" : "approved",
+                            entry.received.string().c_str(),
+                            entry.approved.string().c_str());
+            }
+            for (const auto &error : result.errors)
+            {
+                PrintError(error.message);
+            }
+            if (result.promoted.empty() && result.Succeeded())
+            {
+                std::printf("0 pending approval file(s) found under '%s'\n",
+                            directory.string().c_str());
+            }
+            else if (!result.promoted.empty())
+            {
+                std::printf("%zu approval file(s) %s\n",
+                            result.promoted.size(),
+                            result.dryRun ? "would be promoted" : "promoted");
+            }
+            return result.Succeeded() ? 0 : Catch::UnspecifiedErrorExitCode;
+        }
+
+        int
         Run(const std::vector<std::string> &arguments)
         {
             const std::filesystem::path program = Runner::CurrentExecutable(
@@ -20676,6 +21014,11 @@ namespace Progmasoft::Catch3
             if (options.mode == Runner::Mode::kImport)
             {
                 return Import(options, program, programName);
+            }
+            // Promoting pending approval files does not run tests.
+            if (options.mode == Runner::Mode::kApprove)
+            {
+                return Approve(options);
             }
             // Always false only without exceptions, where nothing is recorded.
             // cppcheck-suppress knownConditionTrueFalse

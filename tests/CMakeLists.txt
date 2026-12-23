@@ -171,6 +171,7 @@ add_executable(ProgmasoftSelfTest
   Progmasoft/RunnerOutput.tests.cpp
   Progmasoft/Snapshot.tests.cpp
   Progmasoft/StructuredSnapshot.tests.cpp
+  Progmasoft/Approval.tests.cpp
   Progmasoft/Fixture.tests.cpp
   Progmasoft/IsolatedFilesystem.tests.cpp
   Progmasoft/VirtualClock.tests.cpp

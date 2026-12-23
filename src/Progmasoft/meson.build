@@ -5,11 +5,13 @@
 # Catch3/meson.build; this installs the headers that are not the engine's.
 if get_option('install')
   install_headers('Catch3.hpp', subdir: 'Progmasoft')
+  install_headers('Catch3/Approval.hpp', subdir: 'Progmasoft/Catch3')
   install_headers('Catch3/Assertions.hpp', subdir: 'Progmasoft/Catch3')
   install_headers('Catch3/Detail/TypeTraits.hpp', subdir: 'Progmasoft/Catch3/Detail')
   install_headers('Catch3/Detail/InvalidArgument.hpp', subdir: 'Progmasoft/Catch3/Detail')
   install_headers('Catch3/Detail/Sequence.hpp', subdir: 'Progmasoft/Catch3/Detail')
   install_headers('Catch3/Generator.hpp', subdir: 'Progmasoft/Catch3')
+  install_headers('Catch3/GoldenMaster.hpp', subdir: 'Progmasoft/Catch3')
   install_headers('Catch3/Property.hpp', subdir: 'Progmasoft/Catch3')
   install_headers('Catch3/Random.hpp', subdir: 'Progmasoft/Catch3')
   install_headers('Catch3/Results.hpp', subdir: 'Progmasoft/Catch3')

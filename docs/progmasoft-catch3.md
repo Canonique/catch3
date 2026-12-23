@@ -172,6 +172,40 @@ ignore formatting differences unless asked not to:
   and sizes. Macros: `CATCH3_CHECK_BINARY_SNAPSHOT` /
   `CATCH3_REQUIRE_BINARY_SNAPSHOT`.
 
+### Approval testing
+
+`<Progmasoft/Catch3/Approval.hpp>` provides `VerifyApproval` and
+`VerifyBinaryApproval` for text, JSON, XML, and binary baselines stored as
+`<Directory>/<name>.approved.<ext>`:
+
+- On a missing baseline or mismatch, Catch3 writes the received output
+  atomically to `<Directory>/<name>.received.<ext>` without modifying the
+  approved file. When a later run matches, any stale `.received` file is
+  removed automatically.
+- `ApprovalOptions::Scrubbers` applies deterministic transformations (such as
+  `ReplaceSubstringScrubber`, `NormalizeLineEndingsScrubber`, and
+  `StripTrailingWhitespaceScrubber`) before comparing or writing `.received`.
+- Promote pending `.received` files from the command line with
+  `./tests --approve[=DIR]` (or inspect them first with `--approve-dry-run`).
+  Macros: `CATCH3_CHECK_APPROVAL`, `CATCH3_REQUIRE_APPROVAL`,
+  `CATCH3_CHECK_BINARY_APPROVAL`, `CATCH3_REQUIRE_BINARY_APPROVAL`.
+
+### Golden master testing
+
+`<Progmasoft/Catch3/GoldenMaster.hpp>` provides `VerifyGoldenMaster` to run a
+batch of named `GoldenMasterCase<Input>` values through a producer and compare
+or record every output against `<Directory>/<case>.approved.<ext>`:
+
+- `GoldenMasterMode::kVerify` detects drift across refactors and writes
+  `.received` files that can be promoted with `--approve`.
+- `GoldenMasterMode::kRecordMissing` records absent baselines while still
+  checking existing ones; `GoldenMasterMode::kRecordAll` refreshes every case.
+  `GoldenMasterModeFromEnvironment("CATCH3_UPDATE_GOLDEN")` maps environment
+  settings to a mode.
+- Supports text, JSON, XML, and binary outputs plus scrubbers, duplicate case
+  detection, and batch summary diagnostics (`GoldenMasterResult::Describe()`).
+  Macros: `CATCH3_CHECK_GOLDEN_MASTER` / `CATCH3_REQUIRE_GOLDEN_MASTER`.
+
 ## Virtual clock
 
 `<Progmasoft/Catch3/VirtualClock.hpp>` provides `VirtualClock`, a clock whose

@@ -294,6 +294,7 @@ set(PROGMASOFT_RUNNER_FILES
   "${CATCH_DIR}/src/Progmasoft/XmlWriter.cpp"
   "${CATCH_DIR}/src/Progmasoft/PugiXml.inl"
   "${CATCH_DIR}/src/Progmasoft/Runner/Analysis.hpp"
+  "${CATCH_DIR}/src/Progmasoft/Runner/ApprovalPromotion.hpp"
   "${CATCH_DIR}/src/Progmasoft/Runner/Catalog.hpp"
   "${CATCH_DIR}/src/Progmasoft/Runner/Console.hpp"
   "${CATCH_DIR}/src/Progmasoft/Runner/Execution.hpp"
@@ -315,6 +316,7 @@ set(PROGMASOFT_RUNNER_FILES
   "${CATCH_DIR}/src/Progmasoft/Runner/SchedulerModel.hpp"
   "${CATCH_DIR}/src/Progmasoft/Runner/TemporaryDirectory.hpp"
   "${CATCH_DIR}/src/Progmasoft/Runner/Analysis.cpp"
+  "${CATCH_DIR}/src/Progmasoft/Runner/ApprovalPromotion.cpp"
   "${CATCH_DIR}/src/Progmasoft/Runner/Catalog.cpp"
   "${CATCH_DIR}/src/Progmasoft/Runner/Console.cpp"
   "${CATCH_DIR}/src/Progmasoft/Runner/Execution.cpp"
@@ -342,6 +344,7 @@ set(PROGMASOFT_RUNNER_FILES
 
 # Property testing and snapshots.
 set(PROGMASOFT_LIBRARY_FILES
+  "${CATCH_DIR}/src/Progmasoft/Approval.cpp"
   "${CATCH_DIR}/src/Progmasoft/ChoiceShrinker.cpp"
   "${CATCH_DIR}/src/Progmasoft/Death.cpp"
   "${CATCH_DIR}/src/Progmasoft/Mock.cpp"

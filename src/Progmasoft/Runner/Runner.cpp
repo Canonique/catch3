@@ -24,6 +24,7 @@
 
 #include "CoverageReport.hpp"
 #include "Analysis.hpp"
+#include "ApprovalPromotion.hpp"
 #include "Catalog.hpp"
 #include "Console.hpp"
 #include "Execution.hpp"
@@ -738,6 +739,40 @@ namespace Progmasoft::Catch3
         }
 
         int
+        Approve(const Runner::Options &options)
+        {
+            const std::filesystem::path directory
+                = options.approveDirectory.empty()
+                      ? std::filesystem::path{ "." }
+                      : std::filesystem::path{ options.approveDirectory };
+            const auto result
+                = Runner::ApproveReceivedFiles(directory, options.approveDryRun);
+            for (const auto &entry : result.promoted)
+            {
+                std::printf("%s: %s -> %s\n",
+                            result.dryRun ? "would approve" : "approved",
+                            entry.received.string().c_str(),
+                            entry.approved.string().c_str());
+            }
+            for (const auto &error : result.errors)
+            {
+                PrintError(error.message);
+            }
+            if (result.promoted.empty() && result.Succeeded())
+            {
+                std::printf("0 pending approval file(s) found under '%s'\n",
+                            directory.string().c_str());
+            }
+            else if (!result.promoted.empty())
+            {
+                std::printf("%zu approval file(s) %s\n",
+                            result.promoted.size(),
+                            result.dryRun ? "would be promoted" : "promoted");
+            }
+            return result.Succeeded() ? 0 : Catch::UnspecifiedErrorExitCode;
+        }
+
+        int
         Run(const std::vector<std::string> &arguments)
         {
             const std::filesystem::path program = Runner::CurrentExecutable(
@@ -774,6 +809,11 @@ namespace Progmasoft::Catch3
             if (options.mode == Runner::Mode::kImport)
             {
                 return Import(options, program, programName);
+            }
+            // Promoting pending approval files does not run tests.
+            if (options.mode == Runner::Mode::kApprove)
+            {
+                return Approve(options);
             }
             // Always false only without exceptions, where nothing is recorded.
             // cppcheck-suppress knownConditionTrueFalse
