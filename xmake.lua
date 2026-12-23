@@ -39,6 +39,7 @@ target("catch3")
         "src/Progmasoft/StrategyContext.cpp",
         "src/Progmasoft/PropertyEngine.cpp",
         "src/Progmasoft/Snapshot.cpp",
+        "src/Progmasoft/StructuredSnapshot.cpp",
         "src/Progmasoft/Death.cpp"
     )
     add_includedirs("src", {public = true})
@@ -71,6 +72,7 @@ target("ProgmasoftPropertyTests")
         "tests/Progmasoft/RunnerCoverage.tests.cpp",
         "tests/Progmasoft/RunnerOutput.tests.cpp",
         "tests/Progmasoft/Snapshot.tests.cpp",
+        "tests/Progmasoft/StructuredSnapshot.tests.cpp",
         "tests/Progmasoft/Fixture.tests.cpp",
         "tests/Progmasoft/IsolatedFilesystem.tests.cpp",
         "tests/Progmasoft/VirtualClock.tests.cpp",

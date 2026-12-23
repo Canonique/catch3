@@ -314,6 +314,7 @@ property_sources = files(
   '../Mock.cpp',
   '../PropertyEngine.cpp',
   '../Snapshot.cpp',
+  '../StructuredSnapshot.cpp',
 )
 
 headers = benchmark_headers + internal_headers + reporter_headers

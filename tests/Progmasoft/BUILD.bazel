@@ -25,6 +25,7 @@ cc_test(
         "RunnerCoverage.tests.cpp",
         "RunnerOutput.tests.cpp",
         "Snapshot.tests.cpp",
+        "StructuredSnapshot.tests.cpp",
         "Fixture.tests.cpp",
         "IsolatedFilesystem.tests.cpp",
         "VirtualClock.tests.cpp",

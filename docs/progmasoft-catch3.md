@@ -148,6 +148,30 @@ const Progmasoft::Catch3::SnapshotOptions options{
 CATCH3_CHECK_SNAPSHOT("rendered-report", RenderReport(), options);
 ```
 
+### Structured snapshots (JSON, XML, binary)
+
+`<Progmasoft/Catch3/Snapshot.hpp>` also provides structural comparisons that
+ignore formatting differences unless asked not to:
+
+- `CompareJsonSnapshot(name, actualJson, JsonSnapshotOptions)` (and in-memory
+  `CompareJsonStructure`) parses JSON and compares by structure, ignoring key
+  order and whitespace by default (`IgnoreKeyOrder`, `NumberTolerance`), and
+  reports the JSONPath of the first difference (`DifferencePath`, e.g.
+  `$.users[1].role`). Macros: `CATCH3_CHECK_JSON_SNAPSHOT` /
+  `CATCH3_REQUIRE_JSON_SNAPSHOT`.
+- `CompareXmlSnapshot(name, actualXml, XmlSnapshotOptions)` (and in-memory
+  `CompareXmlStructure`) parses XML and compares by structure, ignoring
+  attribute order, insignificant whitespace, and comments by default
+  (`IgnoreAttributeOrder`, `IgnoreWhitespace`, `IgnoreComments`), and reports
+  the element/attribute path of the first difference (e.g.
+  `/report[1]/suite[1]@passed`). Macros: `CATCH3_CHECK_XML_SNAPSHOT` /
+  `CATCH3_REQUIRE_XML_SNAPSHOT`.
+- `CompareBinarySnapshot(name, actualBytes, BinarySnapshotOptions)` (and
+  in-memory `CompareBinaryData`) compares byte vectors verbatim and reports the
+  zero-based mismatch offset (`DifferenceOffset`), expected/actual byte values,
+  and sizes. Macros: `CATCH3_CHECK_BINARY_SNAPSHOT` /
+  `CATCH3_REQUIRE_BINARY_SNAPSHOT`.
+
 ## Virtual clock
 
 `<Progmasoft/Catch3/VirtualClock.hpp>` provides `VirtualClock`, a clock whose

@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #include <Progmasoft/Catch3/Snapshot.hpp>
 
+#include "SnapshotIO.hpp"
+
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -19,7 +21,7 @@
 
 namespace Progmasoft::Catch3 {
 
-    namespace {
+    namespace Detail {
 
         bool IsSafeSnapshotName( std::string_view name ) noexcept {
             if ( name.empty() || name == "." || name == ".." ) { return false; }
@@ -35,6 +37,143 @@ namespace Progmasoft::Catch3 {
             }
             return true;
         }
+
+        bool IsSafeSnapshotExtension( std::string_view extension ) noexcept {
+            if ( extension.size() < 2 || extension.front() != '.' ) {
+                return false;
+            }
+            if ( extension.find( ".." ) != std::string_view::npos ) {
+                return false;
+            }
+            return IsSafeSnapshotName( extension.substr( 1 ) );
+        }
+
+        bool IsValidUpdateMode( SnapshotUpdateMode mode ) noexcept {
+            return mode == SnapshotUpdateMode::kNever ||
+                   mode == SnapshotUpdateMode::kCreateMissing ||
+                   mode == SnapshotUpdateMode::kAlways;
+        }
+
+        bool WriteSnapshotFileAtomically(
+            const std::filesystem::path& destination,
+            std::string_view contents,
+            bool replaceExisting,
+            std::error_code& error ) {
+            // Write beside the destination so replacement stays on one volume
+            // and readers never observe a partially written snapshot.
+            static std::atomic<std::uint64_t> nextTemporaryFile{ 0 };
+            const auto clockValue =
+                std::chrono::steady_clock::now().time_since_epoch().count();
+            const auto sequence =
+                nextTemporaryFile.fetch_add( 1, std::memory_order_relaxed );
+            std::filesystem::path temporary = destination;
+            temporary += ".tmp." + std::to_string( clockValue ) + "." +
+                         std::to_string( sequence );
+
+            {
+                std::ofstream output( temporary,
+                                      std::ios::binary | std::ios::trunc );
+                if ( !output ) {
+                    error = std::make_error_code( std::errc::io_error );
+                    return false;
+                }
+                if ( !contents.empty() ) {
+                    output.write(
+                        contents.data(),
+                        static_cast<std::streamsize>( contents.size() ) );
+                }
+                output.flush();
+                if ( !output ) {
+                    error = std::make_error_code( std::errc::io_error );
+                    output.close();
+                    std::error_code ignored;
+                    std::filesystem::remove( temporary, ignored );
+                    return false;
+                }
+            }
+
+            if ( replaceExisting ) {
+#if defined( _WIN32 )
+                if ( MoveFileExW( temporary.c_str(),
+                                  destination.c_str(),
+                                  MOVEFILE_REPLACE_EXISTING |
+                                      MOVEFILE_WRITE_THROUGH ) == 0 ) {
+                    error = std::error_code( static_cast<int>( GetLastError() ),
+                                             std::system_category() );
+                }
+#else
+                std::filesystem::rename( temporary, destination, error );
+#endif
+            } else {
+                // A hard-link create is atomic and refuses a concurrent file.
+                std::filesystem::create_hard_link(
+                    temporary, destination, error );
+                std::error_code ignored;
+                std::filesystem::remove( temporary, ignored );
+            }
+            if ( error ) {
+                std::error_code ignored;
+                std::filesystem::remove( temporary, ignored );
+                return false;
+            }
+            return true;
+        }
+
+        bool InspectAndReadSnapshotFile( const std::filesystem::path& file,
+                                         bool& exists,
+                                         std::string& contents,
+                                         SnapshotResult& result ) {
+            exists = false;
+            contents.clear();
+            std::error_code error;
+            const std::filesystem::file_status fileStatus =
+                std::filesystem::symlink_status( file, error );
+            if ( error && error != std::errc::no_such_file_or_directory ) {
+                result.Status = SnapshotStatus::kIoError;
+                result.Message =
+                    "could not inspect snapshot file: " + error.message();
+                return false;
+            }
+
+            exists = !error &&
+                     fileStatus.type() != std::filesystem::file_type::not_found;
+            if ( !exists ) { return true; }
+            if ( std::filesystem::is_symlink( fileStatus ) ) {
+                result.Status = SnapshotStatus::kIoError;
+                result.Message = "snapshot files must not be symbolic links";
+                return false;
+            }
+            if ( !std::filesystem::is_regular_file( fileStatus ) ) {
+                result.Status = SnapshotStatus::kIoError;
+                result.Message = "snapshot path is not a regular file";
+                return false;
+            }
+
+            std::ifstream input( file, std::ios::binary );
+            if ( !input ) {
+                result.Status = SnapshotStatus::kIoError;
+                result.Message = "could not open snapshot file for reading";
+                return false;
+            }
+            contents.assign( std::istreambuf_iterator<char>( input ),
+                             std::istreambuf_iterator<char>() );
+            if ( input.bad() ) {
+                result.Status = SnapshotStatus::kIoError;
+                result.Message = "could not read snapshot file";
+                return false;
+            }
+            input.close();
+            if ( input.fail() ) {
+                result.Status = SnapshotStatus::kIoError;
+                result.Message = "could not close snapshot file after reading";
+                return false;
+            }
+            return true;
+        }
+
+    } // namespace Detail
+
+    namespace {
 
         std::string NormalizeSnapshotText( std::string_view text,
                                            bool normalizeLineEndings ) {
@@ -78,67 +217,6 @@ namespace Progmasoft::Catch3 {
             }
         }
 
-        bool WriteAtomically( const std::filesystem::path& destination,
-                              std::string_view contents,
-                              bool replaceExisting,
-                              std::error_code& error ) {
-            // Write beside the destination so replacement stays on one volume
-            // and readers never observe a partially written snapshot.
-            static std::atomic<std::uint64_t> nextTemporaryFile{ 0 };
-            const auto clockValue =
-                std::chrono::steady_clock::now().time_since_epoch().count();
-            const auto sequence =
-                nextTemporaryFile.fetch_add( 1, std::memory_order_relaxed );
-            std::filesystem::path temporary = destination;
-            temporary += ".tmp." + std::to_string( clockValue ) + "." +
-                         std::to_string( sequence );
-
-            {
-                std::ofstream output( temporary,
-                                      std::ios::binary | std::ios::trunc );
-                if ( !output ) {
-                    error = std::make_error_code( std::errc::io_error );
-                    return false;
-                }
-                output.write( contents.data(),
-                              static_cast<std::streamsize>( contents.size() ) );
-                output.flush();
-                if ( !output ) {
-                    error = std::make_error_code( std::errc::io_error );
-                    output.close();
-                    std::error_code ignored;
-                    std::filesystem::remove( temporary, ignored );
-                    return false;
-                }
-            }
-
-            if ( replaceExisting ) {
-#if defined( _WIN32 )
-                if ( MoveFileExW( temporary.c_str(),
-                                  destination.c_str(),
-                                  MOVEFILE_REPLACE_EXISTING |
-                                      MOVEFILE_WRITE_THROUGH ) == 0 ) {
-                    error = std::error_code( static_cast<int>( GetLastError() ),
-                                             std::system_category() );
-                }
-#else
-                std::filesystem::rename( temporary, destination, error );
-#endif
-            } else {
-                // A hard-link create is atomic and refuses a concurrent file.
-                std::filesystem::create_hard_link(
-                    temporary, destination, error );
-                std::error_code ignored;
-                std::filesystem::remove( temporary, ignored );
-            }
-            if ( error ) {
-                std::error_code ignored;
-                std::filesystem::remove( temporary, ignored );
-                return false;
-            }
-            return true;
-        }
-
     } // namespace
 
     bool SnapshotResult::Succeeded() const noexcept {
@@ -151,16 +229,14 @@ namespace Progmasoft::Catch3 {
                                     std::string_view actual,
                                     const SnapshotOptions& options ) {
         SnapshotResult result;
-        if ( !IsSafeSnapshotName( name ) ) {
+        if ( !Detail::IsSafeSnapshotName( name ) ) {
             result.Status = SnapshotStatus::kInvalidName;
             result.Message =
                 "snapshot name must be a non-empty ASCII filename component";
             return result;
         }
         if ( options.Directory.empty() ||
-             ( options.UpdateMode != SnapshotUpdateMode::kNever &&
-               options.UpdateMode != SnapshotUpdateMode::kCreateMissing &&
-               options.UpdateMode != SnapshotUpdateMode::kAlways ) ) {
+             !Detail::IsValidUpdateMode( options.UpdateMode ) ) {
             result.Status = SnapshotStatus::kInvalidOptions;
             result.Message = "snapshot directory or update mode is invalid";
             return result;
@@ -170,29 +246,14 @@ namespace Progmasoft::Catch3 {
         result.Actual =
             NormalizeSnapshotText( actual, options.NormalizeLineEndings );
 
+        bool exists = false;
+        std::string fileContents;
+        if ( !Detail::InspectAndReadSnapshotFile(
+                 result.File, exists, fileContents, result ) ) {
+            return result;
+        }
+
         std::error_code error;
-        const std::filesystem::file_status fileStatus =
-            std::filesystem::symlink_status( result.File, error );
-        if ( error && error != std::errc::no_such_file_or_directory ) {
-            result.Status = SnapshotStatus::kIoError;
-            result.Message =
-                "could not inspect snapshot file: " + error.message();
-            return result;
-        }
-
-        const bool exists = !error && fileStatus.type() !=
-                                          std::filesystem::file_type::not_found;
-        if ( exists && std::filesystem::is_symlink( fileStatus ) ) {
-            result.Status = SnapshotStatus::kIoError;
-            result.Message = "snapshot files must not be symbolic links";
-            return result;
-        }
-        if ( exists && !std::filesystem::is_regular_file( fileStatus ) ) {
-            result.Status = SnapshotStatus::kIoError;
-            result.Message = "snapshot path is not a regular file";
-            return result;
-        }
-
         if ( !exists ) {
             if ( options.UpdateMode == SnapshotUpdateMode::kNever ) {
                 result.Status = SnapshotStatus::kMismatched;
@@ -202,8 +263,9 @@ namespace Progmasoft::Catch3 {
             }
 
             std::filesystem::create_directories( options.Directory, error );
-            if ( error || !WriteAtomically(
-                              result.File, result.Actual, false, error ) ) {
+            if ( error ||
+                 !Detail::WriteSnapshotFileAtomically(
+                     result.File, result.Actual, false, error ) ) {
                 result.Status = SnapshotStatus::kIoError;
                 result.Message =
                     "could not create snapshot file: " + error.message();
@@ -214,25 +276,6 @@ namespace Progmasoft::Catch3 {
             return result;
         }
 
-        std::ifstream input( result.File, std::ios::binary );
-        if ( !input ) {
-            result.Status = SnapshotStatus::kIoError;
-            result.Message = "could not open snapshot file for reading";
-            return result;
-        }
-        const std::string fileContents{ std::istreambuf_iterator<char>( input ),
-                                        std::istreambuf_iterator<char>() };
-        if ( input.bad() ) {
-            result.Status = SnapshotStatus::kIoError;
-            result.Message = "could not read snapshot file";
-            return result;
-        }
-        input.close();
-        if ( input.fail() ) {
-            result.Status = SnapshotStatus::kIoError;
-            result.Message = "could not close snapshot file after reading";
-            return result;
-        }
         result.Expected =
             NormalizeSnapshotText( fileContents, options.NormalizeLineEndings );
 
@@ -244,7 +287,8 @@ namespace Progmasoft::Catch3 {
 
         LocateDifference( result );
         if ( options.UpdateMode == SnapshotUpdateMode::kAlways ) {
-            if ( !WriteAtomically( result.File, result.Actual, true, error ) ) {
+            if ( !Detail::WriteSnapshotFileAtomically(
+                     result.File, result.Actual, true, error ) ) {
                 result.Status = SnapshotStatus::kIoError;
                 result.Message =
                     "could not update snapshot file: " + error.message();

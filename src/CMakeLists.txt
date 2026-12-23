@@ -348,6 +348,7 @@ set(PROGMASOFT_LIBRARY_FILES
   "${CATCH_DIR}/src/Progmasoft/StrategyContext.cpp"
   "${CATCH_DIR}/src/Progmasoft/PropertyEngine.cpp"
   "${CATCH_DIR}/src/Progmasoft/Snapshot.cpp"
+  "${CATCH_DIR}/src/Progmasoft/StructuredSnapshot.cpp"
 )
 
 set(ALL_FILES
