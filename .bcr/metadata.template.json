@@ -3,12 +3,12 @@
   "maintainers": [
     {
       "name": "Leitwolf11",
-      "email": "support@progmasoft.com",
+      "email": "contact@canonique.co",
       "github": "Leitwolf11",
       "github_user_id": 238872178
     }
   ],
-  "repository": ["github:Progmasoft/catch3"],
+  "repository": ["github:Canonique/catch3"],
   "versions": [],
   "yanked_versions": {}
 }
