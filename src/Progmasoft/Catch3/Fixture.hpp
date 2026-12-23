@@ -692,11 +692,13 @@ namespace Progmasoft::Catch3
 
 #if defined(CATCH_CONFIG_DISABLE)
 #    define CATCH3_FIXTURE_TEST_CASE(ClassName, ...)                           \
-        INTERNAL_CATCH_TESTCASE_NO_REGISTRATION(                               \
-            INTERNAL_CATCH_UNIQUE_NAME(CATCH3_INTERNAL_FIXTURE_TEST_))
+        INTERNAL_CATCH_TESTCASE_METHOD_NO_REGISTRATION(                        \
+            INTERNAL_CATCH_UNIQUE_NAME(CATCH3_INTERNAL_FIXTURE_TEST_),         \
+            ClassName)
 #    define CATCH3_PERSISTENT_FIXTURE_TEST_CASE(ClassName, ...)                \
-        INTERNAL_CATCH_TESTCASE_NO_REGISTRATION(                               \
-            INTERNAL_CATCH_UNIQUE_NAME(CATCH3_INTERNAL_PERSISTENT_TEST_))
+        INTERNAL_CATCH_TESTCASE_METHOD_NO_REGISTRATION(                        \
+            INTERNAL_CATCH_UNIQUE_NAME(CATCH3_INTERNAL_PERSISTENT_TEST_),      \
+            ClassName)
 #else
 #    define CATCH3_INTERNAL_FIXTURE_TEST_CASE2(TestName, ClassName, ...)       \
         CATCH_INTERNAL_START_WARNINGS_SUPPRESSION                              \

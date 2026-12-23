@@ -178,12 +178,12 @@ TEST_CASE("ResourceScope releases owned objects and hooks in strict LIFO order",
     std::vector<std::string> log;
     {
         ResourceScope scope;
-        auto &a = scope.Own<TrackedResource>(log, "a");
+        [[maybe_unused]] auto &a = scope.Own<TrackedResource>(log, "a");
         CHECK(a.name == "a");
         scope.OnTeardown([&log] {
             log.emplace_back("callback");
         });
-        auto &handle = scope.OwnWithDeleter(
+        [[maybe_unused]] auto &handle = scope.OwnWithDeleter(
             42,
             [&log](int value) {
                 log.push_back("custom:" + std::to_string(value));
