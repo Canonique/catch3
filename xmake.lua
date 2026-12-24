@@ -41,8 +41,10 @@ target("catch3")
         "src/Progmasoft/Snapshot.cpp",
         "src/Progmasoft/Death.cpp"
     )
+    add_files("src/Canonique/**.cpp")
     add_includedirs("src", {public = true})
     add_headerfiles("src/(Progmasoft/**.hpp)")
+    add_headerfiles("src/(Canonique/**.hpp)")
     -- The JSON and XML libraries of the runner are compiled into its own
     -- translation units.
     add_deps("catch3_yyjson", "catch3_pugixml")
@@ -71,7 +73,10 @@ target("ProgmasoftPropertyTests")
         "tests/Progmasoft/RunnerCoverage.tests.cpp",
         "tests/Progmasoft/RunnerOutput.tests.cpp",
         "tests/Progmasoft/Snapshot.tests.cpp",
-        "tests/Progmasoft/IsolatedFilesystem.tests.cpp",
+        "tests/Canonique/StructuredSnapshot.tests.cpp",
+        "tests/Canonique/Approval.tests.cpp",
+        "tests/Canonique/Fixture.tests.cpp",
+        "tests/Canonique/IsolatedFilesystem.tests.cpp",
         "tests/Progmasoft/VirtualClock.tests.cpp",
         "tests/Progmasoft/Death.tests.cpp",
         "tests/Progmasoft/Stateful.tests.cpp",

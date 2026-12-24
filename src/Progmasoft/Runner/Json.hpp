@@ -23,7 +23,9 @@ namespace Progmasoft::Catch3::Runner
     /// reports, the history and the coverage exports of LLVM are all JSON.
     ///
     /// Numbers are kept as `double`, which represents every integer the
-    /// runner writes (counts, microseconds, 32-bit seeds) exactly.
+    /// runner writes (counts, microseconds, 32-bit seeds) exactly. A number
+    /// read with JsonNumbers::kKeepText keeps its digits too, and is written
+    /// back with them.
     class JsonValue final
     {
     public:
@@ -65,6 +67,11 @@ namespace Progmasoft::Catch3::Runner
 
         [[nodiscard]] static JsonValue
         Object(JsonMembers members = {});
+
+        /// A number that is written as `text`, a JSON number; `value` is the
+        /// double nearest to it.
+        [[nodiscard]] static JsonValue
+        NumberFromText(std::string text, double value);
 
         [[nodiscard]] Kind
         GetKind() const noexcept
@@ -114,6 +121,11 @@ namespace Progmasoft::Catch3::Runner
 
         [[nodiscard]] std::uint64_t
         AsUnsigned(std::uint64_t fallback = 0) const noexcept;
+
+        /// The digits of a number that was read with them; anything else has
+        /// none.
+        [[nodiscard]] const std::string &
+        NumberText() const noexcept;
 
         /// The text of a string; anything else reads as the empty string.
         [[nodiscard]] const std::string &
@@ -171,9 +183,18 @@ namespace Progmasoft::Catch3::Runner
         std::unique_ptr<JsonMembers> members_;
     };
 
+    /// What ParseJson keeps of a number.
+    enum class JsonNumbers : std::uint8_t
+    {
+        kAsDouble,
+        /// Also its digits, for comparisons a double cannot make.
+        kKeepText,
+    };
+
     /// Reads one JSON document; whitespace may surround it.
     [[nodiscard]] Expected<JsonValue>
-    ParseJson(std::string_view text);
+    ParseJson(std::string_view text,
+              JsonNumbers numbers = JsonNumbers::kAsDouble);
 
     /// Appends `text` to `output` as a JSON string literal.
     void

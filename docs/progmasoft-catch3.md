@@ -5,9 +5,16 @@ Progmasoft Catch3 keeps Catch2's API for writing tests, its macros and the
 [Catch3 runner](progmasoft-runner.md#top) runs tests in parallel worker
 processes and adds retries, flaky-test detection, quarantine, history,
 predictive ordering, test selection, sharding, time limits and failure
-analysis. Every header is in the `Progmasoft/Catch3` include tree; the files
-of the engine that come from Catch2 keep its BSL-1.0 license, and
-Progmasoft's own API is in the `Progmasoft::Catch3` namespace.
+analysis. The headers from before the rename to Canonique are in the
+`Progmasoft/Catch3` include tree; the files of the engine that come from Catch2
+keep its BSL-1.0 license, and Progmasoft's own API there is in the
+`Progmasoft::Catch3` namespace.
+
+Features added since the rename are in the `Canonique/Catch3` include tree and
+the `Canonique::Catch3` namespace: the isolated filesystem, fixture lifecycle,
+structured snapshots, approval and golden master testing. Their macros start
+with `CATCH3_`. `<Canonique/Catch3.hpp>` includes `<Progmasoft/Catch3.hpp>` and
+all of them; `<Progmasoft/Catch3.hpp>` does not include them.
 
 ## Property testing
 
@@ -148,6 +155,91 @@ const Progmasoft::Catch3::SnapshotOptions options{
 CATCH3_CHECK_SNAPSHOT("rendered-report", RenderReport(), options);
 ```
 
+### Structured snapshots (JSON, XML, binary)
+
+`<Canonique/Catch3/StructuredSnapshot.hpp>` compares structured output. Each
+format has an in-memory comparison, a snapshot in `<Directory>/<name><ext>` with
+the same `UpdateMode` as text snapshots, and a `CHECK` and a `REQUIRE` macro:
+
+| Format | Comparison | Snapshot | Macros |
+| --- | --- | --- | --- |
+| JSON | `CompareJsonStructure` | `CompareJsonSnapshot` | `CATCH3_{CHECK,REQUIRE}_JSON_SNAPSHOT` |
+| XML | `CompareXmlStructure` | `CompareXmlSnapshot` | `CATCH3_{CHECK,REQUIRE}_XML_SNAPSHOT` |
+| Binary | `CompareBinaryData` | `CompareBinarySnapshot` | `CATCH3_{CHECK,REQUIRE}_BINARY_SNAPSHOT` |
+
+```cpp
+#include <Canonique/Catch3/StructuredSnapshot.hpp>
+
+Canonique::Catch3::JsonSnapshotOptions options;
+options.Directory = "tests/snapshots";
+CATCH3_CHECK_JSON_SNAPSHOT("report", RenderReport(), options);
+```
+
+A mismatch names the first difference in `DifferencePath` (JSON and XML) or
+`DifferenceOffset` with both sizes (binary). A snapshot is pretty-printed where
+that compares equal to the output, and stored as the output otherwise, so a
+snapshot that was just written matches. `kAlways` also replaces a stored file
+that cannot be parsed.
+
+JSON:
+
+- Numbers are compared by their exact decimal value, so `1.50`, `1.5` and
+  `15e-1` are equal, and integers beyond 2^53 are told apart. `NumberTolerance`
+  accepts an absolute difference and is zero by default. `NaN` and `Infinity`
+  are not JSON and are rejected.
+- Key order is ignored unless `IgnoreKeyOrder` is false. Array order counts.
+
+XML:
+
+- Attribute order and comments are ignored unless `IgnoreAttributeOrder` or
+  `IgnoreComments` is false.
+- With `IgnoreWhitespace`, the default, white space between elements is layout,
+  and the text of an element that holds nothing else is trimmed. In mixed
+  content (text beside elements) white space is part of the text. Text in a
+  CDATA section and below `xml:space="preserve"` is kept as it is.
+- Adjacent text and CDATA sections are one text, so `<![CDATA[x]]>` equals `x`.
+- Processing instructions are compared. The XML declaration and the document
+  type are not. Namespace prefixes and `xmlns` attributes are compared as
+  written; namespaces are not resolved.
+- A document has one root element and at most 512 levels.
+- A path such as `/report[1]/suite[2]@passed` numbers an element among its
+  siblings of the same name.
+
+### Approval testing
+
+`<Canonique/Catch3/Approval.hpp>` provides `VerifyApproval` and
+`VerifyBinaryApproval` for text, JSON, XML and binary baselines stored as
+`<Directory>/<name>.approved.<ext>`:
+
+- A check first removes `<Directory>/<name>.received.<ext>` of an earlier run.
+  On a missing baseline or a mismatch it writes the output of this run there,
+  atomically, and never changes the approved file.
+- `ApprovalOptions::Scrubbers` applies deterministic transformations (such as
+  `ReplaceSubstringScrubber`, `NormalizeLineEndingsScrubber` and
+  `StripTrailingWhitespaceScrubber`) before comparing or writing.
+- An `Extension` may not have a part named `received`, which would make the
+  approved name ambiguous. Two tests must not use one name in one directory.
+- Accept received files with [`--approve`](progmasoft-runner.md#approving-received-outputs).
+  Macros: `CATCH3_CHECK_APPROVAL`, `CATCH3_REQUIRE_APPROVAL`,
+  `CATCH3_CHECK_BINARY_APPROVAL`, `CATCH3_REQUIRE_BINARY_APPROVAL`.
+
+### Golden master testing
+
+`<Canonique/Catch3/GoldenMaster.hpp>` provides `VerifyGoldenMaster`, which runs
+a batch of named `GoldenMasterCase<Input>` values through a producer and
+compares or records every output in `<Directory>/<case>.approved.<ext>`:
+
+- `GoldenMasterMode::kVerify` detects drift and writes `.received` files.
+- `GoldenMasterMode::kRecordMissing` records absent baselines and checks the
+  others; `GoldenMasterMode::kRecordAll` stores the output of every case that
+  differs from its file in any byte.
+  `GoldenMasterModeFromEnvironment("CATCH3_UPDATE_GOLDEN")` maps environment
+  settings to a mode.
+- Outputs are text, JSON, XML or binary, with scrubbers for all but binary.
+  Case names must differ in more than letter case, since some filesystems do
+  not tell them apart. `GoldenMasterResult::Describe()` summarizes a batch.
+  Macros: `CATCH3_CHECK_GOLDEN_MASTER`, `CATCH3_REQUIRE_GOLDEN_MASTER`.
+
 ## Virtual clock
 
 `<Progmasoft/Catch3/VirtualClock.hpp>` provides `VirtualClock`, a clock whose
@@ -189,36 +281,104 @@ must not use it at the same time (`--in-process` runs them one after another).
 
 ## Isolated filesystem
 
-`<Progmasoft/Catch3/IsolatedFilesystem.hpp>` provides `IsolatedFilesystem`, a
-fresh temporary directory created for one test and removed automatically when
-it goes out of scope. Every operation takes paths relative to `Root()` and
-rejects absolute paths, `..` traversal, and symbolic links that escape the
-sandbox.
+`<Canonique/Catch3/IsolatedFilesystem.hpp>` provides `IsolatedFilesystem`, a
+fresh temporary directory for one test, removed when it goes out of scope:
 
 ```cpp
-using Progmasoft::Catch3::IsolatedFilesystem;
+using Canonique::Catch3::IsolatedFilesystem;
 
 IsolatedFilesystem fs;
 fs.WriteFile("config/app.ini", "mode=test\n");
 CHECK(fs.ReadFile("config/app.ini") == "mode=test\n");
 ```
 
-- `IsolatedFilesystem(prefix)` allocates a unique directory under
-  `std::filesystem::temp_directory_path()` (which the Catch3 runner already
-  points at the test's own temporary directory). `IsolatedFilesystem::Under`
-  creates one under an explicit parent directory.
+- `IsolatedFilesystem(prefix)` makes a unique directory under
+  `std::filesystem::temp_directory_path()`, which the Catch3 runner points at
+  the test's own temporary directory. `IsolatedFilesystem::Under` makes one
+  under another parent.
 - `WriteFile`, `WriteBytes`, `AppendFile`, `ReadFile`, `ReadBytes`,
   `CreateDirectory`, `CopyIn`, `Remove`, `Exists`, `IsFile`, `IsDirectory`,
-  `FileSize`, `List`, and `ListRecursive` operate strictly inside `Root()` in
-  binary mode and return deterministic sorted listings.
-- On destruction, read-only files created inside the sandbox are made writable
-  before removal so cleanup succeeds across platforms. Call `Keep()` to leave
-  the directory on disk for post-mortem inspection.
-- `IsolatedFilesystem::WorkingDirectoryScope` switches the process working
-  directory to `Root()` or a subdirectory and restores the previous working
-  directory on scope exit. Because the working directory is process-wide, it is
-  isolated across parallel worker processes of the Catch3 runner and runs
-  sequentially under `--in-process`.
+  `FileSize`, `List` and `ListRecursive` take paths relative to `Root()`. Files
+  are read and written in binary mode; listings are sorted.
+- Call `Keep()` to leave the directory on disk. Read-only files are made
+  writable before removal.
+- `IsolatedFilesystem::WorkingDirectoryScope` changes the working directory of
+  the process to `Root()` or a directory in it, and back at the end of the
+  scope.
+
+It protects a test against its own mistakes, not against hostile code:
+
+- An operation refuses an absolute path, one that leads outside the root
+  through `..`, a symbolic link or a junction, and one through a link whose
+  target does not exist.
+- `CopyIn` copies a link to a file as that file, wherever it is, so a directory
+  of Bazel's runfiles can be copied. It refuses, before it copies anything, a
+  link to a directory outside the source tree, one that leads nowhere, a cycle,
+  a destination link that leads out of the root and a copy of a directory into
+  itself.
+- `Remove` and the destructor delete a link and never what it leads to, and
+  nothing at all when the root or a directory above it has been replaced.
+- It does not protect against another process or thread changing the tree
+  while an operation runs, against a hard link to a file outside, or against
+  code that uses a path from `Path()` after putting a link there.
+
+## Fixture lifecycle extensions
+
+`<Canonique/Catch3/Fixture.hpp>` adds setup and teardown hooks and resources
+that are released in reverse order to Catch2's fixtures.
+
+```cpp
+using Canonique::Catch3::IsolatedFilesystem;
+using Canonique::Catch3::LifecycleFixture;
+
+class WorkspaceFixture : public LifecycleFixture
+{
+public:
+    void SetUp() override
+    {
+        workspace = &Own<IsolatedFilesystem>("work-");
+        OnTeardown([this] { /* runs before the workspace is removed */ });
+    }
+
+    void TearDown() override
+    {
+        if (TestFailed() && workspace != nullptr)
+        {
+            workspace->Keep();
+        }
+    }
+
+    IsolatedFilesystem *workspace = nullptr;
+};
+
+CATCH3_FIXTURE_TEST_CASE(WorkspaceFixture, "Runs with explicit lifecycle")
+{
+    workspace->WriteFile("data.txt", "ok");
+    CHECK(workspace->ReadFile("data.txt") == "ok");
+}
+```
+
+A test case with sections runs once for every path to a leaf section. The
+hooks belong to these runs, not to single `SECTION`s: nested sections are
+inside one run.
+
+| | `CATCH3_FIXTURE_TEST_CASE` | `CATCH3_PERSISTENT_FIXTURE_TEST_CASE` |
+| --- | --- | --- |
+| Fixture, `SetUp()`, `TearDown()`, release | every run | once for the test case |
+| `BeforeEachRun()`, `AfterEachRun()` | every run | every run |
+
+- A failed assertion, an exception and `SKIP()` end a run, and the hooks that
+  pair with those that ran still run. A crash, such as a segmentation fault,
+  runs nothing.
+- If `SetUp()` fails, only the resources it took are released.
+- `TestFailed()` is true after any failed assertion since `SetUp()` started,
+  also one that did not end the test, and after a teardown error. `RunCount()`
+  numbers the run from 1.
+- What `AfterEachRun()`, `TearDown()` or the release of a resource throws fails
+  the test case, is reported once and does not stop the other steps. This
+  includes a throwing destructor of an owned object.
+- `ResourceScope` also works alone in any `TEST_CASE`: `Own<T>(args...)`,
+  `OwnWithDeleter(value, fn)` and `OnTeardown(fn)`.
 
 ## Structured results and XML
 
@@ -341,7 +501,7 @@ macOS can select Apple Clang with `CC=clang CXX=clang++` before configuration.
 
 Do not rename or rewrite Catch2 headers, `Catch` symbols, macros, runner options,
 or upstream coding style as part of this extension. New functionality belongs
-in separately licensed Progmasoft headers and uses Progmasoft's PascalCase C++
+in separately licensed headers under `Canonique/Catch3` and uses PascalCase C++
 types/functions and project naming conventions. Catch2-originated source files
 remain under BSL-1.0; Progmasoft-authored source files are under
 LGPL-3.0-or-later, as their headers say. The two

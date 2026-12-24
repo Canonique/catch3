@@ -25,6 +25,7 @@ namespace Progmasoft::Catch3 {
         kInvalidName,
         kInvalidOptions,
         kIoError,
+        kParseError,
     };
 
     struct SnapshotOptions final {
@@ -33,7 +34,10 @@ namespace Progmasoft::Catch3 {
         bool NormalizeLineEndings = true;
     };
 
-    /// Structured comparison result; DifferenceLine/Column are one-based.
+    /// Structured comparison result; DifferenceLine/Column are one-based for
+    /// text snapshots, DifferencePath names the JSON/XML path for structured
+    /// snapshots, and DifferenceOffset is the zero-based byte offset for binary
+    /// snapshots.
     struct SnapshotResult final {
         SnapshotStatus Status = SnapshotStatus::kInvalidOptions;
         std::filesystem::path File;
@@ -42,6 +46,10 @@ namespace Progmasoft::Catch3 {
         std::string Message;
         std::size_t DifferenceLine = 0;
         std::size_t DifferenceColumn = 0;
+        std::string DifferencePath;
+        std::size_t DifferenceOffset = 0;
+        std::size_t ExpectedSize = 0;
+        std::size_t ActualSize = 0;
 
         [[nodiscard]] bool Succeeded() const noexcept;
     };
