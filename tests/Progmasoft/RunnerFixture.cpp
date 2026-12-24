@@ -387,7 +387,7 @@ namespace
         void
         SetUp() override
         {
-            CHECK(1 + 1 == 3);
+            FAIL_CHECK("persistent set-up boom");
         }
     };
 

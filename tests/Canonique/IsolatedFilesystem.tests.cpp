@@ -216,6 +216,18 @@ namespace
                 & std::filesystem::perms::owner_write)
                != std::filesystem::perms::none;
     }
+
+    /// MSVC's library makes a file read-only only when nobody may write it.
+    void
+    MakeReadOnly(const std::filesystem::path &path)
+    {
+        std::filesystem::permissions(path,
+                                     std::filesystem::perms::owner_write
+                                         | std::filesystem::perms::group_write
+                                         | std::filesystem::perms::others_write,
+                                     std::filesystem::perm_options::remove);
+        REQUIRE_FALSE(OwnerCanWrite(path));
+    }
 } // namespace
 
 TEST_CASE("IsolatedFilesystem cleanup leaves what a link at its root leads to",
@@ -224,9 +236,7 @@ TEST_CASE("IsolatedFilesystem cleanup leaves what a link at its root leads to",
     const IsolatedFilesystem holder;
     const IsolatedFilesystem outside;
     const auto kept = outside.WriteFile("keep.txt", "keep");
-    std::filesystem::permissions(kept,
-                                 std::filesystem::perms::owner_write,
-                                 std::filesystem::perm_options::remove);
+    MakeReadOnly(kept);
     std::filesystem::path root;
     {
         const auto sandbox

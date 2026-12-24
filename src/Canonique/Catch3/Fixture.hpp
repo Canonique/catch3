@@ -74,6 +74,7 @@ namespace Canonique::Catch3
         [[nodiscard]] std::optional<std::string>
         RunTeardownStep(Step &&step) noexcept
         {
+            std::optional<std::string> problem;
             CATCH_TRY
             {
                 std::forward<Step>(step)();
@@ -84,9 +85,9 @@ namespace Canonique::Catch3
             {}
             CATCH_CATCH_ALL
             {
-                return Catch::translateActiveException();
+                problem = Catch::translateActiveException();
             }
-            return std::nullopt;
+            return problem;
         }
 
         inline void
@@ -590,6 +591,9 @@ namespace Canonique::Catch3
                 CATCH_CATCH_ALL
                 {
                     setupException_ = std::current_exception();
+                }
+                if (fixture_ == nullptr)
+                {
                     return;
                 }
                 LifecycleFixture &base = *fixture_;
