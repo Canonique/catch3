@@ -437,7 +437,7 @@ In the Bazel Central Registry, from 0.5.0 on, the module is
 `progmasoft_catch3`, for Bazel 8 and later:
 
 ```starlark
-bazel_dep(name = "progmasoft_catch3", version = "0.5.0")
+bazel_dep(name = "progmasoft_catch3", version = "0.6.0")
 ```
 
 Its targets are `@progmasoft_catch3//:catch3` and
