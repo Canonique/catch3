@@ -405,7 +405,7 @@ CATCH3_FIXTURE_TEST_CASE(ReportsVerdict,
                          "lifecycle failed check",
                          "[.][lifecycle]")
 {
-    CHECK(1 + 1 == 3);
+    FAIL_CHECK("fixture body boom");
 }
 
 CATCH3_FIXTURE_TEST_CASE(OwnsNoisy,
