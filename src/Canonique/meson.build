@@ -10,5 +10,6 @@ if get_option('install')
   install_headers('Catch3/Fixture.hpp', subdir: 'Canonique/Catch3')
   install_headers('Catch3/GoldenMaster.hpp', subdir: 'Canonique/Catch3')
   install_headers('Catch3/IsolatedFilesystem.hpp', subdir: 'Canonique/Catch3')
+  install_headers('Catch3/MockMatchers.hpp', subdir: 'Canonique/Catch3')
   install_headers('Catch3/StructuredSnapshot.hpp', subdir: 'Canonique/Catch3')
 endif

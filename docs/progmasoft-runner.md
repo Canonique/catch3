@@ -257,7 +257,8 @@ test binary, without running tests:
 
 The directory follows `=`: `--approve` takes no test specs, and without a
 directory it scans the current one. Each `*.received.*` file is renamed over its
-`*.approved.*` file in one step, so an approved file is never half written.
+`*.approved.*` file in one step, so an approved file is never half written. The files are taken one after another:
+when one of them fails, those before it stay approved.
 Every such file below the directory is accepted, also one left by a test that
 did not run since, so look at the dry run first. Symbolic links and other
 non-regular files are refused and linked directories are not entered. The exit

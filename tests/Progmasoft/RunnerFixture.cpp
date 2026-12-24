@@ -5,6 +5,7 @@
 // tests start it and check what the runner made of each misbehaviour.
 
 #include <Canonique/Catch3/Fixture.hpp>
+#include <Progmasoft/Catch3/Matchers/String.hpp>
 #include <Progmasoft/Catch3/Mock.hpp>
 #include <Progmasoft/Catch3/Runner.hpp>
 #include <Progmasoft/Catch3/TestMacros.hpp>
@@ -297,6 +298,18 @@ TEST_CASE("fixture mock call after retirement", "[fixture][mock]")
         .RetiresOnSaturation();
     CHECK(counter.Next(0) == 1);
     CHECK(counter.Next(9) == 0);
+}
+
+TEST_CASE("fixture mock combined matcher unexpected call", "[fixture][mock]")
+{
+    Progmasoft::Catch3::MockFunction<int(std::string)> get{ "Get" };
+    CATCH3_EXPECT_CALL(get)(
+        Canonique::Catch3::AllOf(
+            Catch::Matchers::StartsWith("a"),
+            Canonique::Catch3::Not(Canonique::Catch3::AnyOf("ab", "ac"))))
+        .Returns(1);
+    CHECK(get("az") == 1);
+    CHECK(get("ab") == 0);
 }
 
 TEST_CASE("fixture mock naggy uninteresting call", "[fixture][mock-naggy]")

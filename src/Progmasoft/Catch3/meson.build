@@ -377,7 +377,7 @@ if get_option('install')
     catch3,
     filebase: 'catch3',
     description: 'A C++ test framework with a Catch2-compatible API; headers need C++17 and above',
-    url: 'https://github.com/Progmasoft/catch3',
+    url: 'https://github.com/Canonique/catch3',
   )
 endif
 
