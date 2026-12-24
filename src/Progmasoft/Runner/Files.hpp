@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 namespace Progmasoft::Catch3::Runner
@@ -46,6 +47,14 @@ namespace Progmasoft::Catch3::Runner
     Status
     WriteFileAtomically(const std::filesystem::path &file,
                         std::string_view contents);
+
+    /// Moves `from` to `to`, on the same volume, in one step, also on
+    /// Windows. Without `replaceExisting` a `to` that exists is left alone
+    /// and the move fails. `from` may remain after a failed move.
+    [[nodiscard]] std::error_code
+    MoveIntoPlace(const std::filesystem::path &from,
+                  const std::filesystem::path &to,
+                  bool replaceExisting);
 
     /// Creates an empty file only the user can read and write, truncating a
     /// regular file of that name. A symbolic link or anything else that is

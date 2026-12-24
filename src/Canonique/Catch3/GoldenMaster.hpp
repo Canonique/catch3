@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Progmasoft.
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #pragma once
 
-#include <Progmasoft/Catch3/Approval.hpp>
+#include <Canonique/Catch3/Approval.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -14,7 +15,7 @@
 #include <utility>
 #include <vector>
 
-namespace Progmasoft::Catch3 {
+namespace Canonique::Catch3 {
 
     /// Controls whether Golden Master runs verify baselines or record them.
     enum class GoldenMasterMode : unsigned char {
@@ -81,6 +82,15 @@ namespace Progmasoft::Catch3 {
 
     namespace Detail {
 
+        /// Removes the received file of `name`, so that one of an earlier run
+        /// cannot be approved when this one fails before writing its own.
+        void DiscardGoldenMasterReceived( std::string_view name,
+                                          const GoldenMasterOptions& options );
+
+        /// `name` with ASCII letters in lower case: names that differ only
+        /// in case share their files on Windows and macOS.
+        [[nodiscard]] std::string FoldGoldenMasterName( std::string name );
+
         [[nodiscard]] GoldenMasterCaseResult
         EvaluateGoldenMasterCase( std::string_view name,
                                   std::string_view actual,
@@ -109,17 +119,21 @@ namespace Progmasoft::Catch3 {
         std::set<std::string> seenNames;
 
         for ( const auto& item : cases ) {
-            if ( !seenNames.insert( item.Name ).second ) {
+            if ( !seenNames
+                      .insert( Detail::FoldGoldenMasterName( item.Name ) )
+                      .second ) {
                 GoldenMasterCaseResult duplicate;
                 duplicate.Name = item.Name;
                 duplicate.Status = SnapshotStatus::kInvalidName;
                 duplicate.Message =
-                    "duplicate golden master case name '" + item.Name + "'";
+                    "duplicate golden master case name '" + item.Name +
+                    "' (letter case is not told apart)";
                 Detail::RecordGoldenMasterOutcome( result,
                                                    std::move( duplicate ) );
                 continue;
             }
 
+            Detail::DiscardGoldenMasterReceived( item.Name, options );
             using RawOutput = decltype( producer( item.Value ) );
             using Output = std::decay_t<RawOutput>;
             if constexpr ( std::is_same_v<Output, std::vector<std::uint8_t>> ) {
@@ -139,4 +153,18 @@ namespace Progmasoft::Catch3 {
         return result;
     }
 
-} // namespace Progmasoft::Catch3
+} // namespace Canonique::Catch3
+
+/// Runs a golden master batch and reports the drifted and failing cases.
+#define CATCH3_CHECK_GOLDEN_MASTER(cases, producer, options)                   \
+    CATCH3_INTERNAL_VERIFY(                                                    \
+        CATCH3_INTERNAL_CHECK,                                                 \
+        Describe(),                                                            \
+        ::Canonique::Catch3::VerifyGoldenMaster(cases, producer, options))
+
+/// As CATCH3_CHECK_GOLDEN_MASTER, but ends the test case on failure.
+#define CATCH3_REQUIRE_GOLDEN_MASTER(cases, producer, options)                 \
+    CATCH3_INTERNAL_VERIFY(                                                    \
+        CATCH3_INTERNAL_REQUIRE,                                               \
+        Describe(),                                                            \
+        ::Canonique::Catch3::VerifyGoldenMaster(cases, producer, options))

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Progmasoft.
 // SPDX-License-Identifier: LGPL-3.0-or-later
+#include <Canonique/Runner/ApprovalPromotion.hpp>
 #include <Progmasoft/Catch3/Runner.hpp>
 #include <Progmasoft/Catch3/Version.hpp>
 #include <Progmasoft/Catch3/XmlWriter.hpp>
@@ -24,7 +25,6 @@
 
 #include "CoverageReport.hpp"
 #include "Analysis.hpp"
-#include "ApprovalPromotion.hpp"
 #include "Catalog.hpp"
 #include "Console.hpp"
 #include "Execution.hpp"
@@ -745,14 +745,18 @@ namespace Progmasoft::Catch3
                 = options.approveDirectory.empty()
                       ? std::filesystem::path{ "." }
                       : std::filesystem::path{ options.approveDirectory };
+            namespace Approval = ::Canonique::Catch3::Runner;
+            // path::string() throws on Windows for names the code page lacks.
+            using ::Canonique::Catch3::Detail::PathText;
             const auto result
-                = Runner::ApproveReceivedFiles(directory, options.approveDryRun);
+                = Approval::ApproveReceivedFiles(directory,
+                                                 options.approveDryRun);
             for (const auto &entry : result.promoted)
             {
                 std::printf("%s: %s -> %s\n",
                             result.dryRun ? "would approve" : "approved",
-                            entry.received.string().c_str(),
-                            entry.approved.string().c_str());
+                            PathText(entry.received).c_str(),
+                            PathText(entry.approved).c_str());
             }
             for (const auto &error : result.errors)
             {
@@ -761,7 +765,7 @@ namespace Progmasoft::Catch3
             if (result.promoted.empty() && result.Succeeded())
             {
                 std::printf("0 pending approval file(s) found under '%s'\n",
-                            directory.string().c_str());
+                            PathText(directory).c_str());
             }
             else if (!result.promoted.empty())
             {

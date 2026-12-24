@@ -96,6 +96,8 @@ namespace Catch {
 
         const AssertionResult* getLastResult() const override;
 
+        uint64_t getFailedAssertionCount() const override;
+
         void exceptionEarlyReported() override;
 
         void handleFatalErrorCondition( StringRef message ) override;

@@ -11,9 +11,9 @@
 //  This file is an amalgamation of multiple different files.
 //  You probably shouldn't edit it directly.
 //
-//  The parts that come from src/Progmasoft, the Catch3 runner, keep
-//  their own copyright and license lines (LGPL-3.0-or-later). The
-//  runner needs C++17.
+//  The parts that come from src/Progmasoft, the Catch3 runner, and
+//  from src/Canonique keep their own copyright and license lines
+//  (LGPL-3.0-or-later). The runner needs C++17.
 //  ----------------------------------------------------------
 
 #include "catch_amalgamated.hpp"
@@ -521,7 +521,9 @@ namespace Progmasoft::Catch3::Runner
     /// reports, the history and the coverage exports of LLVM are all JSON.
     ///
     /// Numbers are kept as `double`, which represents every integer the
-    /// runner writes (counts, microseconds, 32-bit seeds) exactly.
+    /// runner writes (counts, microseconds, 32-bit seeds) exactly. A number
+    /// read with JsonNumbers::kKeepText keeps its digits too, and is written
+    /// back with them.
     class JsonValue final
     {
     public:
@@ -563,6 +565,11 @@ namespace Progmasoft::Catch3::Runner
 
         [[nodiscard]] static JsonValue
         Object(JsonMembers members = {});
+
+        /// A number that is written as `text`, a JSON number; `value` is the
+        /// double nearest to it.
+        [[nodiscard]] static JsonValue
+        NumberFromText(std::string text, double value);
 
         [[nodiscard]] Kind
         GetKind() const noexcept
@@ -612,6 +619,11 @@ namespace Progmasoft::Catch3::Runner
 
         [[nodiscard]] std::uint64_t
         AsUnsigned(std::uint64_t fallback = 0) const noexcept;
+
+        /// The digits of a number that was read with them; anything else has
+        /// none.
+        [[nodiscard]] const std::string &
+        NumberText() const noexcept;
 
         /// The text of a string; anything else reads as the empty string.
         [[nodiscard]] const std::string &
@@ -669,9 +681,18 @@ namespace Progmasoft::Catch3::Runner
         std::unique_ptr<JsonMembers> members_;
     };
 
+    /// What ParseJson keeps of a number.
+    enum class JsonNumbers : std::uint8_t
+    {
+        kAsDouble,
+        /// Also its digits, for comparisons a double cannot make.
+        kKeepText,
+    };
+
     /// Reads one JSON document; whitespace may surround it.
     [[nodiscard]] Expected<JsonValue>
-    ParseJson(std::string_view text);
+    ParseJson(std::string_view text,
+              JsonNumbers numbers = JsonNumbers::kAsDouble);
 
     /// Appends `text` to `output` as a JSON string literal.
     void
@@ -1270,54 +1291,6 @@ namespace Progmasoft::Catch3::Runner
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 
-namespace Progmasoft::Catch3::Runner
-{
-    /// One pending approval file promoted from received to approved.
-    struct ApprovalPromotionEntry final
-    {
-        std::filesystem::path received;
-        std::filesystem::path approved;
-    };
-
-    /// One error encountered while inspecting or promoting approval files.
-    struct ApprovalPromotionError final
-    {
-        std::filesystem::path file;
-        std::string message;
-    };
-
-    /// Result of scanning a directory tree for pending received approval files.
-    struct ApprovalPromotionResult final
-    {
-        std::vector<ApprovalPromotionEntry> promoted;
-        std::vector<ApprovalPromotionError> errors;
-        bool dryRun = false;
-
-        [[nodiscard]] bool
-        Succeeded() const noexcept
-        {
-            return errors.empty();
-        }
-    };
-
-    /// Maps a received approval path (`name.received.ext`) to its matching
-    /// approved path (`name.approved.ext`). Returns `std::nullopt` when the
-    /// filename does not match that pattern.
-    [[nodiscard]] std::optional<std::filesystem::path>
-    ApprovedPathForReceived(const std::filesystem::path &receivedPath);
-
-    /// Recursively finds received approval files beneath `rootDirectory` and
-    /// promotes each regular file to its matching approved file atomically
-    /// (or reports what would be promoted when `dryRun` is true). Symbolic
-    /// links and non-regular files are refused.
-    [[nodiscard]] ApprovalPromotionResult
-    ApproveReceivedFiles(const std::filesystem::path &rootDirectory,
-                         bool dryRun = false);
-} // namespace Progmasoft::Catch3::Runner
-// Copyright (c) 2026 Progmasoft.
-// SPDX-License-Identifier: LGPL-3.0-or-later
-
-
 
 #include <cstdio>
 
@@ -1508,6 +1481,7 @@ namespace Progmasoft::Catch3::Runner
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 
+#include <system_error>
 
 namespace Progmasoft::Catch3::Runner
 {
@@ -1545,6 +1519,14 @@ namespace Progmasoft::Catch3::Runner
     Status
     WriteFileAtomically(const std::filesystem::path &file,
                         std::string_view contents);
+
+    /// Moves `from` to `to`, on the same volume, in one step, also on
+    /// Windows. Without `replaceExisting` a `to` that exists is left alone
+    /// and the move fails. `from` may remain after a failed move.
+    [[nodiscard]] std::error_code
+    MoveIntoPlace(const std::filesystem::path &from,
+                  const std::filesystem::path &to,
+                  bool replaceExisting);
 
     /// Creates an empty file only the user can read and write, truncating a
     /// regular file of that name. A symbolic link or anything else that is
@@ -2348,6 +2330,73 @@ namespace Progmasoft::Catch3::Runner
         std::array<std::optional<std::string>, 3> previous_;
     };
 } // namespace Progmasoft::Catch3::Runner
+// Copyright (c) 2026 Progmasoft.
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// Copyright (c) 2026 Progmasoft.
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+
+namespace Canonique::Catch3::Detail
+{
+    /// The path as UTF-8, for messages. Unlike `path::string()` it cannot
+    /// fail on a Windows name outside the active code page.
+    [[nodiscard]] inline std::string
+    PathText(const std::filesystem::path &path)
+    {
+        // std::u8string from C++20 on, std::string before it.
+        const auto text = path.u8string();
+        return std::string(text.begin(), text.end());
+    }
+} // namespace Canonique::Catch3::Detail
+
+namespace Canonique::Catch3::Runner
+{
+    /// One pending approval file promoted from received to approved.
+    struct ApprovalPromotionEntry final
+    {
+        std::filesystem::path received;
+        std::filesystem::path approved;
+    };
+
+    /// One error encountered while inspecting or promoting approval files.
+    struct ApprovalPromotionError final
+    {
+        std::filesystem::path file;
+        std::string message;
+    };
+
+    /// Result of scanning a directory tree for pending received approval files.
+    struct ApprovalPromotionResult final
+    {
+        std::vector<ApprovalPromotionEntry> promoted;
+        std::vector<ApprovalPromotionError> errors;
+        bool dryRun = false;
+
+        [[nodiscard]] bool
+        Succeeded() const noexcept
+        {
+            return errors.empty();
+        }
+    };
+
+    /// Maps a received approval path (`name.received.ext`) to its matching
+    /// approved path (`name.approved.ext`). Returns `std::nullopt` when the
+    /// filename does not match that pattern.
+    [[nodiscard]] std::optional<std::filesystem::path>
+    ApprovedPathForReceived(const std::filesystem::path &receivedPath);
+
+    /// Finds the received files below `rootDirectory` and renames each over
+    /// its approved file, one atomic step per file (with `dryRun`, only lists
+    /// them). Symbolic links and other non-regular files are refused, and
+    /// linked directories are not entered. A directory that cannot be read is
+    /// an error; the files found elsewhere are still promoted.
+    [[nodiscard]] ApprovalPromotionResult
+    ApproveReceivedFiles(const std::filesystem::path &rootDirectory,
+                         bool dryRun = false);
+} // namespace Canonique::Catch3::Runner
 // Copyright (c) 2026 Progmasoft.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
@@ -5276,9 +5325,9 @@ namespace Catch {
 
         auto const& testInfo = testCase.getTestCaseInfo();
         m_reporter->testCaseStarting(testInfo);
-        testCase.prepareTestCase();
+        // Set first: a fixture may assert while it is prepared.
         m_activeTestCase = &testCase;
-
+        testCase.prepareTestCase();
 
         ITracker& rootTracker = m_trackerContext.startRun();
         assert(rootTracker.isSectionTracker());
@@ -5344,6 +5393,11 @@ namespace Catch {
             ++testRuns;
         } while (!m_testCaseTracker->isSuccessfullyCompleted() && !aborting());
 
+        // Torn down before the totals are taken, so that what a fixture
+        // reports then fails this test case.
+        testCase.tearDownTestCase();
+        updateTotalsFromAtomics();
+
         Totals deltaTotals = m_totals.delta(prevTotals);
         if (testInfo.expectedToFail() && deltaTotals.testCases.passed > 0) {
             deltaTotals.assertions.failed++;
@@ -5351,7 +5405,6 @@ namespace Catch {
             deltaTotals.testCases.failed++;
         }
         m_totals.testCases += deltaTotals.testCases;
-        testCase.tearDownTestCase();
         m_reporter->testCaseEnded(TestCaseStats(testInfo,
                                   deltaTotals,
                                   std::move( redirectedCout ),
@@ -5554,6 +5607,13 @@ namespace Catch {
         return m_activeTestCase
             ? m_activeTestCase->getTestCaseInfo().name
             : std::string();
+    }
+
+    uint64_t
+    RunContext::getFailedAssertionCount() const
+    {
+        return m_atomicAssertionCount.failed
+               + m_atomicAssertionCount.failedButOk;
     }
 
     const AssertionResult * RunContext::getLastResult() const {
@@ -10474,223 +10534,6 @@ namespace Progmasoft::Catch3::Runner
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 
-#include <system_error>
-
-namespace Progmasoft::Catch3::Runner
-{
-    namespace
-    {
-        constexpr std::string_view kReceivedMarker = ".received.";
-        constexpr std::string_view kApprovedMarker = ".approved.";
-
-        bool
-        IsUnsafeTarget(const std::filesystem::path &path,
-                       bool &exists,
-                       std::string &errorMessage)
-        {
-            std::error_code error;
-            const auto status = std::filesystem::symlink_status(path, error);
-            if (error)
-            {
-                if (error == std::errc::no_such_file_or_directory)
-                {
-                    exists = false;
-                    return false;
-                }
-                errorMessage = "failed to inspect '" + path.string()
-                               + "': " + error.message();
-                return true;
-            }
-            if (status.type() == std::filesystem::file_type::not_found)
-            {
-                exists = false;
-                return false;
-            }
-            if (status.type() == std::filesystem::file_type::symlink)
-            {
-                errorMessage = "refusing to use symbolic link '"
-                               + path.string() + "'";
-                return true;
-            }
-            if (status.type() != std::filesystem::file_type::regular)
-            {
-                errorMessage = "path '" + path.string()
-                               + "' is not a regular file";
-                return true;
-            }
-            exists = true;
-            return false;
-        }
-    } // namespace
-
-    std::optional<std::filesystem::path>
-    ApprovedPathForReceived(const std::filesystem::path &receivedPath)
-    {
-        const std::string filename = receivedPath.filename().string();
-        const std::size_t marker = filename.rfind(kReceivedMarker);
-        if (marker == std::string::npos || marker == 0)
-        {
-            return std::nullopt;
-        }
-        const std::size_t extensionStart = marker + kReceivedMarker.size();
-        if (extensionStart >= filename.size())
-        {
-            return std::nullopt;
-        }
-        std::string approvedName;
-        approvedName.reserve(filename.size());
-        approvedName.append(filename, 0, marker);
-        approvedName.append(kApprovedMarker);
-        approvedName.append(filename, extensionStart);
-        return receivedPath.parent_path() / approvedName;
-    }
-
-    ApprovalPromotionResult
-    ApproveReceivedFiles(const std::filesystem::path &rootDirectory,
-                         bool dryRun)
-    {
-        ApprovalPromotionResult result;
-        result.dryRun = dryRun;
-
-        if (rootDirectory.empty())
-        {
-            result.errors.push_back(
-                { rootDirectory, "approval directory cannot be empty" });
-            return result;
-        }
-
-        std::error_code error;
-        const auto rootStatus
-            = std::filesystem::symlink_status(rootDirectory, error);
-        if (error || rootStatus.type() == std::filesystem::file_type::not_found)
-        {
-            result.errors.push_back(
-                { rootDirectory,
-                  "approval directory '" + rootDirectory.string()
-                      + "' does not exist" });
-            return result;
-        }
-        if (rootStatus.type() == std::filesystem::file_type::symlink)
-        {
-            result.errors.push_back(
-                { rootDirectory,
-                  "refusing to traverse symbolic link directory '"
-                      + rootDirectory.string() + "'" });
-            return result;
-        }
-        if (rootStatus.type() != std::filesystem::file_type::directory)
-        {
-            result.errors.push_back(
-                { rootDirectory,
-                  "approval path '" + rootDirectory.string()
-                      + "' is not a directory" });
-            return result;
-        }
-
-        std::vector<ApprovalPromotionEntry> candidates;
-        std::filesystem::recursive_directory_iterator iterator(
-            rootDirectory, std::filesystem::directory_options::none, error);
-        if (error)
-        {
-            result.errors.push_back(
-                { rootDirectory,
-                  "failed to scan approval directory '" + rootDirectory.string()
-                      + "': " + error.message() });
-            return result;
-        }
-
-        const std::filesystem::recursive_directory_iterator end;
-        for (; iterator != end; iterator.increment(error))
-        {
-            if (error)
-            {
-                result.errors.push_back(
-                    { rootDirectory,
-                      "failed while scanning approval directory: "
-                          + error.message() });
-                break;
-            }
-            const auto &entryPath = iterator->path();
-            auto approvedPath = ApprovedPathForReceived(entryPath);
-            if (!approvedPath)
-            {
-                continue;
-            }
-            candidates.push_back({ entryPath, std::move(*approvedPath) });
-        }
-
-        std::sort(candidates.begin(),
-                  candidates.end(),
-                  [](const ApprovalPromotionEntry &left,
-                     const ApprovalPromotionEntry &right) {
-                      return left.received.generic_string()
-                             < right.received.generic_string();
-                  });
-
-        for (auto &candidate : candidates)
-        {
-            bool receivedExists = false;
-            std::string problem;
-            if (IsUnsafeTarget(candidate.received, receivedExists, problem))
-            {
-                result.errors.push_back(
-                    { candidate.received, std::move(problem) });
-                continue;
-            }
-            if (!receivedExists)
-            {
-                continue;
-            }
-
-            bool approvedExists = false;
-            if (IsUnsafeTarget(candidate.approved, approvedExists, problem))
-            {
-                result.errors.push_back(
-                    { candidate.approved, std::move(problem) });
-                continue;
-            }
-
-            if (dryRun)
-            {
-                result.promoted.push_back(std::move(candidate));
-                continue;
-            }
-
-            auto contents = ReadFile(candidate.received);
-            if (!contents)
-            {
-                result.errors.push_back(
-                    { candidate.received, contents.GetError().Message() });
-                continue;
-            }
-            auto written = WriteFileAtomically(candidate.approved, *contents);
-            if (!written)
-            {
-                result.errors.push_back(
-                    { candidate.approved, written.GetError().Message() });
-                continue;
-            }
-            std::error_code removeError;
-            std::filesystem::remove(candidate.received, removeError);
-            if (removeError)
-            {
-                result.errors.push_back(
-                    { candidate.received,
-                      "promoted to '" + candidate.approved.string()
-                          + "', but failed to remove received file: "
-                          + removeError.message() });
-                continue;
-            }
-            result.promoted.push_back(std::move(candidate));
-        }
-
-        return result;
-    }
-} // namespace Progmasoft::Catch3::Runner
-// Copyright (c) 2026 Progmasoft.
-// SPDX-License-Identifier: LGPL-3.0-or-later
-
-
 namespace Progmasoft::Catch3::Runner
 {
     namespace
@@ -12762,10 +12605,17 @@ namespace Progmasoft::Catch3::Runner
 
 
 #if defined(_WIN32)
+#    if !defined(NOMINMAX)
+#        define NOMINMAX
+#    endif
+#    if !defined(WIN32_LEAN_AND_MEAN)
+#        define WIN32_LEAN_AND_MEAN
+#    endif
 #    include <fcntl.h>
 #    include <io.h>
 #    include <share.h>
 #    include <sys/stat.h>
+#    include <windows.h>
 #else
 #    include <fcntl.h>
 #    include <sys/stat.h>
@@ -12895,6 +12745,57 @@ namespace Progmasoft::Catch3::Runner
                          "': " + error.message()};
         }
         return Status::Ok();
+    }
+
+    std::error_code
+    MoveIntoPlace(const std::filesystem::path &from,
+                  const std::filesystem::path &to,
+                  bool replaceExisting)
+    {
+        std::error_code error;
+#if defined(_WIN32)
+        const DWORD flags
+            = MOVEFILE_WRITE_THROUGH
+              | (replaceExisting ? MOVEFILE_REPLACE_EXISTING : 0U);
+        // A reader or a virus scanner that has the destination open makes the
+        // move fail for a moment.
+        constexpr int kAttempts = 50;
+        for (int attempt = 1;; ++attempt)
+        {
+            if (MoveFileExW(from.c_str(), to.c_str(), flags) != 0)
+            {
+                return {};
+            }
+            const DWORD code = GetLastError();
+            if (attempt == kAttempts
+                || (code != ERROR_ACCESS_DENIED
+                    && code != ERROR_SHARING_VIOLATION))
+            {
+                return { static_cast<int>(code), std::system_category() };
+            }
+            Sleep(2);
+        }
+#else
+        if (replaceExisting)
+        {
+            std::filesystem::rename(from, to, error);
+            return error;
+        }
+        // Creating a hard link is atomic and refuses an existing file.
+        std::filesystem::create_hard_link(from, to, error);
+        std::error_code ignored;
+        if (!error)
+        {
+            std::filesystem::remove(from, ignored);
+        }
+        else if (!std::filesystem::exists(
+                     std::filesystem::symlink_status(to, ignored)))
+        {
+            // Not every filesystem has hard links.
+            std::filesystem::rename(from, to, error);
+        }
+        return error;
+#endif
     }
 
     Status
@@ -13947,7 +13848,6 @@ namespace Progmasoft::Catch3::Runner
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 
-
 namespace Progmasoft::Catch3::Runner
 {
     namespace
@@ -14014,6 +13914,25 @@ namespace Progmasoft::Catch3::Runner
                 case YYJSON_TYPE_NUM:
                     result = JsonValue{yyjson_get_num(value)};
                     return true;
+                case YYJSON_TYPE_RAW:
+                {
+                    // Only numbers are read raw. One too large for a double
+                    // keeps its text and reads as infinity.
+                    const char *text = yyjson_get_raw(value);
+                    yyjson_val number{};
+                    constexpr double kInfinity
+                        = std::numeric_limits<double>::infinity();
+                    double nearest = text[0] == '-' ? -kInfinity : kInfinity;
+                    if (yyjson_read_number(text, &number, 0, nullptr, nullptr)
+                        != nullptr)
+                    {
+                        nearest = yyjson_get_num(&number);
+                    }
+                    result = JsonValue::NumberFromText(
+                        std::string{ text, yyjson_get_len(value) },
+                        nearest);
+                    return true;
+                }
                 case YYJSON_TYPE_STR:
                     result = JsonValue{std::string_view{
                         yyjson_get_str(value), yyjson_get_len(value)}};
@@ -14091,7 +14010,14 @@ namespace Progmasoft::Catch3::Runner
                 case JsonValue::Kind::kBoolean:
                     return yyjson_mut_bool(document, value.AsBoolean());
                 case JsonValue::Kind::kNumber:
-                    return ToYyjsonNumber(document, value.AsNumber());
+                {
+                    const std::string &text = value.NumberText();
+                    return text.empty()
+                               ? ToYyjsonNumber(document, value.AsNumber())
+                               : yyjson_mut_rawn(document,
+                                                 text.data(),
+                                                 text.size());
+                }
                 case JsonValue::Kind::kString:
                 {
                     const std::string &text = value.AsString();
@@ -14294,6 +14220,20 @@ namespace Progmasoft::Catch3::Runner
         return value;
     }
 
+    JsonValue
+    JsonValue::NumberFromText(std::string text, double value)
+    {
+        JsonValue number{ value };
+        number.string_ = std::move(text);
+        return number;
+    }
+
+    const std::string &
+    JsonValue::NumberText() const noexcept
+    {
+        return kind_ == Kind::kNumber ? string_ : EmptyString();
+    }
+
     bool
     JsonValue::AsBoolean(bool fallback) const noexcept
     {
@@ -14421,13 +14361,17 @@ namespace Progmasoft::Catch3::Runner
     }
 
     Expected<JsonValue>
-    ParseJson(std::string_view text)
+    ParseJson(std::string_view text, JsonNumbers numbers)
     {
         yyjson_read_err error{};
+        const yyjson_read_flag flags
+            = numbers == JsonNumbers::kKeepText
+                  ? kReadFlags | YYJSON_READ_NUMBER_AS_RAW
+                  : kReadFlags;
         // Without YYJSON_READ_INSITU the text is only read.
         yyjson_doc *document = yyjson_read_opts(const_cast<char *>(text.data()),
                                                 text.size(),
-                                                kReadFlags,
+                                                flags,
                                                 nullptr,
                                                 &error);
         if (document == nullptr)
@@ -15625,6 +15569,13 @@ namespace Progmasoft::Catch3::Runner
         {
             return Error{ "--coverage runs every test in a process of its own, "
                           "so it cannot be used with --in-process or --break" };
+        }
+        // `--approve DIR` would read DIR as a test spec and promote the files
+        // below the current directory instead.
+        if (options.mode == Mode::kApprove && !options.testSpecs.empty())
+        {
+            return Error{ "--approve runs no tests and takes no test specs; "
+                          "name its directory as --approve=DIR" };
         }
         if (options.approveDryRun && options.mode != Mode::kApprove)
         {
@@ -20950,14 +20901,18 @@ namespace Progmasoft::Catch3
                 = options.approveDirectory.empty()
                       ? std::filesystem::path{ "." }
                       : std::filesystem::path{ options.approveDirectory };
+            namespace Approval = ::Canonique::Catch3::Runner;
+            // path::string() throws on Windows for names the code page lacks.
+            using ::Canonique::Catch3::Detail::PathText;
             const auto result
-                = Runner::ApproveReceivedFiles(directory, options.approveDryRun);
+                = Approval::ApproveReceivedFiles(directory,
+                                                 options.approveDryRun);
             for (const auto &entry : result.promoted)
             {
                 std::printf("%s: %s -> %s\n",
                             result.dryRun ? "would approve" : "approved",
-                            entry.received.string().c_str(),
-                            entry.approved.string().c_str());
+                            PathText(entry.received).c_str(),
+                            PathText(entry.approved).c_str());
             }
             for (const auto &error : result.errors)
             {
@@ -20966,7 +20921,7 @@ namespace Progmasoft::Catch3
             if (result.promoted.empty() && result.Succeeded())
             {
                 std::printf("0 pending approval file(s) found under '%s'\n",
-                            directory.string().c_str());
+                            PathText(directory).c_str());
             }
             else if (!result.promoted.empty())
             {
@@ -22921,3 +22876,221 @@ namespace Progmasoft::Catch3
         return error ? std::filesystem::path{"."} : directory;
     }
 } // namespace Progmasoft::Catch3
+// Copyright (c) 2026 Progmasoft.
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+
+namespace Canonique::Catch3::Runner
+{
+    namespace
+    {
+        using Detail::PathText;
+
+        bool
+        IsUnsafeTarget(const std::filesystem::path &path,
+                       bool &exists,
+                       std::string &errorMessage)
+        {
+            std::error_code error;
+            const auto status = std::filesystem::symlink_status(path, error);
+            if (error)
+            {
+                if (error == std::errc::no_such_file_or_directory)
+                {
+                    exists = false;
+                    return false;
+                }
+                errorMessage = "failed to inspect '" + PathText(path)
+                               + "': " + error.message();
+                return true;
+            }
+            if (status.type() == std::filesystem::file_type::not_found)
+            {
+                exists = false;
+                return false;
+            }
+            if (status.type() == std::filesystem::file_type::symlink)
+            {
+                errorMessage
+                    = "refusing to use symbolic link '" + PathText(path) + "'";
+                return true;
+            }
+            if (status.type() != std::filesystem::file_type::regular)
+            {
+                errorMessage
+                    = "path '" + PathText(path) + "' is not a regular file";
+                return true;
+            }
+            exists = true;
+            return false;
+        }
+
+        /// Collects the received files below `root`. Unlike a
+        /// recursive_directory_iterator, which ends the whole scan at its
+        /// first error, this records the error and goes on elsewhere.
+        void
+        FindReceived(const std::filesystem::path &root,
+                     std::vector<ApprovalPromotionEntry> &candidates,
+                     std::vector<ApprovalPromotionError> &errors)
+        {
+            std::vector<std::filesystem::path> pending{ root };
+            while (!pending.empty())
+            {
+                const auto directory = std::move(pending.back());
+                pending.pop_back();
+                std::error_code error;
+                std::filesystem::directory_iterator entry(directory, error);
+                for (const std::filesystem::directory_iterator end;
+                     !error && entry != end;
+                     entry.increment(error))
+                {
+                    std::error_code statusError;
+                    const auto status = entry->symlink_status(statusError);
+                    if (statusError)
+                    {
+                        errors.push_back(
+                            { entry->path(),
+                              "failed to inspect '" + PathText(entry->path())
+                                  + "': " + statusError.message() });
+                    }
+                    else if (std::filesystem::is_directory(status))
+                    {
+                        pending.push_back(entry->path());
+                    }
+                    else if (auto approved
+                             = ApprovedPathForReceived(entry->path()))
+                    {
+                        candidates.push_back(
+                            { entry->path(), std::move(*approved) });
+                    }
+                }
+                if (error)
+                {
+                    errors.push_back({ directory,
+                                       "failed to scan approval directory '"
+                                           + PathText(directory)
+                                           + "': " + error.message() });
+                }
+            }
+        }
+    } // namespace
+
+    std::optional<std::filesystem::path>
+    ApprovedPathForReceived(const std::filesystem::path &receivedPath)
+    {
+        // In the native encoding: converting a Windows name to the code page
+        // can fail.
+        const auto filename = receivedPath.filename().native();
+        const auto received = std::filesystem::path(".received.").native();
+        const auto marker = filename.rfind(received);
+        if (marker == std::filesystem::path::string_type::npos || marker == 0
+            || marker + received.size() >= filename.size())
+        {
+            return std::nullopt;
+        }
+        auto approved = filename.substr(0, marker);
+        approved += std::filesystem::path(".approved.").native();
+        approved += filename.substr(marker + received.size());
+        return receivedPath.parent_path() / std::filesystem::path(approved);
+    }
+
+    ApprovalPromotionResult
+    ApproveReceivedFiles(const std::filesystem::path &rootDirectory,
+                         bool dryRun)
+    {
+        ApprovalPromotionResult result;
+        result.dryRun = dryRun;
+
+        if (rootDirectory.empty())
+        {
+            result.errors.push_back(
+                { rootDirectory, "approval directory cannot be empty" });
+            return result;
+        }
+
+        std::error_code error;
+        const auto rootStatus
+            = std::filesystem::symlink_status(rootDirectory, error);
+        if (error || rootStatus.type() == std::filesystem::file_type::not_found)
+        {
+            result.errors.push_back({ rootDirectory,
+                                      "approval directory '"
+                                          + PathText(rootDirectory)
+                                          + "' does not exist" });
+            return result;
+        }
+        if (rootStatus.type() == std::filesystem::file_type::symlink)
+        {
+            result.errors.push_back(
+                { rootDirectory,
+                  "refusing to traverse symbolic link directory '"
+                      + PathText(rootDirectory) + "'" });
+            return result;
+        }
+        if (rootStatus.type() != std::filesystem::file_type::directory)
+        {
+            result.errors.push_back({ rootDirectory,
+                                      "approval path '"
+                                          + PathText(rootDirectory)
+                                          + "' is not a directory" });
+            return result;
+        }
+
+        std::vector<ApprovalPromotionEntry> candidates;
+        FindReceived(rootDirectory, candidates, result.errors);
+
+        std::sort(candidates.begin(),
+                  candidates.end(),
+                  [](const ApprovalPromotionEntry &left,
+                     const ApprovalPromotionEntry &right) {
+                      return left.received < right.received;
+                  });
+
+        for (auto &candidate : candidates)
+        {
+            bool receivedExists = false;
+            std::string problem;
+            if (IsUnsafeTarget(candidate.received, receivedExists, problem))
+            {
+                result.errors.push_back(
+                    { candidate.received, std::move(problem) });
+                continue;
+            }
+            if (!receivedExists)
+            {
+                continue;
+            }
+
+            bool approvedExists = false;
+            if (IsUnsafeTarget(candidate.approved, approvedExists, problem))
+            {
+                result.errors.push_back(
+                    { candidate.approved, std::move(problem) });
+                continue;
+            }
+
+            if (dryRun)
+            {
+                result.promoted.push_back(std::move(candidate));
+                continue;
+            }
+
+            const auto moveError = ::Progmasoft::Catch3::Runner::MoveIntoPlace(
+                candidate.received,
+                candidate.approved,
+                true);
+            if (moveError)
+            {
+                result.errors.push_back({ candidate.approved,
+                                          "cannot replace '"
+                                              + PathText(candidate.approved)
+                                              + "': " + moveError.message() });
+                continue;
+            }
+            result.promoted.push_back(std::move(candidate));
+        }
+
+        return result;
+    }
+} // namespace Canonique::Catch3::Runner

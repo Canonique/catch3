@@ -1,13 +1,14 @@
 // Copyright (c) 2026 Progmasoft.
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-#include <Progmasoft/Catch3/Approval.hpp>
+#include <Canonique/Catch3/Approval.hpp>
 #include <Progmasoft/Catch3/Assertions.hpp>
-#include <Progmasoft/Catch3/GoldenMaster.hpp>
-#include <Progmasoft/Catch3/IsolatedFilesystem.hpp>
+#include <Canonique/Catch3/GoldenMaster.hpp>
+#include <Canonique/Catch3/IsolatedFilesystem.hpp>
 #include <Progmasoft/Catch3/Runner.hpp>
 #include <Progmasoft/Catch3/TestMacros.hpp>
-#include <Progmasoft/Runner/ApprovalPromotion.hpp>
+#include <Canonique/Runner/ApprovalPromotion.hpp>
 #include <Progmasoft/Runner/Options.hpp>
 
 #include <cstdint>
@@ -18,7 +19,10 @@
 
 namespace {
 
-    using namespace Progmasoft::Catch3;
+    using namespace Canonique::Catch3;
+    using Progmasoft::Catch3::RunTests;
+    namespace Promotion = Canonique::Catch3::Runner;
+    namespace Cli = Progmasoft::Catch3::Runner;
 
     [[nodiscard]] std::string ReadWholeFile( const std::filesystem::path& file ) {
         std::ifstream input( file, std::ios::binary );
@@ -181,39 +185,39 @@ TEST_CASE( "Approval testing rejects unsafe names, extensions, and symlinks",
 TEST_CASE( "Runner CLI parses and executes --approve and --approve-dry-run",
            "[progmasoft][approval][runner]" ) {
     SECTION( "Option parsing" ) {
-        const auto defaultDir = Runner::ParseOptions( { "--approve" } );
+        const auto defaultDir = Cli::ParseOptions( { "--approve" } );
         REQUIRE( defaultDir );
-        CHECK( defaultDir->mode == Runner::Mode::kApprove );
+        CHECK( defaultDir->mode == Cli::Mode::kApprove );
         CHECK( defaultDir->approveDirectory == "." );
         CHECK_FALSE( defaultDir->approveDryRun );
 
-        const auto customDir = Runner::ParseOptions(
+        const auto customDir = Cli::ParseOptions(
             { "--approve=tests/approvals", "--approve-dry-run" } );
         REQUIRE( customDir );
-        CHECK( customDir->mode == Runner::Mode::kApprove );
+        CHECK( customDir->mode == Cli::Mode::kApprove );
         CHECK( customDir->approveDirectory == "tests/approvals" );
         CHECK( customDir->approveDryRun );
 
-        const auto emptyDir = Runner::ParseOptions( { "--approve=" } );
+        const auto emptyDir = Cli::ParseOptions( { "--approve=" } );
         CHECK_FALSE( emptyDir );
 
         const auto dryRunAlone =
-            Runner::ParseOptions( { "--approve-dry-run" } );
+            Cli::ParseOptions( { "--approve-dry-run" } );
         CHECK_FALSE( dryRunAlone );
     }
 
     SECTION( "ApprovedPathForReceived mapping" ) {
-        const auto mapped = Runner::ApprovedPathForReceived(
+        const auto mapped = Promotion::ApprovedPathForReceived(
             std::filesystem::path( "dir/suite.case.received.json" ) );
         REQUIRE( mapped.has_value() );
         CHECK( *mapped ==
                std::filesystem::path( "dir/suite.case.approved.json" ) );
         CHECK_FALSE(
-            Runner::ApprovedPathForReceived( "dir/.received.txt" ).has_value() );
+            Promotion::ApprovedPathForReceived( "dir/.received.txt" ).has_value() );
         CHECK_FALSE(
-            Runner::ApprovedPathForReceived( "dir/a.received." ).has_value() );
+            Promotion::ApprovedPathForReceived( "dir/a.received." ).has_value() );
         CHECK_FALSE(
-            Runner::ApprovedPathForReceived( "dir/a.approved.txt" )
+            Promotion::ApprovedPathForReceived( "dir/a.approved.txt" )
                 .has_value() );
     }
 
@@ -346,4 +350,150 @@ TEST_CASE( "Golden master supports binary batches and kRecordAll",
 
     options.Mode = GoldenMasterMode::kVerify;
     CATCH3_REQUIRE_GOLDEN_MASTER( cases, v2, options );
+}
+
+namespace {
+    void WriteWholeFile( const std::filesystem::path& file,
+                         const std::string& contents ) {
+        std::ofstream output( file, std::ios::binary | std::ios::trunc );
+        output << contents;
+        output.close();
+        REQUIRE( output.good() );
+    }
+} // namespace
+
+TEST_CASE( "A failed verification leaves no received file of an earlier run",
+           "[progmasoft][approval]" ) {
+    const IsolatedFilesystem workspace;
+    ApprovalOptions options;
+    options.Directory = workspace.Root();
+    options.Format = ApprovalFormat::kJson;
+
+    const auto drifted = VerifyApproval( "report", R"({"a":1})", options );
+    REQUIRE( std::filesystem::exists( drifted.ReceivedFile ) );
+    const auto broken = VerifyApproval( "report", "{ broken", options );
+    CHECK( broken.Status == ApprovalStatus::kParseError );
+    CHECK_FALSE( std::filesystem::exists( drifted.ReceivedFile ) );
+
+    // Also with an approved file that cannot be parsed.
+    WriteWholeFile( drifted.ApprovedFile, "{ broken" );
+    WriteWholeFile( drifted.ReceivedFile, R"({"old":true})" );
+    const auto unreadable = VerifyApproval( "report", R"({"a":2})", options );
+    CHECK( unreadable.Status == ApprovalStatus::kParseError );
+    CHECK_FALSE( std::filesystem::exists( drifted.ReceivedFile ) );
+}
+
+TEST_CASE( "A golden master case that throws leaves no earlier received file",
+           "[progmasoft][approval][golden-master]" ) {
+    const IsolatedFilesystem workspace;
+    GoldenMasterOptions options;
+    options.Directory = workspace.Root();
+    workspace.WriteFile( "case.received.txt", "output of an earlier run" );
+
+    const std::vector<GoldenMasterCase<int>> cases{ { "case", 1 } };
+    CHECK_THROWS( VerifyGoldenMaster(
+        cases,
+        []( int ) -> std::string { throw std::runtime_error( "producer" ); },
+        options ) );
+    CHECK_FALSE( workspace.Exists( "case.received.txt" ) );
+}
+
+TEST_CASE( "Recording all golden masters stores the output of this run",
+           "[progmasoft][approval][golden-master]" ) {
+    const IsolatedFilesystem workspace;
+    GoldenMasterOptions options;
+    options.Directory = workspace.Root();
+    options.Format = ApprovalFormat::kJson;
+    options.Mode = GoldenMasterMode::kRecordAll;
+    workspace.WriteFile( "case.approved.json", R"({"b":1,"a":2})" );
+
+    const std::vector<GoldenMasterCase<int>> cases{ { "case", 1 } };
+    std::string output = R"({"a":2,"b":1})";
+    const auto recorded = VerifyGoldenMaster(
+        cases, [&]( int ) { return output; }, options );
+    REQUIRE( recorded.Succeeded() );
+    CHECK( recorded.Recorded == 1 );
+    CHECK( workspace.ReadFile( "case.approved.json" ) == output );
+
+    const auto again = VerifyGoldenMaster(
+        cases, [&]( int ) { return output; }, options );
+    CHECK( again.Matched == 1 );
+}
+
+TEST_CASE( "Golden master case names must differ in more than letter case",
+           "[progmasoft][approval][golden-master]" ) {
+    const IsolatedFilesystem workspace;
+    GoldenMasterOptions options;
+    options.Directory = workspace.Root();
+    options.Mode = GoldenMasterMode::kRecordMissing;
+
+    const std::vector<GoldenMasterCase<int>> cases{ { "Case", 1 },
+                                                    { "case", 2 } };
+    const auto result = VerifyGoldenMaster(
+        cases, []( int value ) { return std::to_string( value ); }, options );
+    CHECK( result.Errors == 1 );
+    CHECK( result.Recorded == 1 );
+}
+
+TEST_CASE( "An approval extension cannot make received names ambiguous",
+           "[progmasoft][approval]" ) {
+    const IsolatedFilesystem workspace;
+    ApprovalOptions options;
+    options.Directory = workspace.Root();
+    for ( const char* extension :
+          { ".received.txt", ".x.received.txt", ".received" } ) {
+        INFO( extension );
+        options.Extension = extension;
+        const auto result = VerifyApproval( "name", "text", options );
+        CHECK( result.Status == ApprovalStatus::kInvalidOptions );
+    }
+    CHECK( workspace.List().empty() );
+}
+
+TEST_CASE( "--approve renames the received file over the approved one",
+           "[progmasoft][approval]" ) {
+    const IsolatedFilesystem workspace;
+    const auto received = workspace.WriteFile( "a.received.txt", "new" );
+    workspace.WriteFile( "a.approved.txt", "old" );
+    std::error_code error;
+    std::filesystem::create_hard_link( received, workspace.Root() / "same", error );
+    if ( error ) {
+        SKIP( "hard links cannot be made here" );
+    }
+
+    const auto result = ApproveReceivedFiles( workspace.Root() );
+    REQUIRE( result.Succeeded() );
+    CHECK( workspace.ReadFile( "a.approved.txt" ) == "new" );
+    CHECK_FALSE( workspace.Exists( "a.received.txt" ) );
+    // The same file under its new name, never a half-written copy.
+    CHECK( std::filesystem::equivalent( workspace.Root() / "same",
+                                        workspace.Root() / "a.approved.txt" ) );
+}
+
+TEST_CASE( "--approve fails when a directory cannot be scanned",
+           "[progmasoft][approval]" ) {
+    const IsolatedFilesystem workspace;
+    workspace.WriteFile( "locked/hidden.received.txt", "hidden" );
+    workspace.WriteFile( "open/seen.received.txt", "seen" );
+    const auto locked = workspace.Root() / "locked";
+    std::filesystem::permissions( locked, std::filesystem::perms::none );
+    std::error_code error;
+    const std::filesystem::directory_iterator probe( locked, error );
+    if ( !error ) {
+        std::filesystem::permissions( locked,
+                                      std::filesystem::perms::owner_all );
+        SKIP( "permissions do not keep this user out" );
+    }
+
+    const auto result = ApproveReceivedFiles( workspace.Root() );
+    std::filesystem::permissions( locked, std::filesystem::perms::owner_all );
+    CHECK_FALSE( result.Succeeded() );
+    CHECK( result.Promoted.size() == 1 );
+    CHECK( workspace.Exists( "open/seen.approved.txt" ) );
+}
+
+TEST_CASE( "--approve takes no test specs", "[progmasoft][approval]" ) {
+    // `--approve DIR` would promote the files below the current directory.
+    CHECK_FALSE( Cli::ParseOptions( { "--approve", "tests/approvals" } ) );
+    CHECK_FALSE( Cli::ParseOptions( { "[tag]", "--approve=dir" } ) );
 }

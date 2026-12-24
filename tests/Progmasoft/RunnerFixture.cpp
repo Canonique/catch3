@@ -4,6 +4,7 @@
 // A test binary whose tests misbehave on purpose. The runner's integration
 // tests start it and check what the runner made of each misbehaviour.
 
+#include <Canonique/Catch3/Fixture.hpp>
 #include <Progmasoft/Catch3/Mock.hpp>
 #include <Progmasoft/Catch3/Runner.hpp>
 #include <Progmasoft/Catch3/TestMacros.hpp>
@@ -13,6 +14,7 @@
 #include <fstream>
 #include <iostream>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <thread>
 
@@ -316,4 +318,117 @@ TEST_CASE("fixture mock outlives the run", "[fixture][mock-exit]")
 TEST_CASE("fixture skips", "[fixture][skip]")
 {
     SKIP("not on this machine");
+}
+
+// Fixture lifecycles that go wrong. Hidden: tests/Canonique/Fixture.tests.cpp
+// selects them.
+namespace
+{
+    struct ReportsVerdict: Canonique::Catch3::LifecycleFixture
+    {
+        void
+        TearDown() override
+        {
+            std::cout << "verdict: " << TestFailed() << "\n";
+        }
+    };
+
+    struct NoisyDestructor
+    {
+        // NOLINTNEXTLINE(bugprone-unsafe-to-allow-exceptions)
+        ~NoisyDestructor() noexcept(false)
+        {
+            throw std::runtime_error("destructor boom");
+        }
+    };
+
+    struct OwnsNoisy: Canonique::Catch3::LifecycleFixture
+    {
+        void
+        SetUp() override
+        {
+            static_cast<void>(Own<NoisyDestructor>());
+        }
+    };
+
+    struct AfterEachThrows: Canonique::Catch3::LifecycleFixture
+    {
+        void
+        AfterEachRun() override
+        {
+            throw std::runtime_error("after-each boom");
+        }
+    };
+
+    struct PersistentAfterEachThrows: Canonique::Catch3::LifecycleFixture
+    {
+        void
+        AfterEachRun() override
+        {
+            throw std::runtime_error("persistent after-each boom");
+        }
+    };
+
+    struct AssertsInSetUp: Canonique::Catch3::LifecycleFixture
+    {
+        void
+        SetUp() override
+        {
+            CHECK(1 + 1 == 3);
+        }
+    };
+
+    struct ThrowsInTearDown: Canonique::Catch3::LifecycleFixture
+    {
+        void
+        TearDown() override
+        {
+            throw std::runtime_error("tear-down boom");
+        }
+    };
+} // namespace
+
+CATCH3_FIXTURE_TEST_CASE(ReportsVerdict,
+                         "lifecycle failed check",
+                         "[.][lifecycle]")
+{
+    CHECK(1 + 1 == 3);
+}
+
+CATCH3_FIXTURE_TEST_CASE(OwnsNoisy,
+                         "lifecycle destructor throws",
+                         "[.][lifecycle]")
+{
+    SUCCEED();
+}
+
+CATCH3_FIXTURE_TEST_CASE(AfterEachThrows,
+                         "lifecycle after each throws",
+                         "[.][lifecycle]")
+{
+    SECTION("only")
+    {
+        SUCCEED();
+    }
+}
+
+CATCH3_PERSISTENT_FIXTURE_TEST_CASE(PersistentAfterEachThrows,
+                                    "lifecycle persistent after each throws",
+                                    "[.][lifecycle]")
+{
+    SUCCEED();
+}
+
+CATCH3_PERSISTENT_FIXTURE_TEST_CASE(AssertsInSetUp,
+                                    "lifecycle set up asserts",
+                                    "[.][lifecycle]")
+{
+    SUCCEED();
+}
+
+CATCH3_PERSISTENT_FIXTURE_TEST_CASE(ThrowsInTearDown,
+                                    "lifecycle tear down throws",
+                                    "[.][lifecycle]")
+{
+    SUCCEED();
 }

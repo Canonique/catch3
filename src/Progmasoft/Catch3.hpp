@@ -5,9 +5,7 @@
 // Convenience include: prefer narrow headers when compile time matters.
 #include <Progmasoft/Catch3/All.hpp>
 
-#include <Progmasoft/Catch3/Approval.hpp>
 #include <Progmasoft/Catch3/Assertions.hpp>
-#include <Progmasoft/Catch3/Fixture.hpp>
 #include <Progmasoft/Catch3/ForAll.hpp>
 #include <Progmasoft/Catch3/Generator.hpp>
 #include <Progmasoft/Catch3/Generators/Boolean.hpp>
@@ -16,8 +14,6 @@
 #include <Progmasoft/Catch3/Generators/Text.hpp>
 #include <Progmasoft/Catch3/Generators/Tuple.hpp>
 #include <Progmasoft/Catch3/Generators/Vector.hpp>
-#include <Progmasoft/Catch3/GoldenMaster.hpp>
-#include <Progmasoft/Catch3/IsolatedFilesystem.hpp>
 #include <Progmasoft/Catch3/Mock.hpp>
 #include <Progmasoft/Catch3/Property.hpp>
 #include <Progmasoft/Catch3/Random.hpp>

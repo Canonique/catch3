@@ -1180,6 +1180,13 @@ namespace Progmasoft::Catch3::Runner
             return Error{ "--coverage runs every test in a process of its own, "
                           "so it cannot be used with --in-process or --break" };
         }
+        // `--approve DIR` would read DIR as a test spec and promote the files
+        // below the current directory instead.
+        if (options.mode == Mode::kApprove && !options.testSpecs.empty())
+        {
+            return Error{ "--approve runs no tests and takes no test specs; "
+                          "name its directory as --approve=DIR" };
+        }
         if (options.approveDryRun && options.mode != Mode::kApprove)
         {
             return Error{

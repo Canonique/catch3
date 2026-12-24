@@ -11,9 +11,9 @@
 //  This file is an amalgamation of multiple different files.
 //  You probably shouldn't edit it directly.
 //
-//  The parts that come from src/Progmasoft, the Catch3 runner, keep
-//  their own copyright and license lines (LGPL-3.0-or-later). The
-//  runner needs C++17.
+//  The parts that come from src/Progmasoft, the Catch3 runner, and
+//  from src/Canonique keep their own copyright and license lines
+//  (LGPL-3.0-or-later). The runner needs C++17.
 //  ----------------------------------------------------------
 #ifndef CATCH_AMALGAMATED_HPP_INCLUDED
 #define CATCH_AMALGAMATED_HPP_INCLUDED
@@ -2009,6 +2009,10 @@ namespace Catch {
         virtual std::string getCurrentTestName() const = 0;
         virtual const AssertionResult* getLastResult() const = 0;
         virtual void exceptionEarlyReported() = 0;
+
+        //! Assertions failed so far in the run, those of [!mayfail] test
+        //! cases too.
+        virtual uint64_t getFailedAssertionCount() const = 0;
     };
 
     namespace Detail {
@@ -8093,6 +8097,8 @@ namespace Catch {
         std::string getCurrentTestName() const override;
 
         const AssertionResult* getLastResult() const override;
+
+        uint64_t getFailedAssertionCount() const override;
 
         void exceptionEarlyReported() override;
 

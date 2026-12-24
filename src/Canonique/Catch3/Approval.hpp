@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Progmasoft.
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #pragma once
 
-#include <Progmasoft/Catch3/Snapshot.hpp>
+#include <Canonique/Catch3/StructuredSnapshot.hpp>
 
 #include <cstdint>
 #include <filesystem>
@@ -11,7 +12,7 @@
 #include <string_view>
 #include <vector>
 
-namespace Progmasoft::Catch3 {
+namespace Canonique::Catch3 {
 
     /// Output format used for approval and golden master comparisons.
     enum class ApprovalFormat : unsigned char {
@@ -91,8 +92,9 @@ namespace Progmasoft::Catch3 {
     [[nodiscard]] ApprovalScrubber StripTrailingWhitespaceScrubber();
 
     /// Verifies text, JSON, or XML output against its stored approved file.
-    /// On mismatch or missing baseline, writes the matching received file
-    /// atomically; on match, removes any stale received file.
+    /// A received file left by an earlier run is removed first; a mismatch or
+    /// missing baseline writes a new one atomically. Two test cases that use
+    /// one name in one directory overwrite each other's files.
     [[nodiscard]] ApprovalResult
     VerifyApproval( std::string_view name,
                     std::string_view actual,
@@ -110,4 +112,33 @@ namespace Progmasoft::Catch3 {
     ApproveReceivedFiles( const std::filesystem::path& directory,
                           bool dryRun = false );
 
-} // namespace Progmasoft::Catch3
+} // namespace Canonique::Catch3
+
+/// Verifies text, JSON or XML output against its approved file and writes a
+/// received file beside it on a mismatch.
+#define CATCH3_CHECK_APPROVAL(name, actual, options)                           \
+    CATCH3_INTERNAL_VERIFY(                                                    \
+        CATCH3_INTERNAL_CHECK,                                                 \
+        Message,                                                               \
+        ::Canonique::Catch3::VerifyApproval(name, actual, options))
+
+/// As CATCH3_CHECK_APPROVAL, but ends the test case on failure.
+#define CATCH3_REQUIRE_APPROVAL(name, actual, options)                         \
+    CATCH3_INTERNAL_VERIFY(                                                    \
+        CATCH3_INTERNAL_REQUIRE,                                               \
+        Message,                                                               \
+        ::Canonique::Catch3::VerifyApproval(name, actual, options))
+
+/// Verifies binary output against its approved file.
+#define CATCH3_CHECK_BINARY_APPROVAL(name, actual, options)                    \
+    CATCH3_INTERNAL_VERIFY(                                                    \
+        CATCH3_INTERNAL_CHECK,                                                 \
+        Message,                                                               \
+        ::Canonique::Catch3::VerifyBinaryApproval(name, actual, options))
+
+/// As CATCH3_CHECK_BINARY_APPROVAL, but ends the test case on failure.
+#define CATCH3_REQUIRE_BINARY_APPROVAL(name, actual, options)                  \
+    CATCH3_INTERNAL_VERIFY(                                                    \
+        CATCH3_INTERNAL_REQUIRE,                                               \
+        Message,                                                               \
+        ::Canonique::Catch3::VerifyBinaryApproval(name, actual, options))

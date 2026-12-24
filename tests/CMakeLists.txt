@@ -170,10 +170,10 @@ add_executable(ProgmasoftSelfTest
   Progmasoft/RunnerCoverage.tests.cpp
   Progmasoft/RunnerOutput.tests.cpp
   Progmasoft/Snapshot.tests.cpp
-  Progmasoft/StructuredSnapshot.tests.cpp
-  Progmasoft/Approval.tests.cpp
-  Progmasoft/Fixture.tests.cpp
-  Progmasoft/IsolatedFilesystem.tests.cpp
+  Canonique/StructuredSnapshot.tests.cpp
+  Canonique/Approval.tests.cpp
+  Canonique/Fixture.tests.cpp
+  Canonique/IsolatedFilesystem.tests.cpp
   Progmasoft/VirtualClock.tests.cpp
   Progmasoft/Death.tests.cpp
   Progmasoft/Stateful.tests.cpp
