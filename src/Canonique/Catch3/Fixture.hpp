@@ -1,97 +1,92 @@
 // Copyright (c) 2026 Progmasoft.
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #pragma once
 
+#include <Progmasoft/Catch3/Interfaces/IRegistryHub.hpp>
 #include <Progmasoft/Catch3/Interfaces/IResultCapture.hpp>
 #include <Progmasoft/Catch3/Interfaces/ITestInvoker.hpp>
 #include <Progmasoft/Catch3/Internal/AssertionHandler.hpp>
 #include <Progmasoft/Catch3/Internal/CompilerCapabilities.hpp>
 #include <Progmasoft/Catch3/Internal/Context.hpp>
+#include <Progmasoft/Catch3/Internal/Enforce.hpp>
 #include <Progmasoft/Catch3/Internal/PreprocessorRemoveParens.hpp>
 #include <Progmasoft/Catch3/Internal/SourceLineInfo.hpp>
 #include <Progmasoft/Catch3/Internal/TestFailureException.hpp>
 #include <Progmasoft/Catch3/Internal/TestRegistry.hpp>
 #include <Progmasoft/Catch3/Internal/UniqueName.hpp>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
 
-// Test fixture lifecycle extensions beyond constructors and destructors:
+// Test fixtures with a lifecycle beyond the constructor and destructor:
 //
-// - `ResourceScope`: owns resources (`Own`, `OwnWithDeleter`) and teardown
-//   callbacks (`OnTeardown`), releasing them in strict reverse (LIFO) order
-//   even if an earlier cleanup step throws.
-// - `LifecycleFixture`: base class providing `SetUp`, `TearDown`,
-//   `BeforeSection`, `AfterSection`, LIFO resource management, `TestFailed()`,
-//   and `AttemptCount()`.
-// - `CATCH3_FIXTURE_TEST_CASE` and `CATCH3_PERSISTENT_FIXTURE_TEST_CASE`:
-//   register tests that drive the full lifecycle on every run, section,
-//   failure, skip, and retry.
+// - `ResourceScope` owns resources (`Own`, `OwnWithDeleter`) and teardown
+//   callbacks (`OnTeardown`) and releases them in reverse order, every one even
+//   when an earlier one throws.
+// - `LifecycleFixture` has the hooks `SetUp`, `BeforeEachRun`, `AfterEachRun`
+//   and `TearDown`, its own `ResourceScope`, `TestFailed()` and `RunCount()`.
+// - `CATCH3_FIXTURE_TEST_CASE` and `CATCH3_PERSISTENT_FIXTURE_TEST_CASE`
+//   register test cases that use them.
+//
+// A test case with sections runs once for every path to a leaf section; a run
+// enters the sections on its path. CATCH3_FIXTURE_TEST_CASE makes a new
+// fixture for every run. CATCH3_PERSISTENT_FIXTURE_TEST_CASE keeps one for the
+// whole test case: SetUp before the first run, BeforeEachRun and AfterEachRun
+// around each run (not around each SECTION), TearDown after the last.
+//
+// A failed assertion, an exception and SKIP() end a run; the hooks that pair
+// with the ones that ran still run. A crash, such as a segmentation fault,
+// runs nothing.
 
-namespace Progmasoft::Catch3
+namespace Canonique::Catch3
 {
     namespace Detail
     {
         template<typename Derived>
         class PersistentLifecycleFixtureInvoker;
 
-        template<typename T, typename = void>
-        struct HasSetUp: std::false_type
-        {
-        };
-        template<typename T>
-        struct HasSetUp<T, std::void_t<decltype(std::declval<T &>().SetUp())>>
-            : std::true_type
-        {
-        };
-
-        template<typename T, typename = void>
-        struct HasTearDown: std::false_type
-        {
-        };
-        template<typename T>
-        struct HasTearDown<
-            T,
-            std::void_t<decltype(std::declval<T &>().TearDown())>>
-            : std::true_type
-        {
-        };
-
-        template<typename T, typename = void>
-        struct HasBeforeSection: std::false_type
-        {
-        };
-        template<typename T>
-        struct HasBeforeSection<
-            T,
-            std::void_t<decltype(std::declval<T &>().BeforeSection())>>
-            : std::true_type
-        {
-        };
-
-        template<typename T, typename = void>
-        struct HasAfterSection: std::false_type
-        {
-        };
-        template<typename T>
-        struct HasAfterSection<
-            T,
-            std::void_t<decltype(std::declval<T &>().AfterSection())>>
-            : std::true_type
-        {
-        };
-
         [[nodiscard]] inline bool
         InActiveTestCase() noexcept
         {
             const auto *capture = Catch::getCurrentContext().getResultCapture();
             return capture != nullptr && !capture->getCurrentTestName().empty();
+        }
+
+        [[nodiscard]] inline std::uint64_t
+        FailedAssertionCount() noexcept
+        {
+            const auto *capture = Catch::getCurrentContext().getResultCapture();
+            return capture != nullptr ? capture->getFailedAssertionCount() : 0;
+        }
+
+        /// Runs one teardown step and returns what went wrong with it. A
+        /// failed assertion or SKIP() in the step has already been reported.
+        template<typename Step>
+        [[nodiscard]] std::optional<std::string>
+        RunTeardownStep(Step &&step) noexcept
+        {
+            CATCH_TRY
+            {
+                std::forward<Step>(step)();
+            }
+            CATCH_CATCH_ANON(const Catch::TestFailureException &)
+            {}
+            CATCH_CATCH_ANON(const Catch::TestSkipException &)
+            {}
+            CATCH_CATCH_ALL
+            {
+                return Catch::translateActiveException();
+            }
+            return std::nullopt;
         }
 
         inline void
@@ -124,8 +119,12 @@ namespace Progmasoft::Catch3
     class ResourceScope final
     {
     public:
+        /// Failures of the steps run by the destructor are reported at `line`,
+        /// by default the place that makes the scope.
         explicit ResourceScope(
-            const Catch::SourceLineInfo &line = CATCH_INTERNAL_LINEINFO) noexcept
+            const Catch::SourceLineInfo &line = Catch::SourceLineInfo(
+                __builtin_FILE(),
+                static_cast<std::size_t>(__builtin_LINE()))) noexcept
             : line_(line)
         {}
 
@@ -164,15 +163,15 @@ namespace Progmasoft::Catch3
         {
             if (!cleanup)
             {
-                throw std::invalid_argument(
-                    "ResourceScope::OnTeardown: cleanup must not be empty");
+                Catch::throw_exception(std::invalid_argument(
+                    "ResourceScope::OnTeardown: cleanup must not be empty"));
             }
             cleanups_.push_back(std::move(cleanup));
         }
 
         /// Constructs a `T` owned by this scope and destroys it at its exact
         /// LIFO position during teardown. Supports non-copyable and
-        /// non-movable types.
+        /// non-movable types. A destructor that throws is a teardown error.
         template<typename T, typename... Args>
         T &
         Own(Args &&...args)
@@ -180,8 +179,10 @@ namespace Progmasoft::Catch3
             auto holder = std::make_shared<std::unique_ptr<T>>(
                 std::make_unique<T>(std::forward<Args>(args)...));
             T &reference = **holder;
-            cleanups_.emplace_back([holder]() mutable {
-                (*holder).reset();
+            cleanups_.emplace_back([holder] {
+                // unique_ptr::reset() would terminate on a destructor that
+                // throws; delete frees the memory and lets it out.
+                delete holder->release();
             });
             return reference;
         }
@@ -199,15 +200,16 @@ namespace Progmasoft::Catch3
                 std::unique_ptr<T> Value;
                 StoredDeleter Release;
             };
-            auto holder = std::make_shared<Pair>(Pair{
-                std::make_unique<T>(std::move(resource)),
-                std::forward<Deleter>(deleter) });
+            auto holder = std::make_shared<Pair>(
+                Pair{ std::make_unique<T>(std::move(resource)),
+                      std::forward<Deleter>(deleter) });
             T &reference = *holder->Value;
             cleanups_.emplace_back([holder]() mutable {
                 auto owned = std::move(holder->Value);
                 if (owned != nullptr)
                 {
                     holder->Release(*owned);
+                    delete owned.release();
                 }
             });
             return reference;
@@ -227,9 +229,8 @@ namespace Progmasoft::Catch3
             return cleanups_.empty();
         }
 
-        /// Runs all registered teardown steps in strict LIFO order, catching
-        /// exceptions so remaining steps still execute, and returns any error
-        /// messages recorded.
+        /// Runs all teardown steps in reverse order, each one even when an
+        /// earlier one throws, and returns the messages of what they threw.
         [[nodiscard]] std::vector<std::string>
         Drain() noexcept
         {
@@ -238,18 +239,9 @@ namespace Progmasoft::Catch3
             {
                 auto step = std::move(cleanups_.back());
                 cleanups_.pop_back();
-                try
+                if (auto error = Detail::RunTeardownStep(step))
                 {
-                    step();
-                }
-                catch (const std::exception &ex)
-                {
-                    errors.emplace_back(ex.what());
-                }
-                catch (...)
-                {
-                    errors.emplace_back(
-                        "unknown exception during fixture teardown");
+                    errors.push_back(std::move(*error));
                 }
             }
             return errors;
@@ -270,12 +262,14 @@ namespace Progmasoft::Catch3
         std::vector<std::function<void()>> cleanups_;
     };
 
-    /// Base class for Catch3 fixtures with explicit lifecycle hooks and
-    /// deterministic LIFO resource release.
+    /// Base class of fixtures with lifecycle hooks and resources released in
+    /// reverse order. Override any of `SetUp()`, `BeforeEachRun()`,
+    /// `AfterEachRun()` and `TearDown()`.
     ///
-    /// Subclasses define any subset of `SetUp()`, `TearDown()`,
-    /// `BeforeSection()`, and `AfterSection()` as ordinary member functions;
-    /// each present hook is invoked automatically at the corresponding phase.
+    /// The members of a subclass are destroyed before the base releases its
+    /// resources. The test case macros and RunLifecycle release them first;
+    /// code that drives a fixture by hand calls DrainResources() itself when a
+    /// teardown callback uses a member.
     class LifecycleFixture
     {
     public:
@@ -283,7 +277,29 @@ namespace Progmasoft::Catch3
         LifecycleFixture(const LifecycleFixture &) = delete;
         LifecycleFixture &
         operator=(const LifecycleFixture &) = delete;
-        ~LifecycleFixture() = default;
+        virtual ~LifecycleFixture() = default;
+
+        /// Runs first; if it fails, nothing else runs but the release of the
+        /// resources it took.
+        virtual void
+        SetUp()
+        {}
+
+        /// Runs before each run of the test body.
+        virtual void
+        BeforeEachRun()
+        {}
+
+        /// Runs after each run whose BeforeEachRun() completed.
+        virtual void
+        AfterEachRun()
+        {}
+
+        /// Runs last, when SetUp() completed, before the resources are
+        /// released.
+        virtual void
+        TearDown()
+        {}
 
         /// Registers `cleanup` to run in LIFO order after `TearDown`.
         void
@@ -325,29 +341,33 @@ namespace Progmasoft::Catch3
             return setUpCompleted_;
         }
 
-        /// Whether the test or setup failed (by fatal assertion, exception, or
-        /// `MarkFailed()`).
+        /// Whether anything failed since this fixture started: an assertion,
+        /// fatal or not, an exception, a teardown step or MarkFailed(). SKIP()
+        /// is not a failure.
         [[nodiscard]] bool
         TestFailed() const noexcept
         {
-            return failed_;
+            return failed_
+                   || (failuresAtStart_
+                       && Detail::FailedAssertionCount() > *failuresAtStart_);
         }
 
-        /// How many times the test body has been entered on this fixture.
+        /// The number of the current run, from 1, already in BeforeEachRun().
         [[nodiscard]] std::size_t
-        AttemptCount() const noexcept
+        RunCount() const noexcept
         {
-            return attempts_;
+            return runs_;
         }
 
-        /// Error messages raised during `TearDown` or LIFO resource release.
+        /// Messages of what `AfterEachRun`, `TearDown` and the release of
+        /// resources threw.
         [[nodiscard]] const std::vector<std::string> &
         TeardownErrors() const noexcept
         {
             return teardownErrors_;
         }
 
-        /// Marks the current run as failed; useful in custom helpers.
+        /// Marks the test as failed for `TestFailed()`.
         void
         MarkFailed() noexcept
         {
@@ -362,113 +382,38 @@ namespace Progmasoft::Catch3
             return resources_.Drain();
         }
 
-        /// Runs `SetUp`, `body`, `TearDown`, and LIFO cleanup on `fixture`.
-        /// Exposed so unit tests and custom harnesses can drive the lifecycle
-        /// directly.
+        /// Runs the whole lifecycle once on `fixture`: `SetUp`,
+        /// `BeforeEachRun`, `body`, `AfterEachRun`, `TearDown` and the release
+        /// of the resources. Teardown errors are reported to the running test
+        /// case; without one the first is thrown.
         template<typename Derived, typename Body>
         static void
-        RunLifecycle(
-            Derived &fixture,
-            Body &&body,
-            const Catch::SourceLineInfo &line = CATCH_INTERNAL_LINEINFO)
+        RunLifecycle(Derived &fixture,
+                     Body &&body,
+                     const Catch::SourceLineInfo &line = Catch::SourceLineInfo(
+                         __builtin_FILE(),
+                         static_cast<std::size_t>(__builtin_LINE())))
         {
             static_assert(
                 std::is_base_of_v<LifecycleFixture, Derived>,
                 "LifecycleFixture::RunLifecycle requires a class derived from "
-                "Progmasoft::Catch3::LifecycleFixture");
-            std::exception_ptr pending;
-            try
-            {
-                if constexpr (Detail::HasSetUp<Derived>::value)
-                {
-                    fixture.SetUp();
-                }
-                fixture.setUpCompleted_ = true;
-            }
-            catch (const Catch::TestSkipException &)
-            {
-                pending = std::current_exception();
-            }
-            catch (...)
-            {
-                fixture.failed_ = true;
-                pending = std::current_exception();
-            }
-
+                "Canonique::Catch3::LifecycleFixture");
+            LifecycleFixture &base = fixture;
+            std::exception_ptr pending = base.Start();
             if (pending == nullptr)
             {
-                ++fixture.attempts_;
-                try
-                {
-                    std::forward<Body>(body)();
-                }
-                catch (const Catch::TestSkipException &)
-                {
-                    pending = std::current_exception();
-                }
-                catch (...)
-                {
-                    fixture.failed_ = true;
-                    pending = std::current_exception();
-                }
+                pending = base.Run(std::forward<Body>(body), line);
             }
-
-            if (fixture.setUpCompleted_)
-            {
-                try
-                {
-                    if constexpr (Detail::HasTearDown<Derived>::value)
-                    {
-                        fixture.TearDown();
-                    }
-                }
-                catch (const std::exception &ex)
-                {
-                    fixture.teardownErrors_.emplace_back(ex.what());
-                }
-                catch (...)
-                {
-                    fixture.teardownErrors_.emplace_back(
-                        "unknown exception in TearDown");
-                }
-            }
-
-            fixture.DrainAndRecord();
-            fixture.ReportTeardownErrors(line);
+            base.Finish(line);
 
             if (pending != nullptr)
             {
                 std::rethrow_exception(pending);
             }
-            if (!Detail::InActiveTestCase() && !fixture.teardownErrors_.empty())
+            if (!Detail::InActiveTestCase() && !base.teardownErrors_.empty())
             {
-                throw std::runtime_error(fixture.teardownErrors_.front());
-            }
-        }
-
-    protected:
-        void
-        RecordTeardownError(std::string message)
-        {
-            teardownErrors_.push_back(std::move(message));
-        }
-
-        void
-        DrainAndRecord() noexcept
-        {
-            auto errors = resources_.Drain();
-            for (auto &message : errors)
-            {
-                teardownErrors_.push_back(std::move(message));
-            }
-        }
-
-        void
-        ReportTeardownErrors(const Catch::SourceLineInfo &line) const noexcept
-        {
-            for (const auto &message : teardownErrors_)
-            {
-                Detail::ReportFixtureTeardownFailure(line, message);
+                Catch::throw_exception(
+                    std::runtime_error(base.teardownErrors_.front()));
             }
         }
 
@@ -476,10 +421,112 @@ namespace Progmasoft::Catch3
         template<typename Derived>
         friend class Detail::PersistentLifecycleFixtureInvoker;
 
+        /// Runs `step`, returning the exception that left it.
+        template<typename Step>
+        [[nodiscard]] std::exception_ptr
+        Attempt(Step &&step) noexcept
+        {
+            CATCH_TRY
+            {
+                std::forward<Step>(step)();
+            }
+            CATCH_CATCH_ANON(const Catch::TestSkipException &)
+            {
+                return std::current_exception();
+            }
+            CATCH_CATCH_ALL
+            {
+                failed_ = true;
+                return std::current_exception();
+            }
+            return nullptr;
+        }
+
+        /// SetUp(); on failure the resources are released at once.
+        [[nodiscard]] std::exception_ptr
+        Start() noexcept
+        {
+            setUpCompleted_ = false;
+            failed_ = false;
+            teardownErrors_.clear();
+            reportedErrors_ = 0;
+            failuresAtStart_ = Detail::FailedAssertionCount();
+            auto pending = Attempt([this] {
+                SetUp();
+            });
+            setUpCompleted_ = pending == nullptr;
+            return pending;
+        }
+
+        /// One run of the body between BeforeEachRun() and AfterEachRun().
+        template<typename Body>
+        [[nodiscard]] std::exception_ptr
+        Run(Body &&body, const Catch::SourceLineInfo &line) noexcept
+        {
+            ++runs_;
+            auto pending = Attempt([this] {
+                BeforeEachRun();
+            });
+            if (pending == nullptr)
+            {
+                pending = Attempt(std::forward<Body>(body));
+                Teardown([this] {
+                    AfterEachRun();
+                });
+                ReportTeardownErrors(line);
+            }
+            return pending;
+        }
+
+        /// TearDown() when SetUp() completed, and the release of resources.
+        void
+        Finish(const Catch::SourceLineInfo &line) noexcept
+        {
+            if (setUpCompleted_)
+            {
+                Teardown([this] {
+                    TearDown();
+                });
+            }
+            for (auto &message : resources_.Drain())
+            {
+                failed_ = true;
+                teardownErrors_.push_back(std::move(message));
+            }
+            ReportTeardownErrors(line);
+            failed_ = TestFailed();
+            failuresAtStart_.reset();
+        }
+
+        template<typename Step>
+        void
+        Teardown(Step &&step) noexcept
+        {
+            if (auto error = Detail::RunTeardownStep(std::forward<Step>(step)))
+            {
+                failed_ = true;
+                teardownErrors_.push_back(std::move(*error));
+            }
+        }
+
+        /// Reports the errors that are not reported yet.
+        void
+        ReportTeardownErrors(const Catch::SourceLineInfo &line) noexcept
+        {
+            for (; reportedErrors_ < teardownErrors_.size(); ++reportedErrors_)
+            {
+                Detail::ReportFixtureTeardownFailure(
+                    line,
+                    teardownErrors_[reportedErrors_]);
+            }
+        }
+
         ResourceScope resources_;
         bool setUpCompleted_ = false;
         bool failed_ = false;
-        std::size_t attempts_ = 0;
+        std::optional<std::uint64_t> failuresAtStart_;
+        std::size_t runs_ = 0;
+        std::size_t reportedErrors_ = 0;
         std::vector<std::string> teardownErrors_;
     };
 
@@ -500,7 +547,7 @@ namespace Progmasoft::Catch3
                 static_assert(
                     std::is_base_of_v<LifecycleFixture, Derived>,
                     "CATCH3_FIXTURE_TEST_CASE requires a fixture derived from "
-                    "Progmasoft::Catch3::LifecycleFixture");
+                    "Canonique::Catch3::LifecycleFixture");
                 Derived fixture;
                 LifecycleFixture::RunLifecycle(
                     fixture,
@@ -524,98 +571,50 @@ namespace Progmasoft::Catch3
                 : line_(line)
             {}
 
+            /// Makes the fixture and runs SetUp(), before the first run. What
+            /// fails here is thrown again by the run, so that it is reported
+            /// as part of the test case.
             void
             prepareTestCase() override
             {
                 static_assert(
                     std::is_base_of_v<LifecycleFixture, Derived>,
                     "CATCH3_PERSISTENT_FIXTURE_TEST_CASE requires a fixture "
-                    "derived from Progmasoft::Catch3::LifecycleFixture");
+                    "derived from Canonique::Catch3::LifecycleFixture");
                 fixture_.reset();
                 setupException_ = nullptr;
-                setupTeardownErrors_.clear();
-                try
+                CATCH_TRY
                 {
                     fixture_ = std::make_unique<Derived>();
-                    if constexpr (HasSetUp<Derived>::value)
-                    {
-                        fixture_->SetUp();
-                    }
-                    fixture_->setUpCompleted_ = true;
                 }
-                catch (const Catch::TestSkipException &)
+                CATCH_CATCH_ALL
                 {
                     setupException_ = std::current_exception();
-                    DrainFailedSetup();
+                    return;
                 }
-                catch (...)
+                LifecycleFixture &base = *fixture_;
+                setupException_ = base.Start();
+                if (setupException_ != nullptr)
                 {
-                    setupException_ = std::current_exception();
-                    if (fixture_ != nullptr)
-                    {
-                        fixture_->failed_ = true;
-                    }
-                    DrainFailedSetup();
+                    base.Finish(line_);
+                    fixture_.reset();
                 }
             }
 
             void
             invoke() const override
             {
-                for (const auto &message : setupTeardownErrors_)
-                {
-                    ReportFixtureTeardownFailure(line_, message);
-                }
                 if (setupException_ != nullptr)
                 {
                     std::rethrow_exception(setupException_);
                 }
 
-                ++fixture_->attempts_;
-                bool sectionStarted = false;
-                std::exception_ptr pending;
-                try
-                {
-                    if constexpr (HasBeforeSection<Derived>::value)
-                    {
-                        fixture_->BeforeSection();
-                    }
-                    sectionStarted = true;
-                    fixture_->Catch3FixtureTestBody();
-                }
-                catch (const Catch::TestSkipException &)
-                {
-                    pending = std::current_exception();
-                }
-                catch (...)
-                {
-                    fixture_->failed_ = true;
-                    pending = std::current_exception();
-                }
-
-                if (sectionStarted)
-                {
-                    try
-                    {
-                        if constexpr (HasAfterSection<Derived>::value)
-                        {
-                            fixture_->AfterSection();
-                        }
-                    }
-                    catch (const std::exception &ex)
-                    {
-                        fixture_->RecordTeardownError(ex.what());
-                        ReportFixtureTeardownFailure(line_, ex.what());
-                    }
-                    catch (...)
-                    {
-                        const std::string message
-                            = "unknown exception in AfterSection";
-                        fixture_->RecordTeardownError(message);
-                        ReportFixtureTeardownFailure(line_, message);
-                    }
-                }
-
+                LifecycleFixture &base = *fixture_;
+                const auto pending = base.Run(
+                    [this] {
+                        fixture_->Catch3FixtureTestBody();
+                    },
+                    line_);
                 if (pending != nullptr)
                 {
                     std::rethrow_exception(pending);
@@ -627,49 +626,16 @@ namespace Progmasoft::Catch3
             {
                 if (fixture_ != nullptr)
                 {
-                    if (fixture_->setUpCompleted_)
-                    {
-                        try
-                        {
-                            if constexpr (HasTearDown<Derived>::value)
-                            {
-                                fixture_->TearDown();
-                            }
-                        }
-                        catch (const std::exception &ex)
-                        {
-                            fixture_->RecordTeardownError(ex.what());
-                        }
-                        catch (...)
-                        {
-                            fixture_->RecordTeardownError(
-                                "unknown exception in TearDown");
-                        }
-                    }
-                    fixture_->DrainAndRecord();
-                    fixture_->ReportTeardownErrors(line_);
+                    static_cast<LifecycleFixture &>(*fixture_).Finish(line_);
                     fixture_.reset();
                 }
                 setupException_ = nullptr;
-                setupTeardownErrors_.clear();
             }
 
         private:
-            void
-            DrainFailedSetup() noexcept
-            {
-                if (fixture_ != nullptr)
-                {
-                    fixture_->DrainAndRecord();
-                    setupTeardownErrors_ = fixture_->teardownErrors_;
-                    fixture_.reset();
-                }
-            }
-
             Catch::SourceLineInfo line_;
             std::unique_ptr<Derived> fixture_;
             std::exception_ptr setupException_;
-            std::vector<std::string> setupTeardownErrors_;
         };
 
         template<typename Derived>
@@ -688,17 +654,19 @@ namespace Progmasoft::Catch3
                 Derived::Catch3FixtureLine());
         }
     } // namespace Detail
-} // namespace Progmasoft::Catch3
+} // namespace Canonique::Catch3
 
 #if defined(CATCH_CONFIG_DISABLE)
 #    define CATCH3_FIXTURE_TEST_CASE(ClassName, ...)                           \
         INTERNAL_CATCH_TESTCASE_METHOD_NO_REGISTRATION(                        \
             INTERNAL_CATCH_UNIQUE_NAME(CATCH3_INTERNAL_FIXTURE_TEST_),         \
-            ClassName)
+            ClassName,                                                         \
+            __VA_ARGS__)
 #    define CATCH3_PERSISTENT_FIXTURE_TEST_CASE(ClassName, ...)                \
         INTERNAL_CATCH_TESTCASE_METHOD_NO_REGISTRATION(                        \
             INTERNAL_CATCH_UNIQUE_NAME(CATCH3_INTERNAL_PERSISTENT_TEST_),      \
-            ClassName)
+            ClassName,                                                         \
+            __VA_ARGS__)
 #else
 #    define CATCH3_INTERNAL_FIXTURE_TEST_CASE2(TestName, ClassName, ...)       \
         CATCH_INTERNAL_START_WARNINGS_SUPPRESSION                              \
@@ -717,7 +685,7 @@ namespace Progmasoft::Catch3
                 Catch3FixtureTestBody();                                       \
             };                                                                 \
             const Catch::AutoReg INTERNAL_CATCH_UNIQUE_NAME(autoRegistrar)(    \
-                &::Progmasoft::Catch3::Detail::MakeLifecycleFixtureInvoker<    \
+                &::Canonique::Catch3::Detail::MakeLifecycleFixtureInvoker<     \
                     TestName>,                                                 \
                 CATCH_INTERNAL_LINEINFO,                                       \
                 #ClassName##_catch_sr,                                         \
@@ -726,16 +694,17 @@ namespace Progmasoft::Catch3
         CATCH_INTERNAL_STOP_WARNINGS_SUPPRESSION                               \
         void TestName::Catch3FixtureTestBody()
 
-/// Registers a test case using a `LifecycleFixture` subclass, running `SetUp`,
-/// the test body, `TearDown`, and LIFO resource release for every section.
+/// Registers a test case with a `LifecycleFixture` subclass: every run of it
+/// has a fixture of its own and the whole lifecycle.
 #    define CATCH3_FIXTURE_TEST_CASE(ClassName, ...)                           \
         CATCH3_INTERNAL_FIXTURE_TEST_CASE2(                                    \
             INTERNAL_CATCH_UNIQUE_NAME(CATCH3_INTERNAL_FIXTURE_TEST_),         \
             ClassName,                                                         \
             __VA_ARGS__)
 
-#    define CATCH3_INTERNAL_PERSISTENT_FIXTURE_TEST_CASE2(                     \
-        TestName, ClassName, ...)                                              \
+#    define CATCH3_INTERNAL_PERSISTENT_FIXTURE_TEST_CASE2(TestName,            \
+                                                          ClassName,           \
+                                                          ...)                 \
         CATCH_INTERNAL_START_WARNINGS_SUPPRESSION                              \
         CATCH_INTERNAL_SUPPRESS_GLOBALS_WARNINGS                               \
         CATCH_INTERNAL_SUPPRESS_UNUSED_VARIABLE_WARNINGS                       \
@@ -752,7 +721,7 @@ namespace Progmasoft::Catch3
                 Catch3FixtureTestBody();                                       \
             };                                                                 \
             const Catch::AutoReg INTERNAL_CATCH_UNIQUE_NAME(autoRegistrar)(    \
-                &::Progmasoft::Catch3::Detail::                                \
+                &::Canonique::Catch3::Detail::                                 \
                     MakePersistentLifecycleFixtureInvoker<TestName>,           \
                 CATCH_INTERNAL_LINEINFO,                                       \
                 #ClassName##_catch_sr,                                         \
@@ -761,10 +730,9 @@ namespace Progmasoft::Catch3
         CATCH_INTERNAL_STOP_WARNINGS_SUPPRESSION                               \
         void TestName::Catch3FixtureTestBody()
 
-/// Registers a test case whose `LifecycleFixture` persists across `SECTION`s:
-/// `SetUp` runs once before the first section, `BeforeSection` and
-/// `AfterSection` wrap each section, and `TearDown` plus LIFO resource release
-/// run once after all sections complete.
+/// Registers a test case that keeps one `LifecycleFixture` for all its runs:
+/// `SetUp` before the first, `BeforeEachRun` and `AfterEachRun` around each,
+/// `TearDown` and the release of resources after the last.
 #    define CATCH3_PERSISTENT_FIXTURE_TEST_CASE(ClassName, ...)                \
         CATCH3_INTERNAL_PERSISTENT_FIXTURE_TEST_CASE2(                         \
             INTERNAL_CATCH_UNIQUE_NAME(CATCH3_INTERNAL_PERSISTENT_TEST_),      \

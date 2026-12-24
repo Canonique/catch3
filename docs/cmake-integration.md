@@ -314,7 +314,7 @@ To summarize the configuration option behaviour with an example:
 
 ## Using Catch3 from a checkout
 
-Clone [Progmasoft/catch3](https://github.com/Progmasoft/catch3) and use
+Clone [Canonique/catch3](https://github.com/Canonique/catch3) and use
 `add_subdirectory` as shown above. Keep it at a reviewed commit or release
 tag in production builds.
 

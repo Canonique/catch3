@@ -15,7 +15,7 @@
 
 ## Getting Catch3
 
-Clone or consume [Progmasoft/catch3](https://github.com/Progmasoft/catch3),
+Clone or consume [Canonique/catch3](https://github.com/Canonique/catch3),
 then use its [CMake integration](cmake-integration.md#top) or another supported
 build system. The examples in this tutorial use the Catch2-compatible API:
 its macros and the `Catch::` namespace, from headers such as

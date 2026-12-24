@@ -282,6 +282,7 @@ runner_sources = files(
   '../Results.cpp',
   '../XmlWriter.cpp',
   '../Runner/Analysis.cpp',
+  '../../Canonique/Runner/ApprovalPromotion.cpp',
   '../Runner/Catalog.cpp',
   '../Runner/Console.cpp',
   '../Runner/Execution.cpp',
@@ -308,13 +309,15 @@ runner_sources = files(
 
 # Property testing and snapshots.
 property_sources = files(
+  '../../Canonique/Approval.cpp',
+  '../../Canonique/SnapshotIO.cpp',
+  '../../Canonique/StructuredSnapshot.cpp',
   '../ChoiceShrinker.cpp',
   '../Death.cpp',
   '../StrategyContext.cpp',
   '../Mock.cpp',
   '../PropertyEngine.cpp',
   '../Snapshot.cpp',
-  '../StructuredSnapshot.cpp',
 )
 
 headers = benchmark_headers + internal_headers + reporter_headers
@@ -374,7 +377,7 @@ if get_option('install')
     catch3,
     filebase: 'catch3',
     description: 'A C++ test framework with a Catch2-compatible API; headers need C++17 and above',
-    url: 'https://github.com/Progmasoft/catch3',
+    url: 'https://github.com/Canonique/catch3',
   )
 endif
 

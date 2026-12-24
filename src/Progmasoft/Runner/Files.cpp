@@ -6,10 +6,17 @@
 #include "Process.hpp"
 
 #if defined(_WIN32)
+#    if !defined(NOMINMAX)
+#        define NOMINMAX
+#    endif
+#    if !defined(WIN32_LEAN_AND_MEAN)
+#        define WIN32_LEAN_AND_MEAN
+#    endif
 #    include <fcntl.h>
 #    include <io.h>
 #    include <share.h>
 #    include <sys/stat.h>
+#    include <windows.h>
 #else
 #    include <fcntl.h>
 #    include <sys/stat.h>
@@ -145,6 +152,57 @@ namespace Progmasoft::Catch3::Runner
                          "': " + error.message()};
         }
         return Status::Ok();
+    }
+
+    std::error_code
+    MoveIntoPlace(const std::filesystem::path &from,
+                  const std::filesystem::path &to,
+                  bool replaceExisting)
+    {
+        std::error_code error;
+#if defined(_WIN32)
+        const DWORD flags
+            = MOVEFILE_WRITE_THROUGH
+              | (replaceExisting ? MOVEFILE_REPLACE_EXISTING : 0U);
+        // A reader or a virus scanner that has the destination open makes the
+        // move fail for a moment.
+        constexpr int kAttempts = 50;
+        for (int attempt = 1;; ++attempt)
+        {
+            if (MoveFileExW(from.c_str(), to.c_str(), flags) != 0)
+            {
+                return {};
+            }
+            const DWORD code = GetLastError();
+            if (attempt == kAttempts
+                || (code != ERROR_ACCESS_DENIED
+                    && code != ERROR_SHARING_VIOLATION))
+            {
+                return { static_cast<int>(code), std::system_category() };
+            }
+            Sleep(2);
+        }
+#else
+        if (replaceExisting)
+        {
+            std::filesystem::rename(from, to, error);
+            return error;
+        }
+        // Creating a hard link is atomic and refuses an existing file.
+        std::filesystem::create_hard_link(from, to, error);
+        std::error_code ignored;
+        if (!error)
+        {
+            std::filesystem::remove(from, ignored);
+        }
+        else if (!std::filesystem::exists(
+                     std::filesystem::symlink_status(to, ignored)))
+        {
+            // Not every filesystem has hard links.
+            std::filesystem::rename(from, to, error);
+        }
+        return error;
+#endif
     }
 
     Status

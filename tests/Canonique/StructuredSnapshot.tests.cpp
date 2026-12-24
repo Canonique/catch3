@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Progmasoft.
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: LGPL-3.0-or-later
+#include <Canonique/Catch3/StructuredSnapshot.hpp>
 #include <Progmasoft/Catch3/Assertions.hpp>
-#include <Progmasoft/Catch3/IsolatedFilesystem.hpp>
+#include <Canonique/Catch3/IsolatedFilesystem.hpp>
 #include <Progmasoft/Catch3/Matchers/String.hpp>
 #include <Progmasoft/Catch3/Snapshot.hpp>
 #include <Progmasoft/Catch3/TestMacros.hpp>
@@ -12,18 +14,18 @@
 #include <vector>
 
 using Catch::Matchers::ContainsSubstring;
-using Progmasoft::Catch3::BinarySnapshotOptions;
-using Progmasoft::Catch3::CompareBinaryData;
-using Progmasoft::Catch3::CompareBinarySnapshot;
-using Progmasoft::Catch3::CompareJsonSnapshot;
-using Progmasoft::Catch3::CompareJsonStructure;
-using Progmasoft::Catch3::CompareXmlSnapshot;
-using Progmasoft::Catch3::CompareXmlStructure;
-using Progmasoft::Catch3::IsolatedFilesystem;
-using Progmasoft::Catch3::JsonSnapshotOptions;
+using Canonique::Catch3::BinarySnapshotOptions;
+using Canonique::Catch3::CompareBinaryData;
+using Canonique::Catch3::CompareBinarySnapshot;
+using Canonique::Catch3::CompareJsonSnapshot;
+using Canonique::Catch3::CompareJsonStructure;
+using Canonique::Catch3::CompareXmlSnapshot;
+using Canonique::Catch3::CompareXmlStructure;
+using Canonique::Catch3::IsolatedFilesystem;
+using Canonique::Catch3::JsonSnapshotOptions;
 using Progmasoft::Catch3::SnapshotStatus;
 using Progmasoft::Catch3::SnapshotUpdateMode;
-using Progmasoft::Catch3::XmlSnapshotOptions;
+using Canonique::Catch3::XmlSnapshotOptions;
 
 TEST_CASE("JSON structural comparison ignores key order and formatting by default",
           "[progmasoft][snapshot][structured]")
@@ -223,4 +225,200 @@ TEST_CASE("Binary snapshots report exact byte offsets and sizes",
     const auto fileDiff = CompareBinarySnapshot("packet", altered, verifyOptions);
     CHECK(fileDiff.Status == SnapshotStatus::kMismatched);
     CHECK(fileDiff.DifferenceOffset == 2);
+}
+
+namespace
+{
+    [[nodiscard]] XmlSnapshotOptions
+    StrictXml(const IsolatedFilesystem &fs)
+    {
+        XmlSnapshotOptions options;
+        options.Directory = fs.Root();
+        options.UpdateMode = SnapshotUpdateMode::kCreateMissing;
+        options.IgnoreAttributeOrder = false;
+        options.IgnoreWhitespace = false;
+        options.IgnoreComments = false;
+        return options;
+    }
+} // namespace
+
+TEST_CASE("A just written XML snapshot compares equal",
+          "[progmasoft][snapshot][structured]")
+{
+    const IsolatedFilesystem fs;
+    XmlSnapshotOptions strict = StrictXml(fs);
+    XmlSnapshotOptions lenient = strict;
+    lenient.IgnoreWhitespace = true;
+    lenient.IgnoreComments = true;
+
+    const std::vector<std::string> documents{
+        "<a><b/><c>text</c></a>",
+        "<a>\n  <b />\n</a>\n",
+        "<p>Hello <b>big</b> <i>world</i></p>",
+        "<p>  padded  </p>",
+        "<a><!-- note --><![CDATA[ x < y ]]></a>",
+        R"(<?style href="a"?><a xml:space="preserve"> <b/> </a>)",
+        "<a>one<!-- c -->two</a>",
+    };
+    int index = 0;
+    for (const auto &document : documents)
+    {
+        for (const auto *options : { &strict, &lenient })
+        {
+            const auto name = "doc" + std::to_string(index++);
+            INFO(document);
+            const auto created
+                = CompareXmlSnapshot(name, document, *options);
+            REQUIRE(created.Status == SnapshotStatus::kCreated);
+            const auto again = CompareXmlSnapshot(name, document, *options);
+            INFO(again.Message);
+            CHECK(again.Status == SnapshotStatus::kMatched);
+        }
+    }
+}
+
+TEST_CASE("XML comparison keeps the whitespace of mixed content",
+          "[progmasoft][snapshot][structured]")
+{
+    CHECK(CompareXmlStructure("<p>Hello <b>x</b> world</p>",
+                              "<p>Hello<b>x</b>world</p>")
+              .Status
+          == SnapshotStatus::kMismatched);
+    CHECK(CompareXmlStructure("<p><b>a</b> <b>b</b>.</p>",
+                              "<p><b>a</b><b>b</b>.</p>")
+              .Status
+          == SnapshotStatus::kMismatched);
+    // Indentation between elements and around the only text does not count.
+    CHECK(CompareXmlStructure("<a>\n  <b> x </b>\n</a>", "<a><b>x</b></a>")
+              .Succeeded());
+    CHECK(CompareXmlStructure("<a><![CDATA[ x ]]></a>", "<a>x</a>").Status
+          == SnapshotStatus::kMismatched);
+}
+
+TEST_CASE("XML comparison sees processing instructions",
+          "[progmasoft][snapshot][structured]")
+{
+    const auto target = CompareXmlStructure("<a><?first x?></a>",
+                                            "<a><?second x?></a>");
+    CHECK(target.Status == SnapshotStatus::kMismatched);
+    CHECK_THAT(target.Message, ContainsSubstring("first"));
+    CHECK(CompareXmlStructure("<a><?p x?></a>", "<a><?p y?></a>").Status
+          == SnapshotStatus::kMismatched);
+    CHECK(CompareXmlStructure("<?p x?><a/>", "<a/>").Status
+          == SnapshotStatus::kMismatched);
+    // The XML declaration is not compared.
+    CHECK(CompareXmlStructure("<?xml version=\"1.0\"?><a/>", "<a/>")
+              .Succeeded());
+}
+
+TEST_CASE("XML paths number an element among siblings of its name",
+          "[progmasoft][snapshot][structured]")
+{
+    const auto result = CompareXmlStructure(
+        "<a><b/><c/><b v=\"1\"/></a>", "<a><b/><c/><b v=\"2\"/></a>");
+    CHECK(result.Status == SnapshotStatus::kMismatched);
+    CHECK(result.DifferencePath == "/a[1]/b[2]@v");
+}
+
+TEST_CASE("XML comparison rejects documents without a single root",
+          "[progmasoft][snapshot][structured]")
+{
+    for (const char *document :
+         { "<a/><b/>", "<a/>text", "text<a/>", "<!-- only -->", "" })
+    {
+        INFO(document);
+        CHECK(CompareXmlStructure("<a/>", document).Status
+              == SnapshotStatus::kParseError);
+    }
+    std::string deep;
+    for (int level = 0; level < 100000; ++level)
+    {
+        deep += "<a>";
+    }
+    for (int level = 0; level < 100000; ++level)
+    {
+        deep += "</a>";
+    }
+    CHECK(CompareXmlStructure(deep, deep).Status
+          == SnapshotStatus::kParseError);
+}
+
+TEST_CASE("XML comparison accepts a byte order mark and a document type",
+          "[progmasoft][snapshot][structured]")
+{
+    CHECK(CompareXmlStructure(
+              "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE a [ "
+              "<!ELEMENT a EMPTY> ]>\n<a/>\n",
+              "\xEF\xBB\xBF<a/>")
+              .Succeeded());
+}
+
+TEST_CASE("JSON numbers are compared by their decimal value",
+          "[progmasoft][snapshot][structured]")
+{
+    CHECK(CompareJsonStructure("9007199254740993", "9007199254740992").Status
+          == SnapshotStatus::kMismatched);
+    CHECK(CompareJsonStructure("18446744073709551616",
+                               "18446744073709551617")
+              .Status
+          == SnapshotStatus::kMismatched);
+    CHECK(CompareJsonStructure("0.1", "0.1000000000000000000001").Status
+          == SnapshotStatus::kMismatched);
+    CHECK(CompareJsonStructure("1e400", "1e401").Status
+          == SnapshotStatus::kMismatched);
+    CHECK(CompareJsonStructure("[1, 1.50, 100, -0]", "[1.0, 1.5, 1e2, 0]")
+              .Succeeded());
+    CHECK(CompareJsonStructure("NaN", "NaN").Status
+          == SnapshotStatus::kParseError);
+    // A tolerance is for the difference, also between large integers.
+    CHECK(CompareJsonStructure(
+              "9007199254740993", "9007199254740992", true, 0.5)
+              .Status
+          == SnapshotStatus::kMismatched);
+    CHECK(CompareJsonStructure(
+              "9007199254740993", "9007199254740992", true, 1.0)
+              .Succeeded());
+}
+
+TEST_CASE("JSON snapshots keep numbers and end with one newline",
+          "[progmasoft][snapshot][structured]")
+{
+    const IsolatedFilesystem fs;
+    JsonSnapshotOptions options;
+    options.Directory = fs.Root();
+    options.UpdateMode = SnapshotUpdateMode::kCreateMissing;
+    const std::string document
+        = R"({"id": 9007199254740993, "huge": 1e400, "pi": 3.10})";
+
+    REQUIRE(CompareJsonSnapshot("numbers", document, options).Status
+            == SnapshotStatus::kCreated);
+    CHECK(CompareJsonSnapshot("numbers", document, options).Status
+          == SnapshotStatus::kMatched);
+    const auto stored = fs.ReadFile("numbers.json");
+    CHECK_THAT(stored, ContainsSubstring("9007199254740993"));
+    CHECK_THAT(stored, ContainsSubstring("1e400"));
+    CHECK(stored.find_last_not_of('\n') + 2 == stored.size());
+}
+
+TEST_CASE("Updating rewrites a snapshot that cannot be parsed",
+          "[progmasoft][snapshot][structured]")
+{
+    const IsolatedFilesystem fs;
+    fs.WriteFile("broken.json", "{ not json");
+    fs.WriteFile("broken.xml", "<a><b></a>");
+    JsonSnapshotOptions json;
+    json.Directory = fs.Root();
+    XmlSnapshotOptions xml;
+    xml.Directory = fs.Root();
+
+    const auto refused = CompareJsonSnapshot("broken", "{}", json);
+    CHECK(refused.Status == SnapshotStatus::kParseError);
+    CHECK_THAT(refused.Message, ContainsSubstring("broken.json"));
+
+    json.UpdateMode = SnapshotUpdateMode::kAlways;
+    xml.UpdateMode = SnapshotUpdateMode::kAlways;
+    CHECK(CompareJsonSnapshot("broken", "{}", json).Status
+          == SnapshotStatus::kUpdated);
+    CHECK(CompareXmlSnapshot("broken", "<a/>", xml).Status
+          == SnapshotStatus::kUpdated);
 }

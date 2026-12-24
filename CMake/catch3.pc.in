@@ -5,7 +5,7 @@ libdir=${prefix}/@lib_dir@
 
 Name: Catch3
 Description: A C++ test framework with a Catch2-compatible API; headers need C++17 and above
-URL: https://github.com/Progmasoft/catch3
+URL: https://github.com/Canonique/catch3
 Version: @Catch3_VERSION@
 Cflags: -I${includedir}
 Libs: -L${libdir} -l@lib_name@

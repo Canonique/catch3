@@ -1,177 +1,12 @@
 // Copyright (c) 2026 Progmasoft.
 // SPDX-License-Identifier: LGPL-3.0-or-later
+#include <Canonique/SnapshotIO.hpp>
 #include <Progmasoft/Catch3/Snapshot.hpp>
-
-#include "SnapshotIO.hpp"
-
-#include <atomic>
-#include <chrono>
-#include <cstdint>
-#include <fstream>
-#include <iterator>
-#include <system_error>
-
-#if defined( _WIN32 )
-#    if !defined( NOMINMAX )
-#        define NOMINMAX
-#    endif
-#    include <Windows.h>
-#endif
-#include <utility>
+#include <string>
 
 namespace Progmasoft::Catch3 {
 
-    namespace Detail {
-
-        bool IsSafeSnapshotName( std::string_view name ) noexcept {
-            if ( name.empty() || name == "." || name == ".." ) { return false; }
-            for ( const unsigned char character : name ) {
-                const bool isLetter =
-                    ( character >= 'a' && character <= 'z' ) ||
-                    ( character >= 'A' && character <= 'Z' );
-                const bool isDigit = character >= '0' && character <= '9';
-                if ( !isLetter && !isDigit && character != '_' &&
-                     character != '-' && character != '.' ) {
-                    return false;
-                }
-            }
-            return true;
-        }
-
-        bool IsSafeSnapshotExtension( std::string_view extension ) noexcept {
-            if ( extension.size() < 2 || extension.front() != '.' ) {
-                return false;
-            }
-            if ( extension.find( ".." ) != std::string_view::npos ) {
-                return false;
-            }
-            return IsSafeSnapshotName( extension.substr( 1 ) );
-        }
-
-        bool IsValidUpdateMode( SnapshotUpdateMode mode ) noexcept {
-            return mode == SnapshotUpdateMode::kNever ||
-                   mode == SnapshotUpdateMode::kCreateMissing ||
-                   mode == SnapshotUpdateMode::kAlways;
-        }
-
-        bool WriteSnapshotFileAtomically(
-            const std::filesystem::path& destination,
-            std::string_view contents,
-            bool replaceExisting,
-            std::error_code& error ) {
-            // Write beside the destination so replacement stays on one volume
-            // and readers never observe a partially written snapshot.
-            static std::atomic<std::uint64_t> nextTemporaryFile{ 0 };
-            const auto clockValue =
-                std::chrono::steady_clock::now().time_since_epoch().count();
-            const auto sequence =
-                nextTemporaryFile.fetch_add( 1, std::memory_order_relaxed );
-            std::filesystem::path temporary = destination;
-            temporary += ".tmp." + std::to_string( clockValue ) + "." +
-                         std::to_string( sequence );
-
-            {
-                std::ofstream output( temporary,
-                                      std::ios::binary | std::ios::trunc );
-                if ( !output ) {
-                    error = std::make_error_code( std::errc::io_error );
-                    return false;
-                }
-                if ( !contents.empty() ) {
-                    output.write(
-                        contents.data(),
-                        static_cast<std::streamsize>( contents.size() ) );
-                }
-                output.flush();
-                if ( !output ) {
-                    error = std::make_error_code( std::errc::io_error );
-                    output.close();
-                    std::error_code ignored;
-                    std::filesystem::remove( temporary, ignored );
-                    return false;
-                }
-            }
-
-            if ( replaceExisting ) {
-#if defined( _WIN32 )
-                if ( MoveFileExW( temporary.c_str(),
-                                  destination.c_str(),
-                                  MOVEFILE_REPLACE_EXISTING |
-                                      MOVEFILE_WRITE_THROUGH ) == 0 ) {
-                    error = std::error_code( static_cast<int>( GetLastError() ),
-                                             std::system_category() );
-                }
-#else
-                std::filesystem::rename( temporary, destination, error );
-#endif
-            } else {
-                // A hard-link create is atomic and refuses a concurrent file.
-                std::filesystem::create_hard_link(
-                    temporary, destination, error );
-                std::error_code ignored;
-                std::filesystem::remove( temporary, ignored );
-            }
-            if ( error ) {
-                std::error_code ignored;
-                std::filesystem::remove( temporary, ignored );
-                return false;
-            }
-            return true;
-        }
-
-        bool InspectAndReadSnapshotFile( const std::filesystem::path& file,
-                                         bool& exists,
-                                         std::string& contents,
-                                         SnapshotResult& result ) {
-            exists = false;
-            contents.clear();
-            std::error_code error;
-            const std::filesystem::file_status fileStatus =
-                std::filesystem::symlink_status( file, error );
-            if ( error && error != std::errc::no_such_file_or_directory ) {
-                result.Status = SnapshotStatus::kIoError;
-                result.Message =
-                    "could not inspect snapshot file: " + error.message();
-                return false;
-            }
-
-            exists = !error &&
-                     fileStatus.type() != std::filesystem::file_type::not_found;
-            if ( !exists ) { return true; }
-            if ( std::filesystem::is_symlink( fileStatus ) ) {
-                result.Status = SnapshotStatus::kIoError;
-                result.Message = "snapshot files must not be symbolic links";
-                return false;
-            }
-            if ( !std::filesystem::is_regular_file( fileStatus ) ) {
-                result.Status = SnapshotStatus::kIoError;
-                result.Message = "snapshot path is not a regular file";
-                return false;
-            }
-
-            std::ifstream input( file, std::ios::binary );
-            if ( !input ) {
-                result.Status = SnapshotStatus::kIoError;
-                result.Message = "could not open snapshot file for reading";
-                return false;
-            }
-            contents.assign( std::istreambuf_iterator<char>( input ),
-                             std::istreambuf_iterator<char>() );
-            if ( input.bad() ) {
-                result.Status = SnapshotStatus::kIoError;
-                result.Message = "could not read snapshot file";
-                return false;
-            }
-            input.close();
-            if ( input.fail() ) {
-                result.Status = SnapshotStatus::kIoError;
-                result.Message = "could not close snapshot file after reading";
-                return false;
-            }
-            return true;
-        }
-
-    } // namespace Detail
+    namespace Detail = ::Canonique::Catch3::Detail;
 
     namespace {
 
@@ -246,64 +81,35 @@ namespace Progmasoft::Catch3 {
         result.Actual =
             NormalizeSnapshotText( actual, options.NormalizeLineEndings );
 
-        bool exists = false;
-        std::string fileContents;
-        if ( !Detail::InspectAndReadSnapshotFile(
-                 result.File, exists, fileContents, result ) ) {
-            return result;
-        }
-
-        std::error_code error;
-        if ( !exists ) {
-            if ( options.UpdateMode == SnapshotUpdateMode::kNever ) {
-                result.Status = SnapshotStatus::kMismatched;
-                result.Message = "snapshot file does not exist";
-                LocateDifference( result );
-                return result;
+        const auto compare = [&](const std::string &stored) {
+            SnapshotResult compared = result;
+            compared.Expected
+                = NormalizeSnapshotText(stored, options.NormalizeLineEndings);
+            if (compared.Expected == compared.Actual)
+            {
+                compared.Status = SnapshotStatus::kMatched;
+                compared.Message = "snapshot matched";
+                return compared;
             }
-
-            std::filesystem::create_directories( options.Directory, error );
-            if ( error ||
-                 !Detail::WriteSnapshotFileAtomically(
-                     result.File, result.Actual, false, error ) ) {
-                result.Status = SnapshotStatus::kIoError;
-                result.Message =
-                    "could not create snapshot file: " + error.message();
-                return result;
-            }
-            result.Status = SnapshotStatus::kCreated;
-            result.Message = "snapshot created";
-            return result;
+            LocateDifference(compared);
+            compared.Status = SnapshotStatus::kMismatched;
+            compared.Message = "snapshot differs at line "
+                               + std::to_string(compared.DifferenceLine)
+                               + ", column "
+                               + std::to_string(compared.DifferenceColumn);
+            return compared;
+        };
+        SnapshotResult outcome
+            = Detail::RunSnapshot(options.UpdateMode, result, compare, [&] {
+                  return result.Actual;
+              });
+        // A missing snapshot differs from the output at its first character.
+        if (outcome.Status == SnapshotStatus::kMismatched
+            && outcome.DifferenceLine == 0)
+        {
+            LocateDifference(outcome);
         }
-
-        result.Expected =
-            NormalizeSnapshotText( fileContents, options.NormalizeLineEndings );
-
-        if ( result.Expected == result.Actual ) {
-            result.Status = SnapshotStatus::kMatched;
-            result.Message = "snapshot matched";
-            return result;
-        }
-
-        LocateDifference( result );
-        if ( options.UpdateMode == SnapshotUpdateMode::kAlways ) {
-            if ( !Detail::WriteSnapshotFileAtomically(
-                     result.File, result.Actual, true, error ) ) {
-                result.Status = SnapshotStatus::kIoError;
-                result.Message =
-                    "could not update snapshot file: " + error.message();
-                return result;
-            }
-            result.Status = SnapshotStatus::kUpdated;
-            result.Message = "snapshot updated";
-            return result;
-        }
-
-        result.Status = SnapshotStatus::kMismatched;
-        result.Message = "snapshot differs at line " +
-                         std::to_string( result.DifferenceLine ) + ", column " +
-                         std::to_string( result.DifferenceColumn );
-        return result;
+        return outcome;
     }
 
 } // namespace Progmasoft::Catch3

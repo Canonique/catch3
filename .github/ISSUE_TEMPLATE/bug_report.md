@@ -10,7 +10,7 @@ SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
 SPDX-License-Identifier: LGPL-3.0-or-later AND BSL-1.0
 -->
 
-Before filing, check the latest code and [current limitations](https://github.com/Progmasoft/catch3/blob/devel/docs/why-catch3.md). Catch3 is an independent project, not an official Catch2 release. Please do not post credentials or private test data. Send security vulnerabilities privately to support@progmasoft.com.
+Before filing, check the latest code and [current limitations](https://github.com/Canonique/catch3/blob/devel/docs/why-catch3.md). Catch3 is an independent project, not an official Catch2 release. Please do not post credentials or private test data. Send security vulnerabilities privately to <contact@canonique.co>.
 
 ### Affected surface
 
