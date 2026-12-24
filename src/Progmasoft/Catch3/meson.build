@@ -282,6 +282,7 @@ runner_sources = files(
   '../Results.cpp',
   '../XmlWriter.cpp',
   '../Runner/Analysis.cpp',
+  '../../Canonique/Runner/ApprovalPromotion.cpp',
   '../Runner/Catalog.cpp',
   '../Runner/Console.cpp',
   '../Runner/Execution.cpp',
@@ -308,6 +309,9 @@ runner_sources = files(
 
 # Property testing and snapshots.
 property_sources = files(
+  '../../Canonique/Approval.cpp',
+  '../../Canonique/SnapshotIO.cpp',
+  '../../Canonique/StructuredSnapshot.cpp',
   '../ChoiceShrinker.cpp',
   '../Death.cpp',
   '../StrategyContext.cpp',

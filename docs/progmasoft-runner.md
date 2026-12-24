@@ -6,6 +6,7 @@
 [Retries, flaky tests and order dependence](#retries-flaky-tests-and-order-dependence)<br>
 [History, quarantine and analytics](#history-quarantine-and-analytics)<br>
 [Importing the results of other frameworks](#importing-the-results-of-other-frameworks)<br>
+[Approving received outputs](#approving-received-outputs)<br>
 [Choosing and ordering tests](#choosing-and-ordering-tests)<br>
 [Tags the runner reads](#tags-the-runner-reads)<br>
 [Time limits](#time-limits)<br>
@@ -239,6 +240,30 @@ report, such as `passed`, `failed`, `skipped`, `crashed` or `timed-out`. The oth
 members are `id`, `className`, `file`, `line`, `tags`, `category`, `message`,
 `details`, `standardOutput` and `standardError`. A line can give `attempts`
 instead, as the JSON report does.
+
+
+## Approving received outputs
+
+When an [approval](progmasoft-catch3.md#approval-testing) or
+[golden master](progmasoft-catch3.md#golden-master-testing) check fails, it
+writes `<name>.received.<ext>` beside `<name>.approved.<ext>`. After reviewing
+the difference, accept the received files below a directory with any Catch3
+test binary, without running tests:
+
+```sh
+./tests --approve=tests/approvals --approve-dry-run
+./tests --approve=tests/approvals
+```
+
+The directory follows `=`: `--approve` takes no test specs, and without a
+directory it scans the current one. Each `*.received.*` file is renamed over its
+`*.approved.*` file in one step, so an approved file is never half written. The
+files are taken one after another: when one of them fails, those before it stay
+approved. Every such file below the directory is accepted, also one left by a
+test that did not run since, so look at the dry run first. Symbolic links and
+other non-regular files are refused and linked directories are not entered. The
+exit code is non-zero if anything was refused or a directory could not be read;
+the other files are still accepted.
 
 
 ## Choosing and ordering tests

@@ -32,9 +32,9 @@ namespace Progmasoft::Catch3::Tools
 //  This file is an amalgamation of multiple different files.
 //  You probably shouldn't edit it directly.
 //
-//  The parts that come from src/Progmasoft, the Catch3 runner, keep
-//  their own copyright and license lines (LGPL-3.0-or-later). The
-//  runner needs C++17.
+//  The parts that come from src/Progmasoft, the Catch3 runner, and
+//  from src/Canonique keep their own copyright and license lines
+//  (LGPL-3.0-or-later). The runner needs C++17.
 //  ----------------------------------------------------------
 )";
 
@@ -240,6 +240,13 @@ namespace Progmasoft::Catch3::Tools
                                           source / "Progmasoft/Runner",
                                           { ".hpp" },
                                           false);
+                for (auto &header : FilesBelow(root,
+                                               source / "Canonique/Runner",
+                                               { ".hpp" },
+                                               false))
+                {
+                    headers.push_back(std::move(header));
+                }
                 for (const char *name : { "Results.hpp",
                                           "Runner.hpp",
                                           "Version.hpp",
@@ -269,12 +276,14 @@ namespace Progmasoft::Catch3::Tools
                     "src/Progmasoft/Results.cpp",
                     "src/Progmasoft/XmlWriter.cpp"
                 };
-                for (auto &file : FilesBelow(root,
-                                             source / "Progmasoft/Runner",
-                                             { ".cpp" },
-                                             false))
+                for (const char *runner :
+                     { "Progmasoft/Runner", "Canonique/Runner" })
                 {
-                    files.push_back(std::move(file));
+                    for (auto &file :
+                         FilesBelow(root, source / runner, { ".cpp" }, false))
+                    {
+                        files.push_back(std::move(file));
+                    }
                 }
                 for (const auto &file : files)
                 {

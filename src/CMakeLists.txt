@@ -350,6 +350,23 @@ set(PROGMASOFT_LIBRARY_FILES
   "${CATCH_DIR}/src/Progmasoft/Snapshot.cpp"
 )
 
+# Features added since the rename to Canonique.
+set(CANONIQUE_FILES
+  "${CATCH_DIR}/src/Canonique/Catch3.hpp"
+  "${CATCH_DIR}/src/Canonique/Catch3/Approval.hpp"
+  "${CATCH_DIR}/src/Canonique/Catch3/Detail/PathText.hpp"
+  "${CATCH_DIR}/src/Canonique/Catch3/Fixture.hpp"
+  "${CATCH_DIR}/src/Canonique/Catch3/GoldenMaster.hpp"
+  "${CATCH_DIR}/src/Canonique/Catch3/IsolatedFilesystem.hpp"
+  "${CATCH_DIR}/src/Canonique/Catch3/StructuredSnapshot.hpp"
+  "${CATCH_DIR}/src/Canonique/Approval.cpp"
+  "${CATCH_DIR}/src/Canonique/Runner/ApprovalPromotion.cpp"
+  "${CATCH_DIR}/src/Canonique/Runner/ApprovalPromotion.hpp"
+  "${CATCH_DIR}/src/Canonique/SnapshotIO.cpp"
+  "${CATCH_DIR}/src/Canonique/SnapshotIO.hpp"
+  "${CATCH_DIR}/src/Canonique/StructuredSnapshot.cpp"
+)
+
 set(ALL_FILES
   ${BENCHMARK_FILES}
   ${GENERATOR_FILES}
@@ -359,11 +376,13 @@ set(ALL_FILES
   ${MATCHER_FILES}
   ${PROGMASOFT_RUNNER_FILES}
   ${PROGMASOFT_LIBRARY_FILES}
+  ${CANONIQUE_FILES}
 )
 
 set(FILTERED_FILES ${ALL_FILES})
 list(REMOVE_ITEM FILTERED_FILES "${PROJECT_BINARY_DIR}/generated-includes/Progmasoft/Catch3/UserConfig.hpp")
-list(REMOVE_ITEM FILTERED_FILES ${PROGMASOFT_RUNNER_FILES} ${PROGMASOFT_LIBRARY_FILES})
+list(REMOVE_ITEM FILTERED_FILES ${PROGMASOFT_RUNNER_FILES} ${PROGMASOFT_LIBRARY_FILES}
+  ${CANONIQUE_FILES})
 source_group(
   TREE ${SOURCES_DIR}
   PREFIX sources
@@ -373,6 +392,11 @@ source_group(
   TREE "${CATCH_DIR}/src/Progmasoft"
   PREFIX Progmasoft
   FILES ${PROGMASOFT_RUNNER_FILES} ${PROGMASOFT_LIBRARY_FILES}
+)
+source_group(
+  TREE "${CATCH_DIR}/src/Canonique"
+  PREFIX Canonique
+  FILES ${CANONIQUE_FILES}
 )
 source_group("generated headers"
   FILES

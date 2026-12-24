@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 #include <algorithm>
+#include <array>
 #include <set>
 #include <string>
 #include <string_view>
@@ -25,10 +26,46 @@ namespace Progmasoft::Catch3::Tools
 // SPDX-License-Identifier: BSL-1.0
 )";
 
+        // The copyright lines of Progmasoft's and Canonique's files; their
+        // license line follows them.
+        constexpr std::array<std::string_view, 3> kProgmasoftCopyrights{
+            "// Copyright (c) 2026 Progmasoft.\n",
+            "// Copyright (c) 2026 Canonique.\n",
+            "// SPDX-FileCopyrightText: 2026 Canonique "
+            "<contact@canonique.co>\n",
+        };
         constexpr std::string_view kProgmasoftLicense
-            = R"(// Copyright (c) 2026 Progmasoft.
-// SPDX-License-Identifier: LGPL-3.0-or-later
-)";
+            = "// SPDX-License-Identifier: LGPL-3.0-or-later\n";
+
+        [[nodiscard]] bool
+        HasProgmasoftLicense(std::string_view text)
+        {
+            bool owned = false;
+            for (const auto line : kProgmasoftCopyrights)
+            {
+                if (StartsWith(text, line))
+                {
+                    text.remove_prefix(line.size());
+                    owned = true;
+                }
+            }
+            return owned && StartsWith(text, kProgmasoftLicense);
+        }
+
+        /// The files below src/Progmasoft and src/Canonique.
+        [[nodiscard]] std::vector<std::string>
+        SourceFiles(const fs::path &root,
+                    const std::vector<std::string> &extensions)
+        {
+            auto files
+                = FilesBelow(root, root / "src/Progmasoft", extensions, true);
+            for (auto &file :
+                 FilesBelow(root, root / "src/Canonique", extensions, true))
+            {
+                files.push_back(std::move(file));
+            }
+            return files;
+        }
 
         [[nodiscard]] bool
         IsInternalFolder(std::string_view name)
@@ -195,19 +232,24 @@ namespace Progmasoft::Catch3::Tools
     CheckLicenses(const fs::path &root, Problems &problems)
     {
         const auto upstream = UpstreamFiles(root, problems);
-        for (const char *directory :
-             { "src/Progmasoft", "tests", "examples", "fuzzing", "tools" })
+        for (const char *directory : { "src/Progmasoft",
+                                       "src/Canonique",
+                                       "tests",
+                                       "examples",
+                                       "fuzzing",
+                                       "tools" })
         {
             for (const auto &file :
                  FilesBelow(root, root / directory, { ".cpp", ".hpp" }, true))
             {
                 const bool progmasoft
                     = StartsWith(file, "tools/")
+                      || file.find("Canonique/") != std::string::npos
                       || (file.find("Progmasoft/") != std::string::npos
                           && upstream.count(file) == 0);
-                const auto expected
-                    = progmasoft ? kProgmasoftLicense : kCatch2License;
-                if (!StartsWith(ReadOrReport(root / file, problems), expected))
+                const auto text = ReadOrReport(root / file, problems);
+                if (progmasoft ? !HasProgmasoftLicense(text)
+                               : !StartsWith(text, kCatch2License))
                 {
                     problems.push_back(file + " does not have its license");
                 }
@@ -224,8 +266,7 @@ namespace Progmasoft::Catch3::Tools
     void
     CheckPragmaOnce(const fs::path &root, Problems &problems)
     {
-        for (const auto &file :
-             FilesBelow(root, root / "src/Progmasoft", { ".hpp" }, true))
+        for (const auto &file : SourceFiles(root, { ".hpp" }))
         {
             const auto text = ReadOrReport(root / file, problems);
             if (!StartsWith(text, "#pragma once\n")
@@ -240,8 +281,7 @@ namespace Progmasoft::Catch3::Tools
     CheckDuplicateFilenames(const fs::path &root, Problems &problems)
     {
         std::set<std::string> names;
-        for (const auto &file :
-             FilesBelow(root, root / "src/Progmasoft", { ".cpp" }, true))
+        for (const auto &file : SourceFiles(root, { ".cpp" }))
         {
             const auto name = fs::path{ file }.filename().string();
             if (!names.insert(name).second)
