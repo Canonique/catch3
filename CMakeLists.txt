@@ -229,7 +229,7 @@ if(NOT_SUBPROJECT)
   )
   install(CODE "${install_script}")
 
-  set(CPACK_PACKAGE_CONTACT "support@progmasoft.com")
+  set(CPACK_PACKAGE_CONTACT "contact@canonique.co")
 
   include(CPack)
 endif()

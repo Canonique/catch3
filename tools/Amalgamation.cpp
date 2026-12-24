@@ -32,9 +32,9 @@ namespace Progmasoft::Catch3::Tools
 //  This file is an amalgamation of multiple different files.
 //  You probably shouldn't edit it directly.
 //
-//  The parts that come from src/Progmasoft, the Catch3 runner, keep
-//  their own copyright and license lines (LGPL-3.0-or-later). The
-//  runner needs C++17.
+//  The parts that come from src/Progmasoft, the Catch3 runner, and
+//  from src/Canonique keep their own copyright and license lines
+//  (LGPL-3.0-or-later). The runner needs C++17.
 //  ----------------------------------------------------------
 )";
 
@@ -68,9 +68,11 @@ namespace Progmasoft::Catch3::Tools
         constexpr std::string_view kComparisons
             = "Progmasoft/Catch3/Comparisons.hpp";
 
-        /// The mocks, and the actions Mock.hpp includes at its end, which
-        /// include it back: each is put in place of its include once.
+        /// The mocks, the argument matchers, and the actions Mock.hpp
+        /// includes: each is put in place of its include once.
         constexpr std::string_view kMock = "Progmasoft/Catch3/Mock.hpp";
+        constexpr std::string_view kMockMatchers
+            = "Canonique/Catch3/MockMatchers.hpp";
         constexpr std::string_view kMockActions
             = "Progmasoft/Catch3/MockActions.hpp";
 
@@ -124,7 +126,8 @@ namespace Progmasoft::Catch3::Tools
             return line.substr(0, end);
         }
 
-        /// A runner's include: `<Progmasoft/...>` or, inside one directory,
+        /// A runner's include: `<Progmasoft/...>`, `<Canonique/...>` or, inside
+        /// one directory,
         /// `"Name.hpp"`.
         [[nodiscard]] std::optional<IncludedFile>
         ParseRunnerInclude(std::string_view line)
@@ -134,10 +137,12 @@ namespace Progmasoft::Catch3::Tools
             {
                 return std::nullopt;
             }
-            const bool found = include->Angled
-                                   ? StartsWith(include->Name, "Progmasoft/")
-                                   : EndsWith(include->Name, ".hpp")
-                                         && Consists(include->Name, "/.");
+            const bool found
+                = include->Angled
+                      ? StartsWith(include->Name, "Progmasoft/")
+                            || StartsWith(include->Name, "Canonique/")
+                      : EndsWith(include->Name, ".hpp")
+                            && Consists(include->Name, "/.");
             return found ? include : std::nullopt;
         }
 
@@ -235,6 +240,13 @@ namespace Progmasoft::Catch3::Tools
                                           source / "Progmasoft/Runner",
                                           { ".hpp" },
                                           false);
+                for (auto &header : FilesBelow(root,
+                                               source / "Canonique/Runner",
+                                               { ".hpp" },
+                                               false))
+                {
+                    headers.push_back(std::move(header));
+                }
                 for (const char *name : { "Results.hpp",
                                           "Runner.hpp",
                                           "Version.hpp",
@@ -264,12 +276,14 @@ namespace Progmasoft::Catch3::Tools
                     "src/Progmasoft/Results.cpp",
                     "src/Progmasoft/XmlWriter.cpp"
                 };
-                for (auto &file : FilesBelow(root,
-                                             source / "Progmasoft/Runner",
-                                             { ".cpp" },
-                                             false))
+                for (const char *runner :
+                     { "Progmasoft/Runner", "Canonique/Runner" })
                 {
-                    files.push_back(std::move(file));
+                    for (auto &file :
+                         FilesBelow(root, source / runner, { ".cpp" }, false))
+                    {
+                        files.push_back(std::move(file));
+                    }
                 }
                 for (const auto &file : files)
                 {
@@ -359,14 +373,16 @@ namespace Progmasoft::Catch3::Tools
             {
                 const auto include = ParseInclude(line);
                 if (!include || !include->Angled
-                    || !StartsWith(include->Name, "Progmasoft/Catch3/"))
+                    || !(StartsWith(include->Name, "Progmasoft/Catch3/")
+                         || StartsWith(include->Name, "Canonique/Catch3/")))
                 {
                     return std::nullopt;
                 }
                 if (upstream.count("src/" + include->Name) != 0
                     || include->Name == kUserConfig
                     || include->Name == kComparisons
-                    || include->Name == kMock || include->Name == kMockActions)
+                    || include->Name == kMock || include->Name == kMockMatchers
+                    || include->Name == kMockActions)
                 {
                     return include->Name;
                 }
@@ -538,7 +554,8 @@ namespace Progmasoft::Catch3::Tools
                 return std::nullopt;
             }
             const auto name = line.substr(open + 1, close - open - 1);
-            if (StartsWith(name, "Progmasoft/"))
+            if (StartsWith(name, "Progmasoft/")
+                || StartsWith(name, "Canonique/"))
             {
                 return std::nullopt;
             }

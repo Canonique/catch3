@@ -23,6 +23,8 @@ namespace Progmasoft::Catch3::Runner
         kAnalytics,
         /// Read the reports of other test frameworks.
         kImport,
+        /// Promote pending `*.received.*` approval files to `*.approved.*`.
+        kApprove,
         kHelp,
         kVersion,
         /// Internal: run tests on behalf of a runner, over the protocol.
@@ -189,6 +191,10 @@ namespace Progmasoft::Catch3::Runner
         /// What was tested: a verdict that changes on one revision counts
         /// as flaky. Without it, only retries in the reports do.
         std::string importRevision;
+
+        // Approvals.
+        std::string approveDirectory;
+        bool approveDryRun = false;
 
         // Output.
         Verbosity verbosity = Verbosity::kNormal;

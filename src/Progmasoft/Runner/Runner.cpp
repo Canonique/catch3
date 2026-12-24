@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Progmasoft.
 // SPDX-License-Identifier: LGPL-3.0-or-later
+#include <Canonique/Runner/ApprovalPromotion.hpp>
 #include <Progmasoft/Catch3/Runner.hpp>
 #include <Progmasoft/Catch3/Version.hpp>
 #include <Progmasoft/Catch3/XmlWriter.hpp>
@@ -738,6 +739,44 @@ namespace Progmasoft::Catch3
         }
 
         int
+        Approve(const Runner::Options &options)
+        {
+            const std::filesystem::path directory
+                = options.approveDirectory.empty()
+                      ? std::filesystem::path{ "." }
+                      : std::filesystem::path{ options.approveDirectory };
+            namespace Approval = ::Canonique::Catch3::Runner;
+            // path::string() throws on Windows for names the code page lacks.
+            using ::Canonique::Catch3::Detail::PathText;
+            const auto result
+                = Approval::ApproveReceivedFiles(directory,
+                                                 options.approveDryRun);
+            for (const auto &entry : result.promoted)
+            {
+                std::printf("%s: %s -> %s\n",
+                            result.dryRun ? "would approve" : "approved",
+                            PathText(entry.received).c_str(),
+                            PathText(entry.approved).c_str());
+            }
+            for (const auto &error : result.errors)
+            {
+                PrintError(error.message);
+            }
+            if (result.promoted.empty() && result.Succeeded())
+            {
+                std::printf("0 pending approval file(s) found under '%s'\n",
+                            PathText(directory).c_str());
+            }
+            else if (!result.promoted.empty())
+            {
+                std::printf("%zu approval file(s) %s\n",
+                            result.promoted.size(),
+                            result.dryRun ? "would be promoted" : "promoted");
+            }
+            return result.Succeeded() ? 0 : Catch::UnspecifiedErrorExitCode;
+        }
+
+        int
         Run(const std::vector<std::string> &arguments)
         {
             const std::filesystem::path program = Runner::CurrentExecutable(
@@ -774,6 +813,11 @@ namespace Progmasoft::Catch3
             if (options.mode == Runner::Mode::kImport)
             {
                 return Import(options, program, programName);
+            }
+            // Promoting pending approval files does not run tests.
+            if (options.mode == Runner::Mode::kApprove)
+            {
+                return Approve(options);
             }
             // Always false only without exceptions, where nothing is recorded.
             // cppcheck-suppress knownConditionTrueFalse

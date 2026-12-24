@@ -112,6 +112,14 @@ Without a spec, every test runs except hidden ones, whose tags start with
 | `--analytics[=json]` | print what the history says about the tests, and exit |
 
 
+## Approvals
+
+| Option | |
+| --- | --- |
+| `--approve[=DIR]` | rename the `*.received.*` approval files under DIR (default `.`) to `*.approved.*` and exit; takes no test specs |
+| `--approve-dry-run` | with `--approve`, list the pending `*.received.*` files and change nothing |
+
+
 ## Output
 
 | Option | |

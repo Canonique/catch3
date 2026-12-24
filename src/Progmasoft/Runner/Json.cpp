@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Progmasoft.
 // SPDX-License-Identifier: LGPL-3.0-or-later
-#include "Json.hpp"
-
-#include "Yyjson.inl"
-
 #include <cmath>
 #include <cstdlib>
+#include <limits>
+
+#include "Json.hpp"
+#include "Yyjson.inl"
 
 namespace Progmasoft::Catch3::Runner
 {
@@ -73,6 +73,25 @@ namespace Progmasoft::Catch3::Runner
                 case YYJSON_TYPE_NUM:
                     result = JsonValue{yyjson_get_num(value)};
                     return true;
+                case YYJSON_TYPE_RAW:
+                {
+                    // Only numbers are read raw. One too large for a double
+                    // keeps its text and reads as infinity.
+                    const char *text = yyjson_get_raw(value);
+                    yyjson_val number{};
+                    constexpr double kInfinity
+                        = std::numeric_limits<double>::infinity();
+                    double nearest = text[0] == '-' ? -kInfinity : kInfinity;
+                    if (yyjson_read_number(text, &number, 0, nullptr, nullptr)
+                        != nullptr)
+                    {
+                        nearest = yyjson_get_num(&number);
+                    }
+                    result = JsonValue::NumberFromText(
+                        std::string{ text, yyjson_get_len(value) },
+                        nearest);
+                    return true;
+                }
                 case YYJSON_TYPE_STR:
                     result = JsonValue{std::string_view{
                         yyjson_get_str(value), yyjson_get_len(value)}};
@@ -150,7 +169,14 @@ namespace Progmasoft::Catch3::Runner
                 case JsonValue::Kind::kBoolean:
                     return yyjson_mut_bool(document, value.AsBoolean());
                 case JsonValue::Kind::kNumber:
-                    return ToYyjsonNumber(document, value.AsNumber());
+                {
+                    const std::string &text = value.NumberText();
+                    return text.empty()
+                               ? ToYyjsonNumber(document, value.AsNumber())
+                               : yyjson_mut_rawn(document,
+                                                 text.data(),
+                                                 text.size());
+                }
                 case JsonValue::Kind::kString:
                 {
                     const std::string &text = value.AsString();
@@ -353,6 +379,20 @@ namespace Progmasoft::Catch3::Runner
         return value;
     }
 
+    JsonValue
+    JsonValue::NumberFromText(std::string text, double value)
+    {
+        JsonValue number{ value };
+        number.string_ = std::move(text);
+        return number;
+    }
+
+    const std::string &
+    JsonValue::NumberText() const noexcept
+    {
+        return kind_ == Kind::kNumber ? string_ : EmptyString();
+    }
+
     bool
     JsonValue::AsBoolean(bool fallback) const noexcept
     {
@@ -480,13 +520,17 @@ namespace Progmasoft::Catch3::Runner
     }
 
     Expected<JsonValue>
-    ParseJson(std::string_view text)
+    ParseJson(std::string_view text, JsonNumbers numbers)
     {
         yyjson_read_err error{};
+        const yyjson_read_flag flags
+            = numbers == JsonNumbers::kKeepText
+                  ? kReadFlags | YYJSON_READ_NUMBER_AS_RAW
+                  : kReadFlags;
         // Without YYJSON_READ_INSITU the text is only read.
         yyjson_doc *document = yyjson_read_opts(const_cast<char *>(text.data()),
                                                 text.size(),
-                                                kReadFlags,
+                                                flags,
                                                 nullptr,
                                                 &error);
         if (document == nullptr)

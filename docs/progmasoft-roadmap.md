@@ -28,7 +28,7 @@ The steps are ordered by what each one builds on.
 | 7 | Coverage-, mutation- and history-guided test generation | planned |
 | 8 | Micro-benchmarking | planned, after steps 4 to 7 |
 | 9 | [Test environment](#9-test-environment) | done; see [Virtual clock](progmasoft-catch3.md#virtual-clock), [Isolated filesystem](progmasoft-catch3.md#isolated-filesystem) and [Fixture lifecycle extensions](progmasoft-catch3.md#fixture-lifecycle-extensions) |
-| 10 | [Output comparison](#10-output-comparison) | planned, after step 9 |
+| 10 | [Output comparison](#10-output-comparison) | done; see [Structured snapshots](progmasoft-catch3.md#structured-snapshots-json-xml-binary), [Approval testing](progmasoft-catch3.md#approval-testing) and [Golden master testing](progmasoft-catch3.md#golden-master-testing) |
 | 11 | [Asynchrony and concurrency](#11-asynchrony-and-concurrency) | planned |
 | 12 | [Faults and networks](#12-faults-and-networks) | planned |
 | 13 | [Property extensions](#13-property-extensions) | planned |

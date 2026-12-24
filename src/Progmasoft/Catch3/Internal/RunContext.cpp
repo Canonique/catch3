@@ -370,9 +370,9 @@ namespace Catch {
 
         auto const& testInfo = testCase.getTestCaseInfo();
         m_reporter->testCaseStarting(testInfo);
-        testCase.prepareTestCase();
+        // Set first: a fixture may assert while it is prepared.
         m_activeTestCase = &testCase;
-
+        testCase.prepareTestCase();
 
         ITracker& rootTracker = m_trackerContext.startRun();
         assert(rootTracker.isSectionTracker());
@@ -438,6 +438,11 @@ namespace Catch {
             ++testRuns;
         } while (!m_testCaseTracker->isSuccessfullyCompleted() && !aborting());
 
+        // Torn down before the totals are taken, so that what a fixture
+        // reports then fails this test case.
+        testCase.tearDownTestCase();
+        updateTotalsFromAtomics();
+
         Totals deltaTotals = m_totals.delta(prevTotals);
         if (testInfo.expectedToFail() && deltaTotals.testCases.passed > 0) {
             deltaTotals.assertions.failed++;
@@ -445,7 +450,6 @@ namespace Catch {
             deltaTotals.testCases.failed++;
         }
         m_totals.testCases += deltaTotals.testCases;
-        testCase.tearDownTestCase();
         m_reporter->testCaseEnded(TestCaseStats(testInfo,
                                   deltaTotals,
                                   std::move( redirectedCout ),
@@ -648,6 +652,13 @@ namespace Catch {
         return m_activeTestCase
             ? m_activeTestCase->getTestCaseInfo().name
             : std::string();
+    }
+
+    uint64_t
+    RunContext::getFailedAssertionCount() const
+    {
+        return m_atomicAssertionCount.failed
+               + m_atomicAssertionCount.failedButOk;
     }
 
     const AssertionResult * RunContext::getLastResult() const {

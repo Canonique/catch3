@@ -1,8 +1,11 @@
 // Copyright (c) 2026 Progmasoft.
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: LGPL-3.0-or-later
-#include <Progmasoft/Catch3/Fixture.hpp>
-#include <Progmasoft/Catch3/IsolatedFilesystem.hpp>
+#include <Canonique/Catch3/Fixture.hpp>
+#include <Canonique/Catch3/IsolatedFilesystem.hpp>
 #include <Progmasoft/Catch3/TestMacros.hpp>
+
+#include "../Progmasoft/RunnerFixtureClient.hpp"
 
 #include <filesystem>
 #include <stdexcept>
@@ -10,9 +13,9 @@
 #include <utility>
 #include <vector>
 
-using Progmasoft::Catch3::IsolatedFilesystem;
-using Progmasoft::Catch3::LifecycleFixture;
-using Progmasoft::Catch3::ResourceScope;
+using Canonique::Catch3::IsolatedFilesystem;
+using Canonique::Catch3::LifecycleFixture;
+using Canonique::Catch3::ResourceScope;
 
 namespace
 {
@@ -42,7 +45,7 @@ namespace
     {
     public:
         void
-        SetUp()
+        SetUp() override
         {
             events.emplace_back("setup");
             first = &Own<TrackedResource>(events, "first");
@@ -53,7 +56,7 @@ namespace
         }
 
         void
-        TearDown()
+        TearDown() override
         {
             events.emplace_back(TestFailed() ? "teardown:failed"
                                              : "teardown:ok");
@@ -68,7 +71,7 @@ namespace
     {
     public:
         void
-        SetUp()
+        SetUp() override
         {
             events.emplace_back("setup:start");
             Own<TrackedResource>(events, "partial");
@@ -79,7 +82,7 @@ namespace
         }
 
         void
-        TearDown()
+        TearDown() override
         {
             events.emplace_back("teardown-must-not-run");
         }
@@ -91,7 +94,7 @@ namespace
     {
     public:
         void
-        SetUp()
+        SetUp() override
         {
             OnTeardown([this] {
                 events.emplace_back("first-registered");
@@ -105,7 +108,7 @@ namespace
         }
 
         void
-        TearDown()
+        TearDown() override
         {
             events.emplace_back("teardown");
             throw std::runtime_error("teardown boom");
@@ -118,7 +121,7 @@ namespace
     {
     public:
         void
-        SetUp()
+        SetUp() override
         {
             workspace = &Own<IsolatedFilesystem>("fixture-");
             workspace->WriteFile("seed.txt", "initial");
@@ -126,7 +129,7 @@ namespace
         }
 
         void
-        TearDown()
+        TearDown() override
         {
             ++teardownCount;
         }
@@ -140,7 +143,7 @@ namespace
     {
     public:
         void
-        SetUp()
+        SetUp() override
         {
             ++setupRuns;
             sharedLog.emplace_back("setup");
@@ -149,19 +152,19 @@ namespace
         }
 
         void
-        BeforeSection()
+        BeforeEachRun() override
         {
-            sharedLog.emplace_back("before:" + std::to_string(AttemptCount()));
+            sharedLog.emplace_back("before:" + std::to_string(RunCount()));
         }
 
         void
-        AfterSection()
+        AfterEachRun() override
         {
-            sharedLog.emplace_back("after:" + std::to_string(AttemptCount()));
+            sharedLog.emplace_back("after:" + std::to_string(RunCount()));
         }
 
         void
-        TearDown()
+        TearDown() override
         {
             sharedLog.emplace_back("teardown");
         }
@@ -228,7 +231,7 @@ TEST_CASE("LifecycleFixture runs SetUp, body, TearDown and LIFO cleanup",
     OrderedFixture fixture;
     LifecycleFixture::RunLifecycle(fixture, [&fixture] {
         CHECK(fixture.SetUpCompleted());
-        CHECK(fixture.AttemptCount() == 1);
+        CHECK(fixture.RunCount() == 1);
         CHECK(fixture.TeardownCount() == 3);
         CHECK(fixture.first->name == "first");
         CHECK(fixture.second->name == "second");
@@ -284,7 +287,7 @@ TEST_CASE("LifecycleFixture releases partial resources when SetUp throws",
         std::runtime_error);
     CHECK_FALSE(fixture.SetUpCompleted());
     CHECK(fixture.TestFailed());
-    CHECK(fixture.AttemptCount() == 0);
+    CHECK(fixture.RunCount() == 0);
     CHECK(fixture.events
           == std::vector<std::string>{
               "setup:start",
@@ -350,7 +353,7 @@ CATCH3_FIXTURE_TEST_CASE(PerSectionFixture,
     REQUIRE(SetUpCompleted());
     CHECK(setupCount == 1);
     CHECK(teardownCount == 0);
-    CHECK(AttemptCount() == 1);
+    CHECK(RunCount() == 1);
     CHECK(workspace->ReadFile("seed.txt") == "initial");
 
     SECTION("first section writes a file")
@@ -376,19 +379,100 @@ CATCH3_PERSISTENT_FIXTURE_TEST_CASE(
 
     SECTION("first section mutates shared workspace")
     {
-        CHECK(AttemptCount() == 1);
+        CHECK(RunCount() == 1);
         CHECK(workspace->ReadFile("shared.txt") == "ready");
         workspace->WriteFile("shared.txt", "updated");
         CHECK(sharedLog
               == std::vector<std::string>{ "setup", "before:1" });
     }
 
-    SECTION("second section sees shared state and prior AfterSection")
+    SECTION("second section sees shared state and prior AfterEachRun")
     {
-        CHECK(AttemptCount() == 2);
+        CHECK(RunCount() == 2);
         CHECK(workspace->ReadFile("shared.txt") == "updated");
         CHECK(sharedLog
               == std::vector<std::string>{
                   "setup", "before:1", "after:1", "before:2" });
+    }
+}
+
+// The lifecycles of RunnerFixture.cpp that go wrong: each has to fail its
+// test, report what went wrong once and leave the process alive.
+TEST_CASE("fixture lifecycle failures reach the verdict",
+          "[progmasoft][fixture]")
+{
+    const FixtureClient::Scratch scratch;
+    const auto run = FixtureClient::RunFixture(
+        scratch, { "--no-history", "--retries=off", "[lifecycle]" });
+    INFO(run.output);
+    CHECK(FixtureClient::ExitCode(run) != 0);
+
+    const auto reports = [&run](const std::string &test,
+                                const std::string &message) {
+        std::size_t count = 0;
+        for (const auto &attempt : run.Test(test)["attempts"].Items())
+        {
+            for (const auto &assertion : attempt["assertions"].Items())
+            {
+                if (assertion["message"].AsString().find(message)
+                    != std::string::npos)
+                {
+                    ++count;
+                }
+            }
+        }
+        return count;
+    };
+    for (const char *name : { "lifecycle failed check",
+                              "lifecycle destructor throws",
+                              "lifecycle after each throws",
+                              "lifecycle persistent after each throws",
+                              "lifecycle set up asserts",
+                              "lifecycle tear down throws" })
+    {
+        INFO(name);
+        CHECK(run.Test(name)["outcome"].AsString() == "failed");
+    }
+    CHECK(run.output.find("verdict: 1") != std::string::npos);
+    CHECK(reports("lifecycle destructor throws", "destructor boom") == 1);
+    CHECK(reports("lifecycle after each throws", "after-each boom") == 1);
+    CHECK(reports("lifecycle persistent after each throws",
+                  "persistent after-each boom")
+          == 1);
+    CHECK(reports("lifecycle tear down throws", "tear-down boom") == 1);
+}
+
+namespace
+{
+    struct CountsRuns : LifecycleFixture
+    {
+        void
+        BeforeEachRun() override
+        {
+            ++before;
+        }
+
+        int before = 0;
+    };
+} // namespace
+
+// The hooks belong to the runs, one for each path to a leaf section, not to
+// each section a run enters.
+CATCH3_PERSISTENT_FIXTURE_TEST_CASE(
+    CountsRuns,
+    "fixture hooks run once for each run, not for each nested section",
+    "[progmasoft][fixture]")
+{
+    CHECK(before == static_cast<int>(RunCount()));
+    SECTION("outer")
+    {
+        SECTION("first leaf")
+        {
+            CHECK(before == 1);
+        }
+        SECTION("second leaf")
+        {
+            CHECK(before == 2);
+        }
     }
 }

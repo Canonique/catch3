@@ -7,6 +7,7 @@
 // SPDX-License-Identifier: BSL-1.0
 #pragma once
 
+#include <cstdint>
 #include <string>
 
 #include <Progmasoft/Catch3/Internal/Context.hpp>
@@ -89,6 +90,10 @@ namespace Catch {
         virtual std::string getCurrentTestName() const = 0;
         virtual const AssertionResult* getLastResult() const = 0;
         virtual void exceptionEarlyReported() = 0;
+
+        //! Assertions failed so far in the run, those of [!mayfail] test
+        //! cases too.
+        virtual uint64_t getFailedAssertionCount() const = 0;
     };
 
     namespace Detail {
