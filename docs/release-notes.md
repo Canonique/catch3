@@ -7,7 +7,7 @@ based on Catch2 3.16.1; Catch2's own history is in
 [its release notes](https://github.com/catchorg/Catch2/blob/devel/docs/release-notes.md).
 
 **Contents**<br>
-[Unreleased](#unreleased)<br>
+[0.6.0](#060)<br>
 [0.5.0](#050)<br>
 [0.4.0](#040)<br>
 [0.3.0.2](#0302)<br>
@@ -17,7 +17,9 @@ based on Catch2 3.16.1; Catch2's own history is in
 [0.1.0](#010)<br>
 
 
-## Unreleased
+## 0.6.0
+
+Released 2026-12-24.
 
 ### Breaking changes
 
@@ -30,6 +32,35 @@ based on Catch2 3.16.1; Catch2's own history is in
   `CATCH_MOVE` and `CATCH_FORWARD` macros: write `std::move` and
   `std::forward`. Like `Catch::Detail::unique_ptr`, they were Catch2's copies
   of standard facilities.
+
+### New
+
+New features live in the namespace `Canonique::Catch3` and below
+`<Canonique/Catch3/...>`; `<Canonique/Catch3.hpp>` includes all of them. What
+was there before keeps its names.
+
+* `IsolatedFilesystem`: a temporary directory for one test that takes relative
+  paths, refuses those that lead outside it, also through links, and removes
+  itself. See [Isolated filesystem](progmasoft-catch3.md#isolated-filesystem).
+* `LifecycleFixture` with `CATCH3_FIXTURE_TEST_CASE` and
+  `CATCH3_PERSISTENT_FIXTURE_TEST_CASE`: set-up and tear-down that may assert
+  and throw, know whether the test failed, and release resources in reverse
+  order. See
+  [Fixture lifecycle](progmasoft-catch3.md#fixture-lifecycle-extensions).
+* Snapshots of JSON, XML and binary data, compared by structure: the order of
+  keys, attributes and layout do not matter unless you say so, and numbers are
+  compared by their exact value.
+* Approval and golden master testing: a test writes what it received beside
+  what was approved, and `--approve[=DIR]` accepts it after you have looked;
+  `--approve-dry-run` lists what it would accept.
+* `VirtualClock`: a clock that moves only when the test moves it, with timers,
+  for code that takes its clock as a template parameter. It is older than the
+  move to Canonique and stays in `Progmasoft::Catch3`.
+* Mocks: `CATCH3_ON_CALL` for default actions, `NiceMock`, `NaggyMock` and
+  `StrictMock`, `WillOnce`, `WillRepeatedly` and `RetiresOnSaturation`, and
+  actions that compose, such as `DoAll`, `SetArgReferee` and `SaveArg`.
+* `AllOf`, `AnyOf` and `Not` combine the matchers of a mock's arguments and own
+  their parts, which Catch2's `&&`, `||` and `!` do not.
 
 ### Fixes
 
