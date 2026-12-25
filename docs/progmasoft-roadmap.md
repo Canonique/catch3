@@ -6,12 +6,13 @@ unit testing, property testing, mocking, coverage, mutation testing, test
 generation and test selection, driven by a runner of its own. Two rules hold
 for every step:
 
-- **Catch2's test-writing API stays compatible.** The macros and the `Catch`
-  namespace, with its matchers, generators and listeners, keep working
-  unchanged. Everything else is Catch3's own: the runner replaced Catch2's
-  session, command line and reporters, the headers are under
-  `Progmasoft/Catch3/` and the build names are `Catch3`. New capabilities
-  live in the `Progmasoft::Catch3` namespace.
+- **Familiar test-writing API, no Catch2 compatibility guarantee.** Catch3
+  began as a fork of Catch2 3.16.1; it keeps the test macros and the `Catch::`
+  names in practice, but does not guarantee compatibility with Catch2.
+  [The release notes](release-notes.md#top) list every difference. Everything
+  else is Catch3's own: the runner replaced Catch2's session, command line and
+  reporters, the headers are under `Progmasoft/Catch3/`, the build names are
+  `Catch3`, and new capabilities live in `Progmasoft::Catch3`.
 - **Nothing is claimed before it is tested.** A feature is listed as done when
   its tests run in CI on Windows, Linux and macOS.
 

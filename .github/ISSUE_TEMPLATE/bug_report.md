@@ -1,12 +1,13 @@
 ---
 name: Bug report
-about: Report a reproducible problem in Progmasoft Catch3
+about: Report a reproducible problem in Catch3
 title: "[Bug] "
 ---
 
 <!--
 SPDX-FileCopyrightText: Catch2 Authors
 SPDX-FileCopyrightText: 2026 Progmasoft <support@progmasoft.com>
+SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 SPDX-License-Identifier: LGPL-3.0-or-later AND BSL-1.0
 -->
 

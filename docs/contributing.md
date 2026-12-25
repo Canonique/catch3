@@ -9,7 +9,7 @@
 [Documentation](#documentation)<br>
 [Code of Conduct](#code-of-conduct)<br>
 
-Progmasoft maintains Catch3. Issues and pull requests are welcome on
+Canonique maintains Catch3. Issues and pull requests are welcome on
 [Canonique/catch3](https://github.com/Canonique/catch3); pull requests go
 to the `devel` branch. Report security problems privately, as described in
 [SECURITY.md](../SECURITY.md), not in a public issue.
@@ -78,26 +78,31 @@ The tools in `tools/` are C++17 and run through Bazel, with arguments after
 
 ## Two parts, two sets of rules
 
-`src/catch2` is the compatibility engine taken from Catch2. Its public API is
-what Catch3 promises to keep: code that compiles against Catch2's headers
-must keep compiling. It stays under the Boost Software License 1.0, keeps the
-`Catch2 Authors` header and follows the style of the surrounding Catch2 code.
-Code that includes its headers needs C++17 or later.
+`src/Progmasoft/Catch3` holds the engine derived from Catch2 3.16.1 alongside
+rewritten Catch3 files. Catch3 keeps the test macros and the `Catch::` names in
+practice, but does not guarantee compatibility with Catch2;
+[the release notes](release-notes.md#top) list every difference. Files
+inherited from Catch2 stay under the Boost Software License 1.0, keep the
+`Catch2 Authors` header and follow the surrounding Catch2 style; rewritten and
+new Catch3 files are under `LGPL-3.0-or-later`. Code that includes Catch3's
+headers needs C++17 or later.
 
-`src/Progmasoft` holds what Progmasoft adds: the runner, the results model,
-property testing and snapshots. It is licensed `LGPL-3.0-or-later`, follows the
-[Progmasoft Core C++ Coding Guidelines](https://github.com/Progmasoft/progmasoft-cpp), is
-C++17, reports recoverable errors with `Expected` rather than exceptions, and
-is formatted with the `.clang-format` beside it.
+Catch3-authored files under `src/Progmasoft` and `src/Canonique` (all files
+outside the inherited BSL-1.0 files in `tools/upstreamFiles.txt`) hold the
+runner, the results model, property testing, snapshots, approvals, and test
+environment helpers. They are licensed `LGPL-3.0-or-later`, follow the
+[Canonique CoreCXX](https://github.com/Canonique/coding-standards) coding
+standards, use C++17, report recoverable errors with `Expected` rather than
+exceptions, and are formatted with the `.clang-format` beside them.
 
 `//tools:check` checks that every source file carries the header of its part.
 
 
 ## Tests
 
-`tests/SelfTest` tests the compatibility engine; `tests/ExtraTests` tests
+`tests/SelfTest` tests the test-writing API; `tests/ExtraTests` tests
 compile-time configurations and the runner's behaviour around them;
-`tests/Progmasoft` tests the Progmasoft code, and the runner's integration
+`tests/Progmasoft` tests Catch3's own code, and the runner's integration
 tests there start a fixture binary whose tests misbehave on purpose. A bug fix
 comes with a test that fails without it.
 

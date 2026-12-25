@@ -4,24 +4,28 @@ This repository contains two independently licensed source areas:
 
 - Catch2-originated files retain their upstream Boost Software License 1.0
   notices and the root `LICENSE.txt`.
-- Progmasoft-authored files are licensed under the GNU Lesser General Public
-  License, version 3 or (at your option) any later version, and say so in
-  each file with `SPDX-License-Identifier: LGPL-3.0-or-later`. The LGPL is a
+- Catch3's own files, written by Progmasoft or, since the project moved, by
+  Canonique, are licensed under the GNU Lesser General Public License,
+  version 3 or (at your option) any later version, and say so in each file
+  with `SPDX-License-Identifier: LGPL-3.0-or-later`. Their copyright lines
+  name Progmasoft, Canonique or both. The LGPL is a
   set of additional permissions on the GNU General Public License, version 3;
   both texts are in this directory.
-- A few files came from Catch2 and were rewritten by Progmasoft; they carry
-  both notices and `SPDX-License-Identifier: LGPL-3.0-or-later AND BSL-1.0`.
+- A few files came from Catch2 and were changed by Progmasoft or Canonique;
+  they carry the notices of all of them and
+  `SPDX-License-Identifier: LGPL-3.0-or-later AND BSL-1.0`.
   `SECURITY.md` keeps them in `SECURITY.md.license`, the REUSE form for a file
   whose readers should not meet them, so that the policy reads as plain text.
 - Vendored third-party libraries under `third_party/` keep their own licenses.
-- `PATENTS.md` applies the Progmasoft Patent Grant 1.1, whose text is here, to the
-  Progmasoft-authored files; it does not cover Catch2-originated or vendored files.
+- `PATENTS.md` applies the Progmasoft Patent Grant 1.1 to the files of
+  Progmasoft and the Canonique Patent Grant 1.1 to those of Canonique. Both
+  texts are here; neither covers Catch2-originated or vendored files.
 
 ## Using Catch3 as a whole
 
 Catch3 as a whole is not under the Boost Software License. The library and
 its build targets (`Catch3::Catch3`, `Catch3::Catch3WithMain`, the Bazel
-module and the other build files) contain Progmasoft-authored files under the
+module and the other build files) contain Catch3's own files under the
 LGPL-3.0-or-later. Whoever uses Catch3 as a whole uses those files, and the
 conditions of the LGPL apply to them: the BSL-1.0 of the Catch2-originated
 files neither lifts nor replaces them. Only a part made of Catch2-originated
@@ -92,7 +96,7 @@ MPL-2.0 with the Progmasoft Linking Exception for the Progmasoft-authored files.
 
 ## Keeping the boundary
 
-New Progmasoft files are kept separate from upstream files so the two license
+Catch3's own files are kept separate from upstream files so the two license
 boundaries remain visible. A patch intended for Catch2 upstream must follow the
 upstream contribution instructions and must not be copied from a differently
-licensed Progmasoft file without resolving that licensing boundary first.
+licensed file of Catch3 without resolving that licensing boundary first.
