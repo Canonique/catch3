@@ -7,6 +7,7 @@ based on Catch2 3.16.1; Catch2's own history is in
 [its release notes](https://github.com/catchorg/Catch2/blob/devel/docs/release-notes.md).
 
 **Contents**<br>
+[0.7.0](#070)<br>
 [0.6.0](#060)<br>
 [0.5.0](#050)<br>
 [0.4.0](#040)<br>
@@ -15,6 +16,32 @@ based on Catch2 3.16.1; Catch2's own history is in
 [0.3.0](#030)<br>
 [0.2.0](#020)<br>
 [0.1.0](#010)<br>
+
+
+## 0.7.0
+
+Released 2026-12-25.
+
+### Breaking changes
+
+* Matcher classes such as `Catch::Matchers::StartsWithMatcher` and
+  `AllMatchMatcher` are now aliases. Code that uses them does not change; code
+  that declares them ahead, as in `class StartsWithMatcher;`, includes the
+  header instead.
+
+### New
+
+* Per-test coverage works on Windows with `clang-cl`. `llvm-profdata` and
+  `llvm-cov` are also found below `LLVM_ROOT` and `%ProgramFiles%\LLVM`. See
+  [the runner](progmasoft-runner.md).
+
+### Improvements
+
+* The matchers are written anew as Catch3's own code. Their names, macros and
+  messages stay as they were.
+* The single-file distribution names both of its licenses, BSL-1.0 for what
+  comes from Catch2 and LGPL-3.0-or-later for what is Catch3's own, and marks
+  the files of each.
 
 
 ## 0.6.0

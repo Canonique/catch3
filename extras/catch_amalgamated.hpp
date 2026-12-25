@@ -6,7 +6,7 @@
 
 // SPDX-License-Identifier: BSL-1.0 AND LGPL-3.0-or-later
 
-//  Catch3 v0.6.0, on the Catch2 v3.16.1 engine
+//  Catch3 v0.7.0, on the Catch2 v3.16.1 engine
 //  ----------------------------------------------------------
 //  This file is an amalgamation of multiple different files.
 //  You probably shouldn't edit it directly.
