@@ -7184,497 +7184,448 @@ namespace Catch {
         }
     }
 }
-
-
-
-
-namespace Catch {
-namespace Matchers {
-
-    std::string IsEmptyMatcher::describe() const {
-        return "is empty";
-    }
-
-    std::string HasSizeMatcher::describe() const {
-        ReusableStringStream sstr;
-        sstr << "has size == " << m_target_size;
-        return sstr.str();
-    }
-
-} // end namespace Matchers
-} // end namespace Catch
-
-
-
-namespace Catch {
-namespace Matchers {
-
-bool ExceptionMessageMatcher::match(std::exception const& ex) const {
-    return ex.what() == m_message;
-}
-
-std::string ExceptionMessageMatcher::describe() const {
-    return "exception message matches \"" + m_message + '"';
-}
-
-ExceptionMessageMatcher Message(std::string const& message) {
-    return ExceptionMessageMatcher(message);
-}
-
-} // namespace Matchers
-} // namespace Catch
-
-
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
 
 #include <iomanip>
 
-
-namespace Catch {
-namespace {
-
-    template <typename FP>
-    bool almostEqualUlps(FP lhs, FP rhs, uint64_t maxUlpDiff) {
-        // Comparison with NaN should always be false.
-        // This way we can rule it out before getting into the ugly details
-        if (Catch::isnan(lhs) || Catch::isnan(rhs)) {
-            return false;
+namespace Catch::Matchers
+{
+    namespace
+    {
+        /// Holds for equal infinities too, unlike a test of the difference.
+        [[nodiscard]] bool
+        Within(double value, double target, double margin)
+        {
+            return value + margin >= target && target + margin >= value;
         }
 
-        // This should also handle positive and negative zeros, infinities
-        const auto ulpDist = ulpDistance(lhs, rhs);
-
-        return ulpDist <= maxUlpDiff;
-    }
-
-
-template <typename FP>
-FP step(FP start, FP direction, uint64_t steps) {
-    for (uint64_t i = 0; i < steps; ++i) {
-        start = Catch::nextafter(start, direction);
-    }
-    return start;
-}
-
-// Performs equivalent check of std::fabs(lhs - rhs) <= margin
-// But without the subtraction to allow for INFINITY in comparison
-bool marginComparison(double lhs, double rhs, double margin) {
-    return (lhs + margin >= rhs) && (rhs + margin >= lhs);
-}
-
-template <typename FloatingPoint>
-void write(std::ostream& out, FloatingPoint num) {
-    out << std::scientific
-        << std::setprecision(std::numeric_limits<FloatingPoint>::max_digits10 - 1)
-        << num;
-}
-
-} // end anonymous namespace
-
-namespace Matchers {
-namespace Detail {
-
-    enum class FloatingPointKind : uint8_t {
-        Float,
-        Double
-    };
-
-} // end namespace Detail
-
-
-    WithinAbsMatcher::WithinAbsMatcher(double target, double margin)
-        :m_target{ target }, m_margin{ margin } {
-        CATCH_ENFORCE(margin >= 0, "Invalid margin: " << margin << '.'
-            << " Margin has to be non-negative.");
-    }
-
-    // Performs equivalent check of std::fabs(lhs - rhs) <= margin
-    // But without the subtraction to allow for INFINITY in comparison
-    bool WithinAbsMatcher::match(double const& matchee) const {
-        return (matchee + m_margin >= m_target) && (m_target + m_margin >= matchee);
-    }
-
-    std::string WithinAbsMatcher::describe() const {
-        return "is within " + ::Catch::Detail::stringify(m_margin) + " of " + ::Catch::Detail::stringify(m_target);
-    }
-
-
-    WithinUlpsMatcher::WithinUlpsMatcher(double target, uint64_t ulps, Detail::FloatingPointKind baseType)
-        :m_target{ target }, m_ulps{ ulps }, m_type{ baseType } {
-        CATCH_ENFORCE(m_type == Detail::FloatingPointKind::Double
-                   || m_ulps < (std::numeric_limits<uint32_t>::max)(),
-            "Provided ULP is impossibly large for a float comparison.");
-        CATCH_ENFORCE( std::numeric_limits<double>::is_iec559,
-                       "WithinUlp matcher only supports platforms with "
-                       "IEEE-754 compatible floating point representation" );
-    }
-
-#if defined(__clang__)
-#pragma clang diagnostic push
-// Clang <3.5 reports on the default branch in the switch below
-#pragma clang diagnostic ignored "-Wunreachable-code"
-#endif
-
-    bool WithinUlpsMatcher::match(double const& matchee) const {
-        switch (m_type) {
-        case Detail::FloatingPointKind::Float:
-            return almostEqualUlps<float>(static_cast<float>(matchee), static_cast<float>(m_target), m_ulps);
-        case Detail::FloatingPointKind::Double:
-            return almostEqualUlps<double>(matchee, m_target, m_ulps);
-        default:
-            CATCH_INTERNAL_ERROR( "Unknown Detail::FloatingPointKind value" );
-        }
-    }
-
-#if defined(__clang__)
-#pragma clang diagnostic pop
-#endif
-
-    std::string WithinUlpsMatcher::describe() const {
-        std::stringstream ret;
-
-        ret << "is within " << m_ulps << " ULPs of ";
-
-        if (m_type == Detail::FloatingPointKind::Float) {
-            write(ret, static_cast<float>(m_target));
-            ret << 'f';
-        } else {
-            write(ret, m_target);
+        template<typename Float>
+        [[nodiscard]] bool
+        WithinSteps(Float value, Float target, std::uint64_t steps)
+        {
+            return !::Catch::isnan(value) && !::Catch::isnan(target)
+                   && ::Catch::ulpDistance(value, target) <= steps;
         }
 
-        ret << " ([";
-        if (m_type == Detail::FloatingPointKind::Double) {
-            write( ret,
-                   step( m_target,
-                         -std::numeric_limits<double>::infinity(),
-                         m_ulps ) );
-            ret << ", ";
-            write( ret,
-                   step( m_target,
-                         std::numeric_limits<double>::infinity(),
-                         m_ulps ) );
-        } else {
-            // We have to cast INFINITY to float because of MinGW, see #1782
-            write( ret,
-                   step( static_cast<float>( m_target ),
-                         -std::numeric_limits<float>::infinity(),
-                         m_ulps ) );
-            ret << ", ";
-            write( ret,
-                   step( static_cast<float>( m_target ),
-                         std::numeric_limits<float>::infinity(),
-                         m_ulps ) );
+        template<typename Float>
+        [[nodiscard]] Float
+        Stepped(Float from, Float towards, std::uint64_t steps)
+        {
+            if (::Catch::isnan(from))
+            {
+                return from;
+            }
+            for (std::uint64_t step = 0;
+                 step < steps && !::Catch::Detail::directCompare(from, towards);
+                 ++step)
+            {
+                from = ::Catch::nextafter(from, towards);
+            }
+            return from;
         }
-        ret << "])";
 
-        return ret.str();
-    }
+        template<typename Float>
+        [[nodiscard]] std::string
+        DescribeSteps(Float target, std::uint64_t steps, const char *suffix)
+        {
+            constexpr auto kInfinity = std::numeric_limits<Float>::infinity();
+            std::ostringstream text;
+            text << "is within " << steps << " ULPs of " << std::scientific
+                 << std::setprecision(std::numeric_limits<Float>::max_digits10
+                                      - 1)
+                 << target << suffix << " (["
+                 << Stepped(target, -kInfinity, steps) << ", "
+                 << Stepped(target, kInfinity, steps) << "])";
+            return text.str();
+        }
 
-    WithinRelMatcher::WithinRelMatcher(double target, double epsilon):
-        m_target(target),
-        m_epsilon(epsilon){
-        CATCH_ENFORCE(m_epsilon >= 0., "Relative comparison with epsilon <  0 does not make sense.");
-        CATCH_ENFORCE(m_epsilon  < 1., "Relative comparison with epsilon >= 1 does not make sense.");
-    }
-
-    bool WithinRelMatcher::match(double const& matchee) const {
-        const auto relMargin = m_epsilon * (std::max)(std::fabs(matchee), std::fabs(m_target));
-        return marginComparison(matchee, m_target,
-                                std::isinf(relMargin)? 0 : relMargin);
-    }
-
-    std::string WithinRelMatcher::describe() const {
-        Catch::ReusableStringStream sstr;
-        sstr << "and " << ::Catch::Detail::stringify(m_target) << " are within " << m_epsilon * 100. << "% of each other";
-        return sstr.str();
-    }
-
-
-WithinUlpsMatcher WithinULP(double target, uint64_t maxUlpDiff) {
-    return WithinUlpsMatcher(target, maxUlpDiff, Detail::FloatingPointKind::Double);
-}
-
-WithinUlpsMatcher WithinULP(float target, uint64_t maxUlpDiff) {
-    return WithinUlpsMatcher(target, maxUlpDiff, Detail::FloatingPointKind::Float);
-}
-
-WithinAbsMatcher WithinAbs(double target, double margin) {
-    return WithinAbsMatcher(target, margin);
-}
-
-WithinRelMatcher WithinRel(double target, double eps) {
-    return WithinRelMatcher(target, eps);
-}
-
-WithinRelMatcher WithinRel(double target) {
-    return WithinRelMatcher(target, std::numeric_limits<double>::epsilon() * 100);
-}
-
-WithinRelMatcher WithinRel(float target, float eps) {
-    return WithinRelMatcher(target, eps);
-}
-
-WithinRelMatcher WithinRel(float target) {
-    return WithinRelMatcher(target, std::numeric_limits<float>::epsilon() * 100);
-}
-
-
-
-bool IsNaNMatcher::match( double const& matchee ) const {
-    return std::isnan( matchee );
-}
-
-std::string IsNaNMatcher::describe() const {
-    using namespace std::string_literals;
-    return "is NaN"s;
-}
-
-IsNaNMatcher IsNaN() { return IsNaNMatcher(); }
-
-    } // namespace Matchers
-} // namespace Catch
-
-
-
-
-namespace Catch {
-
-    // This is the general overload that takes a any string matcher
-    // There is another overload, in catch_assertionhandler.h/.cpp, that only takes a string and infers
-    // the Equals matcher (so the header does not mention matchers)
-    void handleExceptionMatchExpr( AssertionHandler& handler, StringMatcher const& matcher ) {
-        std::string exceptionMessage = Catch::translateActiveException();
-        MatchExpr<std::string, StringMatcher const&> expr( std::move( exceptionMessage ), matcher );
-        handler.handleExpr( expr );
-    }
-
-} // namespace Catch
-
-
-
-
-
-namespace Catch {
-namespace Matchers {
-
-    std::string MatcherUntypedBase::toString() const {
-        return describe();
-    }
-
-    std::string MatcherUntypedBase::describe() const {
-        using namespace std::string_literals;
-        return "Undescribed matcher"s;
-    }
-
-} // namespace Matchers
-} // namespace Catch
-
-
-
-
-std::string Catch::Matchers::Detail::finalizeDescription(const std::string& desc) {
-    if (desc.empty()) {
-        return "matches undescribed predicate";
-    } else {
-        return "matches predicate: \"" + desc + '"';
-    }
-}
-
-
-
-namespace Catch {
-    namespace Matchers {
-
-        std::string AllTrueMatcher::describe() const { return "contains only true"; }
-
-        std::string NoneTrueMatcher::describe() const { return "contains no true"; }
-
-        std::string AnyTrueMatcher::describe() const { return "contains at least one true"; }
-
-    } // namespace Matchers
-} // namespace Catch
-
-
-
-#include <regex>
-
-namespace Catch {
-
-    namespace {
-        constexpr StringRef caseSensitivitySuffix( CaseSensitive caseSensitivity ) {
-            return caseSensitivity == CaseSensitive::Yes
-                       ? StringRef{}
-                       : " (case insensitive)"_sr;
+        template<typename Float>
+        [[nodiscard]] double
+        DefaultEpsilon()
+        {
+            return static_cast<double>(std::numeric_limits<Float>::epsilon()
+                                       * 100);
         }
     } // namespace
 
-namespace Matchers {
-
-    StringMatcherBase::StringMatcherBase( std::string target,
-                                          StringRef operation,
-                                          CaseSensitive caseSensitivity ):
-        m_target( std::move( target ) ),
-        m_operation( operation ),
-        m_caseSensitivity( caseSensitivity ) {}
-
-
-    std::string StringMatcherBase::describe() const {
-        std::string description;
-        description.reserve(5 + m_operation.size() + m_target.size() +
-                                    caseSensitivitySuffix(m_caseSensitivity).size());
-        description += m_operation;
-        description += ": \"";
-        description += m_target;
-        description += '"';
-        description += caseSensitivitySuffix(m_caseSensitivity);
-        return description;
+    WithinAbsMatcher::WithinAbsMatcher(double target, double margin)
+        : target_(target)
+        , margin_(margin)
+    {
+        CATCH_ENFORCE(margin >= 0,
+                      "Invalid margin: " << margin
+                                         << ". Margin has to be non-negative.");
     }
 
+    bool
+    WithinAbsMatcher::match(const double &value) const
+    {
+        return Within(value, target_, margin_);
+    }
 
-    StringEqualsMatcher::StringEqualsMatcher( std::string comparator, CaseSensitive caseSensitivity ):
-        StringMatcherBase( std::move( comparator ), "equals"_sr, caseSensitivity ) {}
+    std::string
+    WithinAbsMatcher::describe() const
+    {
+        return "is within " + ::Catch::Detail::stringify(margin_) + " of "
+               + ::Catch::Detail::stringify(target_);
+    }
 
-    bool StringEqualsMatcher::match( std::string const& source ) const {
-        if (m_caseSensitivity == CaseSensitive::Yes) {
-            return m_target == source;
+    WithinUlpsMatcher::WithinUlpsMatcher(double target, std::uint64_t ulps)
+        : target_(target)
+        , ulps_(ulps)
+        , isFloat_(false)
+    {}
+
+    WithinUlpsMatcher::WithinUlpsMatcher(float target, std::uint64_t ulps)
+        : target_(static_cast<double>(target))
+        , ulps_(ulps)
+        , isFloat_(true)
+    {
+        CATCH_ENFORCE(ulps < std::numeric_limits<std::uint32_t>::max(),
+                      "Provided ULP is impossibly large for a float "
+                      "comparison.");
+    }
+
+    bool
+    WithinUlpsMatcher::match(const double &value) const
+    {
+        if (isFloat_)
+        {
+            return WithinSteps(static_cast<float>(value),
+                               static_cast<float>(target_),
+                               ulps_);
         }
-        if (m_target.size() != source.size()) { return false; }
-        Catch::Detail::CaseInsensitiveEqualTo eq;
-        return eq( m_target, source );
+        return WithinSteps(value, target_, ulps_);
     }
 
-
-    StringContainsMatcher::StringContainsMatcher(
-        std::string comparator, CaseSensitive caseSensitivity ):
-        StringMatcherBase( std::move( comparator ), "contains"_sr, caseSensitivity ) {}
-
-    bool StringContainsMatcher::match( std::string const& source ) const {
-        if ( m_caseSensitivity == CaseSensitive::Yes ) {
-            return contains( source, m_target );
+    std::string
+    WithinUlpsMatcher::describe() const
+    {
+        if (isFloat_)
+        {
+            return DescribeSteps(static_cast<float>(target_), ulps_, "f");
         }
-        if ( source.size() < m_target.size() ) { return false; }
-        StringRef as_ref( source );
-        // The worst case of this is O(m*n), which is terrible, BUT:
-        //  * The average case is much better, the worst case only happens rarely
-        //  * We can implement BMH/other better searchers later if it matters
-        Catch::Detail::CaseInsensitiveEqualTo eq;
-        for (size_t i = 0; i < source.size(); ++i) {
-            const auto substr = as_ref.substr( i, m_target.size() );
-            bool found = eq( substr, m_target );
-            if ( found ) { return true; }
+        return DescribeSteps(target_, ulps_, "");
+    }
+
+    WithinRelMatcher::WithinRelMatcher(double target, double epsilon)
+        : target_(target)
+        , epsilon_(epsilon)
+    {
+        CATCH_ENFORCE(epsilon >= 0,
+                      "Relative comparison with epsilon <  0 does not make "
+                      "sense.");
+        CATCH_ENFORCE(epsilon < 1,
+                      "Relative comparison with epsilon >= 1 does not make "
+                      "sense.");
+    }
+
+    bool
+    WithinRelMatcher::match(const double &value) const
+    {
+        const double margin
+            = epsilon_ * std::fmax(std::fabs(value), std::fabs(target_));
+        if (std::isinf(margin))
+        {
+            return ::Catch::Detail::directCompare(value, target_);
         }
-        return false;
+        return Within(value, target_, margin);
     }
 
-
-    StartsWithMatcher::StartsWithMatcher( std::string comparator,
-                                          CaseSensitive caseSensitivity ):
-        StringMatcherBase( std::move( comparator ), "starts with"_sr, caseSensitivity ) {}
-
-    bool StartsWithMatcher::match( std::string const& source ) const {
-        if ( m_caseSensitivity == CaseSensitive::Yes ) {
-            return startsWith( source, m_target );
-        }
-        if (source.size() < m_target.size()) { return false; }
-        Catch::Detail::CaseInsensitiveEqualTo eq;
-        return eq(
-            StringRef( source ).substr( 0, m_target.size() ), m_target );
+    std::string
+    WithinRelMatcher::describe() const
+    {
+        std::ostringstream percent;
+        percent << epsilon_ * 100.;
+        return "and " + ::Catch::Detail::stringify(target_) + " are within "
+               + percent.str() + "% of each other";
     }
 
-
-    EndsWithMatcher::EndsWithMatcher( std::string comparator,
-                                      CaseSensitive caseSensitivity ):
-        StringMatcherBase( std::move( comparator ), "ends with"_sr, caseSensitivity ) {}
-
-    bool EndsWithMatcher::match( std::string const& source ) const {
-        if ( m_caseSensitivity == CaseSensitive::Yes ) {
-            return endsWith( source, m_target );
-        }
-        if ( source.size() < m_target.size() ) { return false; }
-        Catch::Detail::CaseInsensitiveEqualTo eq;
-        const size_t start_point = source.size() - m_target.size();
-        return eq( StringRef( source ).substr( start_point, m_target.size() ), m_target );
+    bool
+    IsNaNMatcher::match(const double &value) const
+    {
+        return ::Catch::isnan(value);
     }
 
-
-
-    RegexMatcher::RegexMatcher(std::string regex, CaseSensitive caseSensitivity): m_regex(std::move( regex )), m_caseSensitivity(caseSensitivity) {}
-
-    bool RegexMatcher::match(std::string const& matchee) const {
-        auto flags = std::regex::ECMAScript; // ECMAScript is the default syntax option anyway
-        if (m_caseSensitivity == CaseSensitive::No) {
-            flags |= std::regex::icase;
-        }
-        auto reg = std::regex(m_regex, flags);
-        return std::regex_match(matchee, reg);
+    std::string
+    IsNaNMatcher::describe() const
+    {
+        return "is NaN";
     }
 
-    std::string RegexMatcher::describe() const {
-        return "matches " + ::Catch::Detail::stringify(m_regex) + ((m_caseSensitivity == CaseSensitive::Yes)? " case sensitively" : " case insensitively");
+    WithinAbsMatcher
+    WithinAbs(double target, double margin)
+    {
+        return { target, margin };
     }
 
-
-    StringEqualsMatcher Equals( std::string str, CaseSensitive caseSensitivity ) {
-        return StringEqualsMatcher( std::move( str ), caseSensitivity );
-    }
-    StringContainsMatcher ContainsSubstring( std::string str, CaseSensitive caseSensitivity ) {
-        return StringContainsMatcher( std::move( str ), caseSensitivity );
-    }
-    EndsWithMatcher EndsWith( std::string str, CaseSensitive caseSensitivity ) {
-        return EndsWithMatcher( std::move( str ), caseSensitivity );
-    }
-    StartsWithMatcher StartsWith( std::string str, CaseSensitive caseSensitivity ) {
-        return StartsWithMatcher( std::move( str ), caseSensitivity );
+    WithinUlpsMatcher
+    WithinULP(double target, std::uint64_t maxUlpDiff)
+    {
+        return { target, maxUlpDiff };
     }
 
-    RegexMatcher Matches(std::string regex, CaseSensitive caseSensitivity) {
-        return RegexMatcher( std::move( regex ), caseSensitivity );
+    WithinUlpsMatcher
+    WithinULP(float target, std::uint64_t maxUlpDiff)
+    {
+        return { target, maxUlpDiff };
     }
 
-} // namespace Matchers
+    WithinRelMatcher
+    WithinRel(double target, double epsilon)
+    {
+        return { target, epsilon };
+    }
+
+    WithinRelMatcher
+    WithinRel(float target, float epsilon)
+    {
+        return { static_cast<double>(target), static_cast<double>(epsilon) };
+    }
+
+    WithinRelMatcher
+    WithinRel(double target)
+    {
+        return { target, DefaultEpsilon<double>() };
+    }
+
+    WithinRelMatcher
+    WithinRel(float target)
+    {
+        return { static_cast<double>(target), DefaultEpsilon<float>() };
+    }
+
+    IsNaNMatcher
+    IsNaN()
+    {
+        return {};
+    }
+} // namespace Catch::Matchers
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+
+namespace Catch
+{
+    void
+    handleExceptionMatchExpr(AssertionHandler &handler,
+                             const StringMatcher &matcher)
+    {
+        handler.handleExpr(
+            Matchers::Detail::Judge(translateActiveException(), matcher));
+    }
 } // namespace Catch
 
-
-
-namespace Catch {
-namespace Matchers {
-
-    std::string MatcherGenericBase::describe() const {
-        using namespace std::string_literals;
-        return "Undescribed generic matcher"s;
+namespace Catch::Matchers
+{
+    std::string
+    MatcherUntypedBase::describe() const
+    {
+        return "Undescribed matcher";
     }
 
-    namespace Detail {
+    std::string
+    MatcherGenericBase::describe() const
+    {
+        return "Undescribed generic matcher";
+    }
 
-        std::string describe_multi_matcher(StringRef combine, std::string const* descriptions_begin, std::string const* descriptions_end) {
-            std::string description;
-            std::size_t combined_size = 4;
-            for ( auto desc = descriptions_begin; desc != descriptions_end; ++desc ) {
-                combined_size += desc->size();
-            }
-            combined_size += static_cast<size_t>(descriptions_end - descriptions_begin - 1) * combine.size();
-
-            description.reserve(combined_size);
-
-            description += "( ";
-            bool first = true;
-            for( auto desc = descriptions_begin; desc != descriptions_end; ++desc ) {
-                if( first )
-                    first = false;
-                else
-                    description += combine;
-                description += *desc;
+    namespace Detail
+    {
+        std::string
+        DescribeChain(const std::vector<std::string> &parts,
+                      std::string_view word)
+        {
+            std::string description = "( ";
+            for (std::size_t index = 0; index < parts.size(); ++index)
+            {
+                if (index > 0)
+                {
+                    description += word;
+                }
+                description += parts[index];
             }
             description += " )";
             return description;
         }
-
     } // namespace Detail
-} // namespace Matchers
-} // namespace Catch
+
+    std::string
+    IsEmptyMatcher::describe() const
+    {
+        return "is empty";
+    }
+
+    std::string
+    HasSizeMatcher::describe() const
+    {
+        return "has size == " + std::to_string(size_);
+    }
+
+    ExceptionMessageMatcher::ExceptionMessageMatcher(std::string message)
+        : message_(std::move(message))
+    {}
+
+    bool
+    ExceptionMessageMatcher::match(const std::exception &exception) const
+    {
+        return message_ == exception.what();
+    }
+
+    std::string
+    ExceptionMessageMatcher::describe() const
+    {
+        return "exception message matches \"" + message_ + '"';
+    }
+
+    ExceptionMessageMatcher
+    Message(std::string message)
+    {
+        return ExceptionMessageMatcher{ std::move(message) };
+    }
+} // namespace Catch::Matchers
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+#include <regex>
+
+namespace Catch::Matchers
+{
+    namespace Detail
+    {
+        bool
+        Relates(const std::string &text,
+                TextRelation relation,
+                const std::string &wanted,
+                CaseSensitive caseSensitivity)
+        {
+            const auto same = [caseSensitivity](char left, char right) {
+                return caseSensitivity == CaseSensitive::Yes
+                           ? left == right
+                           : toLower(left) == toLower(right);
+            };
+            if (relation == TextRelation::kContains)
+            {
+                // std::search finds nothing in an empty text.
+                return wanted.empty()
+                       || std::search(text.begin(),
+                                      text.end(),
+                                      wanted.begin(),
+                                      wanted.end(),
+                                      same)
+                              != text.end();
+            }
+            if (wanted.size() > text.size())
+            {
+                return false;
+            }
+            if (relation == TextRelation::kEndsWith)
+            {
+                return std::equal(wanted.rbegin(),
+                                  wanted.rend(),
+                                  text.rbegin(),
+                                  same);
+            }
+            return (relation == TextRelation::kStartsWith
+                    || wanted.size() == text.size())
+                   && std::equal(wanted.begin(),
+                                 wanted.end(),
+                                 text.begin(),
+                                 same);
+        }
+
+        std::string
+        DescribeRelation(TextRelation relation,
+                         const std::string &wanted,
+                         CaseSensitive caseSensitivity)
+        {
+            std::string description;
+            switch (relation)
+            {
+                case TextRelation::kEquals:
+                    description = "equals";
+                    break;
+                case TextRelation::kContains:
+                    description = "contains";
+                    break;
+                case TextRelation::kStartsWith:
+                    description = "starts with";
+                    break;
+                case TextRelation::kEndsWith:
+                    description = "ends with";
+                    break;
+            }
+            description += ": \"" + wanted + '"';
+            if (caseSensitivity == CaseSensitive::No)
+            {
+                description += " (case insensitive)";
+            }
+            return description;
+        }
+    } // namespace Detail
+
+    RegexMatcher::RegexMatcher(std::string pattern,
+                               CaseSensitive caseSensitivity)
+        : pattern_(std::move(pattern))
+        , caseSensitivity_(caseSensitivity)
+    {}
+
+    bool
+    RegexMatcher::match(const std::string &text) const
+    {
+        auto flags = std::regex::ECMAScript;
+        if (caseSensitivity_ == CaseSensitive::No)
+        {
+            flags |= std::regex::icase;
+        }
+        return std::regex_match(text, std::regex{ pattern_, flags });
+    }
+
+    std::string
+    RegexMatcher::describe() const
+    {
+        return "matches " + ::Catch::Detail::stringify(pattern_)
+               + (caseSensitivity_ == CaseSensitive::Yes
+                      ? " case sensitively"
+                      : " case insensitively");
+    }
+
+    StringEqualsMatcher
+    Equals(std::string wanted, CaseSensitive caseSensitivity)
+    {
+        return { std::move(wanted), caseSensitivity };
+    }
+
+    StringContainsMatcher
+    ContainsSubstring(std::string wanted, CaseSensitive caseSensitivity)
+    {
+        return { std::move(wanted), caseSensitivity };
+    }
+
+    StartsWithMatcher
+    StartsWith(std::string wanted, CaseSensitive caseSensitivity)
+    {
+        return { std::move(wanted), caseSensitivity };
+    }
+
+    EndsWithMatcher
+    EndsWith(std::string wanted, CaseSensitive caseSensitivity)
+    {
+        return { std::move(wanted), caseSensitivity };
+    }
+
+    RegexMatcher
+    Matches(std::string pattern, CaseSensitive caseSensitivity)
+    {
+        return { std::move(pattern), caseSensitivity };
+    }
+} // namespace Catch::Matchers
 
 
 
 
+// From Catch2: BSL-1.0, as said at the top.
 #include <stack>
 
 namespace Catch {

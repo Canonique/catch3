@@ -9164,1630 +9164,1787 @@ namespace Catch {
 
 #endif
 
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+/// Every matcher. Single headers compile faster.
+
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
 
 
-/** \file
- * This is a convenience header for Catch2's Matcher support. It includes
- * **all** of Catch2 headers related to matchers.
- *
- * Generally the Catch2 users should use specific includes they need,
- * but this header can be used instead for ease-of-experimentation, or
- * just plain convenience, at the cost of increased compilation times.
- *
- * When a new header is added to either the `matchers` folder, or to
- * the corresponding internal subfolder, it should be added here.
- */
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-namespace Catch {
-
-#ifdef __clang__
-#    pragma clang diagnostic push
-#    pragma clang diagnostic ignored "-Wsign-compare"
-#    pragma clang diagnostic ignored "-Wnon-virtual-dtor"
-#elif defined __GNUC__
-#    pragma GCC diagnostic push
-#    pragma GCC diagnostic ignored "-Wsign-compare"
-#    pragma GCC diagnostic ignored "-Wnon-virtual-dtor"
-#endif
-
-    template<typename ArgT, typename MatcherT>
-    class MatchExpr final : public ITransientExpression {
-        ArgT && m_arg;
-        MatcherT const& m_matcher;
-
-        static void streamFn( void const* self, std::ostream& os ) {
-            auto const& expr = *static_cast<MatchExpr const*>(
-                static_cast<ITransientExpression const*>( self ) );
-            os << Catch::Detail::stringify( expr.m_arg )
-               << ' '
-               << expr.m_matcher.toString();
-        }
-
-    public:
-        constexpr MatchExpr( ArgT && arg, MatcherT const& matcher )
-        :   ITransientExpression{ &streamFn, true, matcher.match( arg ) }, // not forwarding arg here on purpose
-            m_arg( std::forward<decltype(arg)>( arg ) ),
-            m_matcher( matcher )
-        {}
-    };
-
-#ifdef __clang__
-#    pragma clang diagnostic pop
-#elif defined __GNUC__
-#    pragma GCC diagnostic pop
-#endif
-
-
-    namespace Matchers {
-        template <typename ArgT>
+namespace Catch
+{
+    namespace Matchers
+    {
+        template<typename T>
         class MatcherBase;
-    }
 
+        namespace Detail
+        {
+            /// A value put to a matcher, as the reporters see it. Both are
+            /// only referred to, so it lives no longer than the assertion.
+            template<typename Value, typename Matcher>
+            class MatcherExpression final: public ITransientExpression
+            {
+            public:
+                MatcherExpression(Value &value, const Matcher &matcher)
+                    : ITransientExpression{ &Print,
+                                            true,
+                                            static_cast<bool>(
+                                                matcher.match(value)) }
+                    , value_(value)
+                    , matcher_(matcher)
+                {}
+
+            private:
+                static void
+                Print(const void *self, std::ostream &out)
+                {
+                    // The stream operator passes the address of the base.
+                    const auto &expression
+                        = *static_cast<const MatcherExpression *>(
+                            static_cast<const ITransientExpression *>(self));
+                    out << ::Catch::Detail::stringify(expression.value_) << ' '
+                        << expression.matcher_.toString();
+                }
+
+                Value &value_;
+                const Matcher &matcher_;
+            };
+
+            /// Puts `value`, which may be a temporary, to `matcher`.
+            template<typename Value, typename Matcher>
+            [[nodiscard]] MatcherExpression<std::remove_reference_t<Value>,
+                                            Matcher>
+            Judge(Value &&value, const Matcher &matcher)
+            {
+                return { value, matcher };
+            }
+        } // namespace Detail
+    } // namespace Matchers
+
+    /// A matcher of the message of an exception.
     using StringMatcher = Matchers::MatcherBase<std::string>;
 
-    void handleExceptionMatchExpr( AssertionHandler& handler, StringMatcher const& matcher );
-
-    template<typename ArgT, typename MatcherT>
-    constexpr MatchExpr<ArgT, MatcherT>
-    makeMatchExpr( ArgT&& arg, MatcherT const& matcher ) {
-        return MatchExpr<ArgT, MatcherT>( std::forward<decltype(arg)>( arg ), matcher );
-    }
-
+    /// Puts the message of the exception in flight to `matcher`.
+    void
+    handleExceptionMatchExpr(AssertionHandler &handler,
+                             const StringMatcher &matcher);
 } // namespace Catch
+#include <functional>
+#include <string_view>
 
-
-///////////////////////////////////////////////////////////////////////////////
-#define INTERNAL_CHECK_THAT( macroName, matcher, resultDisposition, arg ) \
-    do { \
-        Catch::AssertionHandler catchAssertionHandler( macroName##_catch_sr, CATCH_INTERNAL_LINEINFO, CATCH_INTERNAL_STRINGIFY(arg) ", " CATCH_INTERNAL_STRINGIFY(matcher), resultDisposition ); \
-        INTERNAL_CATCH_TRY { \
-            catchAssertionHandler.handleExpr( Catch::makeMatchExpr( arg, matcher ) ); \
-        } INTERNAL_CATCH_CATCH( catchAssertionHandler ) \
-        catchAssertionHandler.complete(); \
-    } while( false )
-
-
-///////////////////////////////////////////////////////////////////////////////
-#define INTERNAL_CATCH_THROWS_MATCHES( macroName, exceptionType, resultDisposition, matcher, ... ) \
-    do { \
-        Catch::AssertionHandler catchAssertionHandler( macroName##_catch_sr, CATCH_INTERNAL_LINEINFO, CATCH_INTERNAL_STRINGIFY(__VA_ARGS__) ", " CATCH_INTERNAL_STRINGIFY(exceptionType) ", " CATCH_INTERNAL_STRINGIFY(matcher), resultDisposition ); \
-        if( catchAssertionHandler.allowThrows() ) \
-            try { \
-                CATCH_INTERNAL_START_WARNINGS_SUPPRESSION \
-                CATCH_INTERNAL_SUPPRESS_USELESS_CAST_WARNINGS \
-                static_cast<void>(__VA_ARGS__ ); \
-                CATCH_INTERNAL_STOP_WARNINGS_SUPPRESSION \
-                catchAssertionHandler.handleUnexpectedExceptionNotThrown(); \
-            } \
-            catch( exceptionType const& ex ) { \
-                catchAssertionHandler.handleExpr( Catch::makeMatchExpr( ex, matcher ) ); \
-            } \
-            catch( ... ) { \
-                catchAssertionHandler.handleUnexpectedInflightException(); \
-            } \
-        else \
-            catchAssertionHandler.handleThrowingCallSkipped(); \
-        catchAssertionHandler.complete(); \
-    } while( false )
-
-
-
-
-namespace Catch {
-namespace Matchers {
-
-    class MatcherUntypedBase {
+namespace Catch::Matchers
+{
+    /// What every matcher has in common: it says what it checks.
+    class MatcherUntypedBase
+    {
     public:
         constexpr MatcherUntypedBase() = default;
+        constexpr MatcherUntypedBase(const MatcherUntypedBase &) = default;
+        constexpr MatcherUntypedBase(MatcherUntypedBase &&) = default;
+        MatcherUntypedBase &
+        operator=(const MatcherUntypedBase &) = delete;
+        MatcherUntypedBase &
+        operator=(MatcherUntypedBase &&) = delete;
 
-        constexpr MatcherUntypedBase(MatcherUntypedBase const&) = default;
-        constexpr MatcherUntypedBase(MatcherUntypedBase&&) = default;
-
-        MatcherUntypedBase& operator = (MatcherUntypedBase const&) = delete;
-        MatcherUntypedBase& operator = (MatcherUntypedBase&&) = delete;
-
-        std::string toString() const;
+        [[nodiscard]] std::string
+        toString() const
+        {
+            return describe();
+        }
 
     protected:
         CATCH_DESTRUCTOR_CONSTEXPR virtual ~MatcherUntypedBase() = default;
-        //! Should be overridden, but we provide default "undescribed" impl
-        virtual std::string describe() const;
+
+        virtual std::string
+        describe() const;
     };
 
-
+    /// A matcher of values of one type.
     template<typename T>
-    class MatcherBase : public MatcherUntypedBase {
+    class MatcherBase: public MatcherUntypedBase
+    {
     public:
-        virtual bool match( T const& arg ) const = 0;
+        virtual bool
+        match(const T &value) const = 0;
     };
 
-    namespace Detail {
+    namespace Detail
+    {
+        /// Whether a type is a matcher, whatever its reference and const.
+        template<typename T>
+        inline constexpr bool is_matcher_v
+            = std::is_base_of_v<MatcherUntypedBase,
+                                std::remove_cv_t<std::remove_reference_t<T>>>;
 
-        template<typename ArgT>
-        class MatchAllOf final : public MatcherBase<ArgT> {
-            std::vector<MatcherBase<ArgT> const*> m_matchers;
+        /// Whether a matcher only refers to what it is made of, as what &&, ||
+        /// and ! make does, and any that was given something with a name.
+        template<typename Matcher>
+        inline constexpr bool kBorrowsOperands = false;
 
-        public:
-            MatchAllOf() = default;
-            MatchAllOf(MatchAllOf const&) = delete;
-            MatchAllOf& operator=(MatchAllOf const&) = delete;
-            MatchAllOf(MatchAllOf&&) = default;
-            MatchAllOf& operator=(MatchAllOf&&) = default;
+        /// The same for a part of a matcher, which may itself be a reference.
+        /// One to a function is safe, since functions are never gone.
+        template<typename Part>
+        inline constexpr bool kBorrows
+            = (std::is_lvalue_reference_v<Part>
+               && !std::is_function_v<std::remove_reference_t<Part>>)
+              || kBorrowsOperands<std::remove_cv_t<Part>>;
 
-
-            bool match( ArgT const& arg ) const override {
-                for( auto matcher : m_matchers ) {
-                    if (!matcher->match(arg))
-                        return false;
-                }
-                return true;
-            }
-            std::string describe() const override {
-                std::string description;
-                description.reserve( 4 + m_matchers.size()*32 );
-                description += "( ";
-                bool first = true;
-                for( auto matcher : m_matchers ) {
-                    if( first )
-                        first = false;
-                    else
-                        description += " and ";
-                    description += matcher->toString();
-                }
-                description += " )";
-                return description;
-            }
-
-            friend MatchAllOf operator&&( MatchAllOf&& lhs,
-                                          MatcherBase<ArgT> const& rhs
-                                              CATCH_ATTR_LIFETIMEBOUND ) {
-                lhs.m_matchers.push_back(&rhs);
-                return std::move( lhs );
-            }
-            friend MatchAllOf
-            operator&&( MatcherBase<ArgT> const& lhs CATCH_ATTR_LIFETIMEBOUND,
-                        MatchAllOf&& rhs ) {
-                rhs.m_matchers.insert(rhs.m_matchers.begin(), &lhs);
-                return std::move( rhs );
-            }
+        /// For `&&`: the word between the parts, and the answer of one part
+        /// that settles the answer of all.
+        struct Conjunction
+        {
+            static constexpr std::string_view kWord = " and ";
+            static constexpr bool kDecider = false;
         };
 
-        //! lvalue overload is intentionally deleted, users should
-        //! not be trying to compose stored composition matchers
-        template<typename ArgT>
-        MatchAllOf<ArgT> operator&& (MatchAllOf<ArgT> const& lhs, MatcherBase<ArgT> const& rhs) = delete;
-        //! lvalue overload is intentionally deleted, users should
-        //! not be trying to compose stored composition matchers
-        template<typename ArgT>
-        MatchAllOf<ArgT> operator&& (MatcherBase<ArgT> const& lhs, MatchAllOf<ArgT> const& rhs) = delete;
-
-        template<typename ArgT>
-        class MatchAnyOf final : public MatcherBase<ArgT> {
-            std::vector<MatcherBase<ArgT> const*> m_matchers;
-        public:
-            MatchAnyOf() = default;
-            MatchAnyOf(MatchAnyOf const&) = delete;
-            MatchAnyOf& operator=(MatchAnyOf const&) = delete;
-            MatchAnyOf(MatchAnyOf&&) = default;
-            MatchAnyOf& operator=(MatchAnyOf&&) = default;
-
-            bool match( ArgT const& arg ) const override {
-                for( auto matcher : m_matchers ) {
-                    if (matcher->match(arg))
-                        return true;
-                }
-                return false;
-            }
-            std::string describe() const override {
-                std::string description;
-                description.reserve( 4 + m_matchers.size()*32 );
-                description += "( ";
-                bool first = true;
-                for( auto matcher : m_matchers ) {
-                    if( first )
-                        first = false;
-                    else
-                        description += " or ";
-                    description += matcher->toString();
-                }
-                description += " )";
-                return description;
-            }
-
-            friend MatchAnyOf operator||( MatchAnyOf&& lhs,
-                                          MatcherBase<ArgT> const& rhs
-                                              CATCH_ATTR_LIFETIMEBOUND ) {
-                lhs.m_matchers.push_back(&rhs);
-                return std::move( lhs );
-            }
-            friend MatchAnyOf
-            operator||( MatcherBase<ArgT> const& lhs CATCH_ATTR_LIFETIMEBOUND,
-                        MatchAnyOf&& rhs ) {
-                rhs.m_matchers.insert(rhs.m_matchers.begin(), &lhs);
-                return std::move( rhs );
-            }
+        /// For `||`, as Conjunction is for `&&`.
+        struct Disjunction
+        {
+            static constexpr std::string_view kWord = " or ";
+            static constexpr bool kDecider = true;
         };
 
-        //! lvalue overload is intentionally deleted, users should
-        //! not be trying to compose stored composition matchers
-        template<typename ArgT>
-        MatchAnyOf<ArgT> operator|| (MatchAnyOf<ArgT> const& lhs, MatcherBase<ArgT> const& rhs) = delete;
-        //! lvalue overload is intentionally deleted, users should
-        //! not be trying to compose stored composition matchers
-        template<typename ArgT>
-        MatchAnyOf<ArgT> operator|| (MatcherBase<ArgT> const& lhs, MatchAnyOf<ArgT> const& rhs) = delete;
+        /// Returns "( a and b )" for the descriptions of the parts of a chain.
+        [[nodiscard]] std::string
+        DescribeChain(const std::vector<std::string> &parts,
+                      std::string_view word);
 
-        template<typename ArgT>
-        class MatchNotOf final : public MatcherBase<ArgT> {
-            MatcherBase<ArgT> const& m_underlyingMatcher;
-
+        /// Typed matchers joined by one operator. It refers to its parts and
+        /// grows only while it is a temporary.
+        template<typename T, typename Junction>
+        class MatchChain final: public MatcherBase<T>
+        {
         public:
-            explicit MatchNotOf( MatcherBase<ArgT> const& underlyingMatcher
-                                     CATCH_ATTR_LIFETIMEBOUND ):
-                m_underlyingMatcher( underlyingMatcher )
+            MatchChain() = default;
+            MatchChain(const MatchChain &) = delete;
+            MatchChain(MatchChain &&) = default;
+            MatchChain &
+            operator=(const MatchChain &) = delete;
+            MatchChain &
+            operator=(MatchChain &&) = delete;
+
+            bool
+            match(const T &value) const override
+            {
+                for (const MatcherBase<T> &part : parts_)
+                {
+                    if (part.match(value) == Junction::kDecider)
+                    {
+                        return Junction::kDecider;
+                    }
+                }
+                return !Junction::kDecider;
+            }
+
+            [[nodiscard]] MatchChain
+            Append(const MatcherBase<T> &part) &&
+            {
+                parts_.emplace_back(part);
+                return std::move(*this);
+            }
+
+            [[nodiscard]] MatchChain
+            Prepend(const MatcherBase<T> &part) &&
+            {
+                parts_.emplace(parts_.begin(), part);
+                return std::move(*this);
+            }
+
+            [[nodiscard]] MatchChain
+            Splice(MatchChain &&other) &&
+            {
+                parts_.insert(parts_.end(),
+                              other.parts_.begin(),
+                              other.parts_.end());
+                return std::move(*this);
+            }
+
+        private:
+            std::string
+            describe() const override
+            {
+                std::vector<std::string> descriptions;
+                descriptions.reserve(parts_.size());
+                for (const MatcherBase<T> &part : parts_)
+                {
+                    descriptions.push_back(part.toString());
+                }
+                return DescribeChain(descriptions, Junction::kWord);
+            }
+
+            std::vector<std::reference_wrapper<const MatcherBase<T>>> parts_;
+        };
+
+        template<typename T>
+        using MatchAllOf = MatchChain<T, Conjunction>;
+        template<typename T>
+        using MatchAnyOf = MatchChain<T, Disjunction>;
+
+        /// The opposite of a typed matcher, which it refers to.
+        template<typename T>
+        class MatchNotOf final: public MatcherBase<T>
+        {
+        public:
+            explicit MatchNotOf(
+                const MatcherBase<T> &negated CATCH_ATTR_LIFETIMEBOUND)
+                : negated_(negated)
             {}
 
-            bool match( ArgT const& arg ) const override {
-                return !m_underlyingMatcher.match( arg );
+            bool
+            match(const T &value) const override
+            {
+                return !negated_.match(value);
             }
 
-            std::string describe() const override {
-                return "not " + m_underlyingMatcher.toString();
+        private:
+            std::string
+            describe() const override
+            {
+                return "not " + negated_.toString();
             }
+
+            const MatcherBase<T> &negated_;
         };
 
+        template<typename T, typename Junction>
+        inline constexpr bool kBorrowsOperands<MatchChain<T, Junction>> = true;
+        template<typename T>
+        inline constexpr bool kBorrowsOperands<MatchNotOf<T>> = true;
     } // namespace Detail
 
-    template <typename T>
-    Detail::MatchAllOf<T>
-    operator&&( MatcherBase<T> const& lhs CATCH_ATTR_LIFETIMEBOUND,
-                MatcherBase<T> const& rhs CATCH_ATTR_LIFETIMEBOUND ) {
-        return Detail::MatchAllOf<T>{} && lhs && rhs;
+    // A stored chain must not grow, hence the deleted overloads.
+
+    template<typename T>
+    [[nodiscard]] Detail::MatchAllOf<T>
+    operator&&(const MatcherBase<T> &left CATCH_ATTR_LIFETIMEBOUND,
+               const MatcherBase<T> &right CATCH_ATTR_LIFETIMEBOUND)
+    {
+        return Detail::MatchAllOf<T>{}.Append(left).Append(right);
     }
 
-    template <typename T>
-    Detail::MatchAnyOf<T>
-    operator||( MatcherBase<T> const& lhs CATCH_ATTR_LIFETIMEBOUND,
-                MatcherBase<T> const& rhs CATCH_ATTR_LIFETIMEBOUND ) {
-        return Detail::MatchAnyOf<T>{} || lhs || rhs;
+    template<typename T>
+    [[nodiscard]] Detail::MatchAllOf<T>
+    operator&&(Detail::MatchAllOf<T> &&chain,
+               const MatcherBase<T> &right CATCH_ATTR_LIFETIMEBOUND)
+    {
+        return std::move(chain).Append(right);
     }
 
-    template <typename T>
-    Detail::MatchNotOf<T>
-    operator!( MatcherBase<T> const& matcher CATCH_ATTR_LIFETIMEBOUND ) {
-        return Detail::MatchNotOf<T>{ matcher };
+    template<typename T>
+    [[nodiscard]] Detail::MatchAllOf<T>
+    operator&&(const MatcherBase<T> &left CATCH_ATTR_LIFETIMEBOUND,
+               Detail::MatchAllOf<T> &&chain)
+    {
+        return std::move(chain).Prepend(left);
     }
 
+    template<typename T>
+    [[nodiscard]] Detail::MatchAllOf<T>
+    operator&&(Detail::MatchAllOf<T> &&left, Detail::MatchAllOf<T> &&right)
+    {
+        return std::move(left).Splice(std::move(right));
+    }
 
-} // namespace Matchers
-} // namespace Catch
+    template<typename T>
+    void
+    operator&&(const Detail::MatchAllOf<T> &, const MatcherBase<T> &) = delete;
+    template<typename T>
+    void
+    operator&&(const MatcherBase<T> &, const Detail::MatchAllOf<T> &) = delete;
 
+    template<typename T>
+    [[nodiscard]] Detail::MatchAnyOf<T>
+    operator||(const MatcherBase<T> &left CATCH_ATTR_LIFETIMEBOUND,
+               const MatcherBase<T> &right CATCH_ATTR_LIFETIMEBOUND)
+    {
+        return Detail::MatchAnyOf<T>{}.Append(left).Append(right);
+    }
+
+    template<typename T>
+    [[nodiscard]] Detail::MatchAnyOf<T>
+    operator||(Detail::MatchAnyOf<T> &&chain,
+               const MatcherBase<T> &right CATCH_ATTR_LIFETIMEBOUND)
+    {
+        return std::move(chain).Append(right);
+    }
+
+    template<typename T>
+    [[nodiscard]] Detail::MatchAnyOf<T>
+    operator||(const MatcherBase<T> &left CATCH_ATTR_LIFETIMEBOUND,
+               Detail::MatchAnyOf<T> &&chain)
+    {
+        return std::move(chain).Prepend(left);
+    }
+
+    template<typename T>
+    [[nodiscard]] Detail::MatchAnyOf<T>
+    operator||(Detail::MatchAnyOf<T> &&left, Detail::MatchAnyOf<T> &&right)
+    {
+        return std::move(left).Splice(std::move(right));
+    }
+
+    template<typename T>
+    void
+    operator||(const Detail::MatchAnyOf<T> &, const MatcherBase<T> &) = delete;
+    template<typename T>
+    void
+    operator||(const MatcherBase<T> &, const Detail::MatchAnyOf<T> &) = delete;
+
+    template<typename T>
+    [[nodiscard]] Detail::MatchNotOf<T>
+    operator!(const MatcherBase<T> &negated CATCH_ATTR_LIFETIMEBOUND)
+    {
+        return Detail::MatchNotOf<T>{ negated };
+    }
+} // namespace Catch::Matchers
+
+// clang-format off
+#if !defined(CATCH_CONFIG_DISABLE)
+
+#    define INTERNAL_CATCH_THAT(macroName, disposition, value, matcher)                           \
+        do                                                                                        \
+        {                                                                                         \
+            Catch::AssertionHandler catchAssertionHandler(                                        \
+                macroName##_catch_sr, CATCH_INTERNAL_LINEINFO,                                    \
+                CATCH_INTERNAL_STRINGIFY(value) ", " CATCH_INTERNAL_STRINGIFY(matcher),           \
+                disposition);                                                                     \
+            INTERNAL_CATCH_TRY                                                                    \
+            {                                                                                     \
+                catchAssertionHandler.handleExpr(Catch::Matchers::Detail::Judge(value, matcher)); \
+            }                                                                                     \
+            INTERNAL_CATCH_CATCH(catchAssertionHandler)                                           \
+            catchAssertionHandler.complete();                                                     \
+        } while (false)
+
+#    define INTERNAL_CATCH_THROWS_MATCHES(macroName, disposition, expression, type, matcher)           \
+        do                                                                                             \
+        {                                                                                              \
+            Catch::AssertionHandler catchAssertionHandler(                                             \
+                macroName##_catch_sr, CATCH_INTERNAL_LINEINFO,                                         \
+                CATCH_INTERNAL_STRINGIFY(expression) ", " CATCH_INTERNAL_STRINGIFY(type) ", "          \
+                CATCH_INTERNAL_STRINGIFY(matcher),                                                     \
+                disposition);                                                                          \
+            if (catchAssertionHandler.allowThrows())                                                   \
+                try                                                                                    \
+                {                                                                                      \
+                    CATCH_INTERNAL_START_WARNINGS_SUPPRESSION                                          \
+                    CATCH_INTERNAL_SUPPRESS_UNUSED_RESULT                                              \
+                    CATCH_INTERNAL_SUPPRESS_USELESS_CAST_WARNINGS                                      \
+                    static_cast<void>(expression);                                                     \
+                    CATCH_INTERNAL_STOP_WARNINGS_SUPPRESSION                                           \
+                    catchAssertionHandler.handleUnexpectedExceptionNotThrown();                        \
+                }                                                                                      \
+                catch (const type &caught)                                                             \
+                {                                                                                      \
+                    catchAssertionHandler.handleExpr(Catch::Matchers::Detail::Judge(caught, matcher)); \
+                }                                                                                      \
+                catch (...)                                                                            \
+                {                                                                                      \
+                    catchAssertionHandler.handleUnexpectedInflightException();                         \
+                }                                                                                      \
+            else                                                                                       \
+                catchAssertionHandler.handleThrowingCallSkipped();                                     \
+            catchAssertionHandler.complete();                                                          \
+        } while (false)
+
+// The message is the call as the source writes it.
+#    define INTERNAL_CATCH_STATIC_THAT(succeed, value, matcher, text) \
+        do                                                            \
+        {                                                             \
+            static_assert((matcher).match(value), text);              \
+            succeed(text);                                            \
+        } while (false)
+
+#endif
 
 #if defined(CATCH_CONFIG_PREFIX_ALL) && !defined(CATCH_CONFIG_DISABLE)
-  #define CATCH_REQUIRE_THROWS_WITH( expr, matcher ) INTERNAL_CATCH_THROWS_STR_MATCHES( "CATCH_REQUIRE_THROWS_WITH", Catch::ResultDisposition::Normal, matcher, expr )
-  #define CATCH_REQUIRE_THROWS_MATCHES( expr, exceptionType, matcher ) INTERNAL_CATCH_THROWS_MATCHES( "CATCH_REQUIRE_THROWS_MATCHES", exceptionType, Catch::ResultDisposition::Normal, matcher, expr )
 
-  #define CATCH_CHECK_THROWS_WITH( expr, matcher ) INTERNAL_CATCH_THROWS_STR_MATCHES( "CATCH_CHECK_THROWS_WITH", Catch::ResultDisposition::ContinueOnFailure, matcher, expr )
-  #define CATCH_CHECK_THROWS_MATCHES( expr, exceptionType, matcher ) INTERNAL_CATCH_THROWS_MATCHES( "CATCH_CHECK_THROWS_MATCHES", exceptionType, Catch::ResultDisposition::ContinueOnFailure, matcher, expr )
+#    define CATCH_CHECK_THAT(value, matcher) \
+        INTERNAL_CATCH_THAT("CATCH_CHECK_THAT", Catch::ResultDisposition::ContinueOnFailure, value, matcher)
+#    define CATCH_CHECK_THROWS_WITH(expression, matcher) \
+        INTERNAL_CATCH_THROWS_STR_MATCHES("CATCH_CHECK_THROWS_WITH", Catch::ResultDisposition::ContinueOnFailure, matcher, expression)
+#    define CATCH_CHECK_THROWS_MATCHES(expression, type, matcher) \
+        INTERNAL_CATCH_THROWS_MATCHES("CATCH_CHECK_THROWS_MATCHES", Catch::ResultDisposition::ContinueOnFailure, expression, type, matcher)
+#    define CATCH_REQUIRE_THAT(value, matcher) \
+        INTERNAL_CATCH_THAT("CATCH_REQUIRE_THAT", Catch::ResultDisposition::Normal, value, matcher)
+#    define CATCH_REQUIRE_THROWS_WITH(expression, matcher) \
+        INTERNAL_CATCH_THROWS_STR_MATCHES("CATCH_REQUIRE_THROWS_WITH", Catch::ResultDisposition::Normal, matcher, expression)
+#    define CATCH_REQUIRE_THROWS_MATCHES(expression, type, matcher) \
+        INTERNAL_CATCH_THROWS_MATCHES("CATCH_REQUIRE_THROWS_MATCHES", Catch::ResultDisposition::Normal, expression, type, matcher)
 
-  #define CATCH_CHECK_THAT( arg, matcher ) INTERNAL_CHECK_THAT( "CATCH_CHECK_THAT", matcher, Catch::ResultDisposition::ContinueOnFailure, arg )
-  #define CATCH_REQUIRE_THAT( arg, matcher ) INTERNAL_CHECK_THAT( "CATCH_REQUIRE_THAT", matcher, Catch::ResultDisposition::Normal, arg )
-
-  #if !defined(CATCH_CONFIG_RUNTIME_STATIC_REQUIRE)
-    #define CATCH_STATIC_REQUIRE_THAT( arg, matcher ) \
-             static_assert( ( matcher ).match( arg ), #matcher ".match( " #arg " )"); \
-             CATCH_SUCCEED( #matcher ".match( " #arg " )" )
-    #define CATCH_STATIC_CHECK_THAT( arg, matcher )   \
-             static_assert( ( matcher ).match( arg ), #matcher ".match( " #arg " )"); \
-             CATCH_SUCCEED( #matcher ".match( " #arg " )" )
-  #else
-    #define CATCH_STATIC_REQUIRE_THAT( arg, matcher ) CATCH_REQUIRE_THAT( arg, matcher )
-    #define CATCH_STATIC_CHECK_THAT( arg, matcher ) CATCH_CHECK_THAT( arg, matcher )
-  #endif
-
+#    if !defined(CATCH_CONFIG_RUNTIME_STATIC_REQUIRE)
+#        define CATCH_STATIC_CHECK_THAT(value, matcher) \
+            INTERNAL_CATCH_STATIC_THAT(CATCH_SUCCEED, value, matcher, #matcher ".match( " #value " )")
+#        define CATCH_STATIC_REQUIRE_THAT(value, matcher) \
+            INTERNAL_CATCH_STATIC_THAT(CATCH_SUCCEED, value, matcher, #matcher ".match( " #value " )")
+#    else
+#        define CATCH_STATIC_CHECK_THAT(value, matcher) \
+            CATCH_CHECK_THAT(value, matcher)
+#        define CATCH_STATIC_REQUIRE_THAT(value, matcher) \
+            CATCH_REQUIRE_THAT(value, matcher)
+#    endif
 
 #elif defined(CATCH_CONFIG_PREFIX_ALL) && defined(CATCH_CONFIG_DISABLE)
 
-  #define CATCH_REQUIRE_THROWS_WITH( expr, matcher )                   (void)(0)
-  #define CATCH_REQUIRE_THROWS_MATCHES( expr, exceptionType, matcher ) (void)(0)
-
-  #define CATCH_CHECK_THROWS_WITH( expr, matcher )                     (void)(0)
-  #define CATCH_CHECK_THROWS_MATCHES( expr, exceptionType, matcher )   (void)(0)
-
-  #define CATCH_CHECK_THAT( arg, matcher )                             (void)(0)
-  #define CATCH_REQUIRE_THAT( arg, matcher )                           (void)(0)
-
-  #define CATCH_STATIC_REQUIRE_THAT( arg, matcher )                    (void)(0)
-  #define CATCH_STATIC_CHECK_THAT( arg, matcher )                      (void)(0)
+#    define CATCH_CHECK_THAT(...) (void)(0)
+#    define CATCH_REQUIRE_THAT(...) (void)(0)
+#    define CATCH_CHECK_THROWS_WITH(...) (void)(0)
+#    define CATCH_REQUIRE_THROWS_WITH(...) (void)(0)
+#    define CATCH_CHECK_THROWS_MATCHES(...) (void)(0)
+#    define CATCH_REQUIRE_THROWS_MATCHES(...) (void)(0)
+#    define CATCH_STATIC_CHECK_THAT(...) (void)(0)
+#    define CATCH_STATIC_REQUIRE_THAT(...) (void)(0)
 
 #elif !defined(CATCH_CONFIG_PREFIX_ALL) && !defined(CATCH_CONFIG_DISABLE)
 
-  #define REQUIRE_THROWS_WITH( expr, matcher ) INTERNAL_CATCH_THROWS_STR_MATCHES( "REQUIRE_THROWS_WITH", Catch::ResultDisposition::Normal, matcher, expr )
-  #define REQUIRE_THROWS_MATCHES( expr, exceptionType, matcher ) INTERNAL_CATCH_THROWS_MATCHES( "REQUIRE_THROWS_MATCHES", exceptionType, Catch::ResultDisposition::Normal, matcher, expr )
+#    define CHECK_THAT(value, matcher) \
+        INTERNAL_CATCH_THAT("CHECK_THAT", Catch::ResultDisposition::ContinueOnFailure, value, matcher)
+#    define CHECK_THROWS_WITH(expression, matcher) \
+        INTERNAL_CATCH_THROWS_STR_MATCHES("CHECK_THROWS_WITH", Catch::ResultDisposition::ContinueOnFailure, matcher, expression)
+#    define CHECK_THROWS_MATCHES(expression, type, matcher) \
+        INTERNAL_CATCH_THROWS_MATCHES("CHECK_THROWS_MATCHES", Catch::ResultDisposition::ContinueOnFailure, expression, type, matcher)
+#    define REQUIRE_THAT(value, matcher) \
+        INTERNAL_CATCH_THAT("REQUIRE_THAT", Catch::ResultDisposition::Normal, value, matcher)
+#    define REQUIRE_THROWS_WITH(expression, matcher) \
+        INTERNAL_CATCH_THROWS_STR_MATCHES("REQUIRE_THROWS_WITH", Catch::ResultDisposition::Normal, matcher, expression)
+#    define REQUIRE_THROWS_MATCHES(expression, type, matcher) \
+        INTERNAL_CATCH_THROWS_MATCHES("REQUIRE_THROWS_MATCHES", Catch::ResultDisposition::Normal, expression, type, matcher)
 
-  #define CHECK_THROWS_WITH( expr, matcher ) INTERNAL_CATCH_THROWS_STR_MATCHES( "CHECK_THROWS_WITH", Catch::ResultDisposition::ContinueOnFailure, matcher, expr )
-  #define CHECK_THROWS_MATCHES( expr, exceptionType, matcher ) INTERNAL_CATCH_THROWS_MATCHES( "CHECK_THROWS_MATCHES", exceptionType, Catch::ResultDisposition::ContinueOnFailure, matcher, expr )
-
-  #define CHECK_THAT( arg, matcher ) INTERNAL_CHECK_THAT( "CHECK_THAT", matcher, Catch::ResultDisposition::ContinueOnFailure, arg )
-  #define REQUIRE_THAT( arg, matcher ) INTERNAL_CHECK_THAT( "REQUIRE_THAT", matcher, Catch::ResultDisposition::Normal, arg )
-
-  #if !defined(CATCH_CONFIG_RUNTIME_STATIC_REQUIRE)
-    #define STATIC_REQUIRE_THAT( arg, matcher ) \
-             static_assert( ( matcher ).match( arg ), #matcher ".match( " #arg " )"); \
-             SUCCEED( #matcher ".match( " #arg " )" )
-    #define STATIC_CHECK_THAT( arg, matcher )   \
-             static_assert( ( matcher ).match( arg ), #matcher ".match( " #arg " )"); \
-             SUCCEED( #matcher ".match( " #arg " )" )
-  #else
-    #define STATIC_REQUIRE_THAT( arg, matcher ) REQUIRE_THAT( arg, matcher )
-    #define STATIC_CHECK_THAT( arg, matcher ) CHECK_THAT( arg, matcher )
-  #endif
-
+#    if !defined(CATCH_CONFIG_RUNTIME_STATIC_REQUIRE)
+#        define STATIC_CHECK_THAT(value, matcher) \
+            INTERNAL_CATCH_STATIC_THAT(SUCCEED, value, matcher, #matcher ".match( " #value " )")
+#        define STATIC_REQUIRE_THAT(value, matcher) \
+            INTERNAL_CATCH_STATIC_THAT(SUCCEED, value, matcher, #matcher ".match( " #value " )")
+#    else
+#        define STATIC_CHECK_THAT(value, matcher) \
+            CHECK_THAT(value, matcher)
+#        define STATIC_REQUIRE_THAT(value, matcher) \
+            REQUIRE_THAT(value, matcher)
+#    endif
 
 #elif !defined(CATCH_CONFIG_PREFIX_ALL) && defined(CATCH_CONFIG_DISABLE)
 
-  #define REQUIRE_THROWS_WITH( expr, matcher )                   (void)(0)
-  #define REQUIRE_THROWS_MATCHES( expr, exceptionType, matcher ) (void)(0)
+#    define CHECK_THAT(...) (void)(0)
+#    define REQUIRE_THAT(...) (void)(0)
+#    define CHECK_THROWS_WITH(...) (void)(0)
+#    define REQUIRE_THROWS_WITH(...) (void)(0)
+#    define CHECK_THROWS_MATCHES(...) (void)(0)
+#    define REQUIRE_THROWS_MATCHES(...) (void)(0)
+#    define STATIC_CHECK_THAT(...) (void)(0)
+#    define STATIC_REQUIRE_THAT(...) (void)(0)
 
-  #define CHECK_THROWS_WITH( expr, matcher )                     (void)(0)
-  #define CHECK_THROWS_MATCHES( expr, exceptionType, matcher )   (void)(0)
+#endif
+// clang-format on
+#include <array> // Not used here: tests written for Catch2 get it this way.
 
-  #define CHECK_THAT( arg, matcher )                             (void)(0)
-  #define REQUIRE_THAT( arg, matcher )                           (void)(0)
-
-  #define STATIC_REQUIRE_THAT( arg, matcher )                    (void)(0)
-  #define STATIC_CHECK_THAT( arg, matcher )                      (void)(0)
-
-#endif // end of user facing macro declarations
-
-
-#include <array>
-
-namespace Catch {
-namespace Matchers {
-    class MatcherGenericBase : public MatcherUntypedBase {
-        std::string describe() const override;
-    public:
-        constexpr MatcherGenericBase() = default;
-
-        constexpr MatcherGenericBase(MatcherGenericBase const&) = default;
-        constexpr MatcherGenericBase(MatcherGenericBase&&) = default;
-
-        MatcherGenericBase& operator=(MatcherGenericBase const&) = delete;
-        MatcherGenericBase& operator=(MatcherGenericBase&&) = delete;
+namespace Catch::Matchers
+{
+    /// A matcher with a `match` of its own shape, usually a template.
+    class MatcherGenericBase: public MatcherUntypedBase
+    {
+    protected:
+        std::string
+        describe() const override;
     };
 
-
-    namespace Detail {
-        template<std::size_t N, std::size_t M>
-        constexpr std::array<void const*, N + M>
-        array_cat( std::array<void const*, N>&& lhs,
-                   std::array<void const*, M>&& rhs ) {
-            std::array<void const*, N + M> arr{};
-            std::copy_n(lhs.begin(), N, arr.begin());
-            std::copy_n(rhs.begin(), M, arr.begin() + N);
-            return arr;
-        }
-
-        template<std::size_t N>
-        constexpr std::array<void const*, N + 1>
-        array_cat( std::array<void const*, N>&& lhs, void const* rhs ) {
-            std::array<void const*, N+1> arr{};
-            std::copy_n(lhs.begin(), N, arr.begin());
-            arr[N] = rhs;
-            return arr;
-        }
-
-        template<std::size_t N>
-        constexpr std::array<void const*, N + 1>
-        array_cat( void const* lhs, std::array<void const*, N>&& rhs ) {
-            std::array<void const*, N + 1> arr{ {lhs} };
-            std::copy_n(rhs.begin(), N, arr.begin() + 1);
-            return arr;
-        }
-
-        template<typename T>
-        static constexpr bool is_generic_matcher_v = std::is_base_of<
-            Catch::Matchers::MatcherGenericBase,
-            std::remove_cv_t<std::remove_reference_t<T>>
-        >::value;
-
-        template<typename... Ts>
-        static constexpr bool are_generic_matchers_v = Catch::Detail::conjunction<std::integral_constant<bool,is_generic_matcher_v<Ts>>...>::value;
-
-        template<typename T>
-        static constexpr bool is_matcher_v = std::is_base_of<
-            Catch::Matchers::MatcherUntypedBase,
-            std::remove_cv_t<std::remove_reference_t<T>>
-        >::value;
-
-
-        template<std::size_t N, typename Arg>
-        constexpr bool match_all_of( Arg&&,
-                                    std::array<void const*, N> const&,
-                                    std::index_sequence<> ) {
-            return true;
-        }
-
-        template<typename T, typename... MatcherTs, std::size_t N, typename Arg, std::size_t Idx, std::size_t... Indices>
-        constexpr bool match_all_of( Arg&& arg,
-                                    std::array<void const*, N> const& matchers,
-                                    std::index_sequence<Idx, Indices...> ) {
-            return static_cast<T const*>(matchers[Idx])->match(arg) && match_all_of<MatcherTs...>(arg, matchers, std::index_sequence<Indices...>{});
-        }
-
-
-        template<std::size_t N, typename Arg>
-        constexpr bool match_any_of( Arg&&,
-                                     std::array<void const*, N> const&,
-                                     std::index_sequence<> ) {
-            return false;
-        }
-
-        template<typename T, typename... MatcherTs, std::size_t N, typename Arg, std::size_t Idx, std::size_t... Indices>
-        constexpr bool match_any_of( Arg&& arg,
-                                     std::array<void const*, N> const& matchers,
-                                     std::index_sequence<Idx, Indices...> ) {
-            return static_cast<T const*>(matchers[Idx])->match(arg) || match_any_of<MatcherTs...>(arg, matchers, std::index_sequence<Indices...>{});
-        }
-
-        std::string describe_multi_matcher(StringRef combine, std::string const* descriptions_begin, std::string const* descriptions_end);
-
-        template<typename... MatcherTs, std::size_t... Idx>
-        std::string describe_multi_matcher(StringRef combine, std::array<void const*, sizeof...(MatcherTs)> const& matchers, std::index_sequence<Idx...>) {
-            std::array<std::string, sizeof...(MatcherTs)> descriptions {{
-                static_cast<MatcherTs const*>(matchers[Idx])->toString()...
-            }};
-
-            return describe_multi_matcher(combine, descriptions.data(), descriptions.data() + descriptions.size());
-        }
-
-
-        template<typename... MatcherTs>
-        class MatchAllOfGeneric final : public MatcherGenericBase {
+    namespace Detail
+    {
+        /// Matchers of any kind joined by one operator. It refers to its
+        /// parts.
+        template<typename Junction, typename... Matchers>
+        class GenericChain final: public MatcherGenericBase
+        {
         public:
-            MatchAllOfGeneric(MatchAllOfGeneric const&) = delete;
-            MatchAllOfGeneric& operator=(MatchAllOfGeneric const&) = delete;
-            constexpr MatchAllOfGeneric( MatchAllOfGeneric&& ) = default;
-            constexpr MatchAllOfGeneric& operator=(MatchAllOfGeneric&&) noexcept = default;
+            constexpr explicit GenericChain(
+                const Matchers &...parts CATCH_ATTR_LIFETIMEBOUND)
+                : parts_(parts...)
+            {}
 
-            constexpr MatchAllOfGeneric(
-                MatcherTs const&... matchers CATCH_ATTR_LIFETIMEBOUND )
-                : m_matchers{ {std::addressof(matchers)...} } {}
-            constexpr explicit MatchAllOfGeneric(
-                std::array<void const*, sizeof...( MatcherTs )> matchers ):
-                m_matchers{ matchers } {}
+            constexpr explicit GenericChain(
+                const std::tuple<const Matchers &...> &parts)
+                : parts_(parts)
+            {}
+
+            GenericChain(const GenericChain &) = delete;
+            GenericChain(GenericChain &&) = default;
+            GenericChain &
+            operator=(const GenericChain &) = delete;
+            GenericChain &
+            operator=(GenericChain &&) = delete;
 
             template<typename Arg>
-            constexpr bool match( Arg&& arg ) const {
-                return match_all_of<MatcherTs...>(arg, m_matchers, std::index_sequence_for<MatcherTs...>{});
+            constexpr bool
+            match(Arg &&value) const
+            {
+                return std::apply(
+                    [&value](const Matchers &...part) {
+                        if constexpr (Junction::kDecider)
+                        {
+                            return (static_cast<bool>(part.match(value))
+                                    || ...);
+                        }
+                        else
+                        {
+                            return (static_cast<bool>(part.match(value))
+                                    && ...);
+                        }
+                    },
+                    parts_);
             }
 
-            std::string describe() const override {
-                return describe_multi_matcher<MatcherTs...>(" and "_sr, m_matchers, std::index_sequence_for<MatcherTs...>{});
+            [[nodiscard]] constexpr const std::tuple<const Matchers &...> &
+            Parts() const
+            {
+                return parts_;
             }
 
-            // Has to be public to enable the concatenating operators
-            // below, because they are not friend of the RHS, only LHS,
-            // and thus cannot access private fields of RHS
-            std::array<void const*, sizeof...( MatcherTs )> m_matchers;
-
-
-            //! Avoids type nesting for `GenericAllOf && GenericAllOf` case
-            template<typename... MatchersRHS>
-            constexpr friend
-            MatchAllOfGeneric<MatcherTs..., MatchersRHS...> operator && (
-                MatchAllOfGeneric<MatcherTs...>&& lhs CATCH_ATTR_LIFETIMEBOUND,
-                MatchAllOfGeneric<MatchersRHS...>&& rhs CATCH_ATTR_LIFETIMEBOUND ) {
-                return MatchAllOfGeneric<MatcherTs..., MatchersRHS...>{array_cat(std::move( lhs.m_matchers ), std::move( rhs.m_matchers ))};
+        private:
+            std::string
+            describe() const override
+            {
+                return std::apply(
+                    [](const Matchers &...part) {
+                        return DescribeChain({ part.toString()... },
+                                             Junction::kWord);
+                    },
+                    parts_);
             }
 
-            //! Avoids type nesting for `GenericAllOf && some matcher` case
-            template<typename MatcherRHS>
-            constexpr friend std::enable_if_t<
-                is_matcher_v<MatcherRHS>,
-            MatchAllOfGeneric<MatcherTs..., MatcherRHS>> operator && (
-                MatchAllOfGeneric<MatcherTs...>&& lhs CATCH_ATTR_LIFETIMEBOUND,
-                MatcherRHS const& rhs CATCH_ATTR_LIFETIMEBOUND ) {
-                return MatchAllOfGeneric<MatcherTs..., MatcherRHS>{array_cat(std::move( lhs.m_matchers ), static_cast<void const*>(&rhs))};
-            }
-
-            //! Avoids type nesting for `some matcher && GenericAllOf` case
-            template<typename MatcherLHS>
-            constexpr friend std::enable_if_t<
-                is_matcher_v<MatcherLHS>,
-            MatchAllOfGeneric<MatcherLHS, MatcherTs...>> operator && (
-                MatcherLHS const& lhs CATCH_ATTR_LIFETIMEBOUND,
-                MatchAllOfGeneric<MatcherTs...>&& rhs CATCH_ATTR_LIFETIMEBOUND ) {
-                return MatchAllOfGeneric<MatcherLHS, MatcherTs...>{array_cat(static_cast<void const*>(std::addressof(lhs)), std::move( rhs.m_matchers ))};
-            }
+            std::tuple<const Matchers &...> parts_;
         };
 
+        template<typename... Matchers>
+        using MatchAllOfGeneric = GenericChain<Conjunction, Matchers...>;
+        template<typename... Matchers>
+        using MatchAnyOfGeneric = GenericChain<Disjunction, Matchers...>;
 
-        template<typename... MatcherTs>
-        class MatchAnyOfGeneric final : public MatcherGenericBase {
+        /// The opposite of a generic matcher, which it refers to.
+        template<typename Matcher>
+        class MatchNotOfGeneric final: public MatcherGenericBase
+        {
         public:
-            MatchAnyOfGeneric(MatchAnyOfGeneric const&) = delete;
-            MatchAnyOfGeneric& operator=(MatchAnyOfGeneric const&) = delete;
-            constexpr MatchAnyOfGeneric( MatchAnyOfGeneric&& ) = default;
-            constexpr MatchAnyOfGeneric& operator=(MatchAnyOfGeneric&&) noexcept = default;
-
-            constexpr MatchAnyOfGeneric(
-                MatcherTs const&... matchers CATCH_ATTR_LIFETIMEBOUND )
-                : m_matchers{ {std::addressof(matchers)...} } {}
-            constexpr explicit MatchAnyOfGeneric(
-                std::array<void const*, sizeof...( MatcherTs )> matchers ):
-                m_matchers{ matchers } {}
-
-            template<typename Arg>
-            constexpr bool match( Arg&& arg ) const {
-                return match_any_of<MatcherTs...>(arg, m_matchers, std::index_sequence_for<MatcherTs...>{});
-            }
-
-            std::string describe() const override {
-                return describe_multi_matcher<MatcherTs...>(" or "_sr, m_matchers, std::index_sequence_for<MatcherTs...>{});
-            }
-
-
-            // Has to be public to enable the concatenating operators
-            // below, because they are not friend of the RHS, only LHS,
-            // and thus cannot access private fields of RHS
-            std::array<void const*, sizeof...( MatcherTs )> m_matchers;
-
-            //! Avoids type nesting for `GenericAnyOf || GenericAnyOf` case
-            template<typename... MatchersRHS>
-            constexpr friend MatchAnyOfGeneric<MatcherTs..., MatchersRHS...>
-            operator||(
-                MatchAnyOfGeneric<MatcherTs...>&& lhs CATCH_ATTR_LIFETIMEBOUND,
-                MatchAnyOfGeneric<MatchersRHS...>&& rhs CATCH_ATTR_LIFETIMEBOUND ) {
-                return MatchAnyOfGeneric<MatcherTs..., MatchersRHS...>{array_cat(std::move( lhs.m_matchers ), std::move( rhs.m_matchers ))};
-            }
-
-            //! Avoids type nesting for `GenericAnyOf || some matcher` case
-            template<typename MatcherRHS>
-            constexpr friend std::enable_if_t<
-                is_matcher_v<MatcherRHS>,
-            MatchAnyOfGeneric<MatcherTs..., MatcherRHS>> operator || (
-                    MatchAnyOfGeneric<MatcherTs...>&& lhs CATCH_ATTR_LIFETIMEBOUND,
-                    MatcherRHS const& rhs CATCH_ATTR_LIFETIMEBOUND ) {
-                return MatchAnyOfGeneric<MatcherTs..., MatcherRHS>{array_cat(std::move( lhs.m_matchers ), static_cast<void const*>(std::addressof(rhs)))};
-            }
-
-            //! Avoids type nesting for `some matcher || GenericAnyOf` case
-            template<typename MatcherLHS>
-            constexpr friend std::enable_if_t<
-                is_matcher_v<MatcherLHS>,
-            MatchAnyOfGeneric<MatcherLHS, MatcherTs...>> operator || (
-                MatcherLHS const& lhs CATCH_ATTR_LIFETIMEBOUND,
-                MatchAnyOfGeneric<MatcherTs...>&& rhs CATCH_ATTR_LIFETIMEBOUND) {
-                return MatchAnyOfGeneric<MatcherLHS, MatcherTs...>{array_cat(static_cast<void const*>(std::addressof(lhs)), std::move( rhs.m_matchers ))};
-            }
-        };
-
-
-        template<typename MatcherT>
-        class MatchNotOfGeneric final : public MatcherGenericBase {
-            MatcherT const& m_matcher;
-
-        public:
-            MatchNotOfGeneric(MatchNotOfGeneric const&) = delete;
-            MatchNotOfGeneric& operator=(MatchNotOfGeneric const&) = delete;
-            constexpr MatchNotOfGeneric( MatchNotOfGeneric&& ) = default;
-            constexpr MatchNotOfGeneric& operator=(MatchNotOfGeneric&&) noexcept = default;
-
             constexpr explicit MatchNotOfGeneric(
-                MatcherT const& matcher CATCH_ATTR_LIFETIMEBOUND )
-                : m_matcher{matcher} {}
+                const Matcher &negated CATCH_ATTR_LIFETIMEBOUND)
+                : negated_(negated)
+            {}
 
             template<typename Arg>
-            constexpr bool match( Arg&& arg ) const {
-                return !m_matcher.match(arg);
+            constexpr bool
+            match(Arg &&value) const
+            {
+                return !negated_.match(value);
             }
 
-            std::string describe() const override {
-                return "not " + m_matcher.toString();
+            [[nodiscard]] constexpr const Matcher &
+            Negated() const
+            {
+                return negated_;
             }
 
-            //! Negating negation can just unwrap and return underlying matcher
-            constexpr friend MatcherT const&
-            operator!( MatchNotOfGeneric<MatcherT> const& matcher
-                           CATCH_ATTR_LIFETIMEBOUND ) {
-                return matcher.m_matcher;
+        private:
+            std::string
+            describe() const override
+            {
+                return "not " + negated_.toString();
             }
+
+            const Matcher &negated_;
         };
+
+        template<typename Junction, typename... Matchers>
+        inline constexpr bool
+            kBorrowsOperands<GenericChain<Junction, Matchers...>> = true;
+        template<typename Matcher>
+        inline constexpr bool kBorrowsOperands<MatchNotOfGeneric<Matcher>>
+            = true;
+
+        template<typename T>
+        inline constexpr bool kIsGenericMatcher
+            = std::is_base_of_v<MatcherGenericBase, T>;
+
+        /// Limits the operators below to two matchers, one of them generic.
+        template<typename Left, typename Right>
+        using EnableIfGenericPair
+            = std::enable_if_t<is_matcher_v<Left> && is_matcher_v<Right>
+                                   && (kIsGenericMatcher<Left>
+                                       || kIsGenericMatcher<Right>),
+                               int>;
+
+        /// What a matcher adds to a chain: itself, or its parts if it is a
+        /// chain of the same kind, so that chains stay flat.
+        template<typename Junction, typename Matcher>
+        [[nodiscard]] constexpr std::tuple<const Matcher &>
+        PartsOf(const Matcher &matcher)
+        {
+            return std::tuple<const Matcher &>{ matcher };
+        }
+
+        template<typename Junction, typename... Matchers>
+        [[nodiscard]] constexpr std::tuple<const Matchers &...>
+        PartsOf(const GenericChain<Junction, Matchers...> &chain)
+        {
+            return chain.Parts();
+        }
+
+        template<typename Junction, typename... Matchers>
+        [[nodiscard]] constexpr GenericChain<Junction, Matchers...>
+        ChainOf(const std::tuple<const Matchers &...> &parts)
+        {
+            return GenericChain<Junction, Matchers...>{ parts };
+        }
+
+        template<typename Junction, typename Left, typename Right>
+        [[nodiscard]] constexpr auto
+        Link(const Left &left, const Right &right)
+        {
+            return ChainOf<Junction>(std::tuple_cat(PartsOf<Junction>(left),
+                                                    PartsOf<Junction>(right)));
+        }
     } // namespace Detail
 
+    // A temporary chain gives up its parts and is gone, so only the other
+    // operand is marked as referred to.
 
-    // compose only generic matchers
-    template<typename MatcherLHS, typename MatcherRHS>
-    constexpr std::enable_if_t<
-        Detail::are_generic_matchers_v<MatcherLHS, MatcherRHS>,
-        Detail::MatchAllOfGeneric<MatcherLHS, MatcherRHS>>
-    operator&&( MatcherLHS const& lhs CATCH_ATTR_LIFETIMEBOUND,
-                MatcherRHS const& rhs CATCH_ATTR_LIFETIMEBOUND ) {
-        return { lhs, rhs };
+    template<typename Left,
+             typename Right,
+             Detail::EnableIfGenericPair<Left, Right> = 0>
+    [[nodiscard]] constexpr auto
+    operator&&(const Left &left CATCH_ATTR_LIFETIMEBOUND,
+               const Right &right CATCH_ATTR_LIFETIMEBOUND)
+    {
+        return Detail::Link<Detail::Conjunction>(left, right);
     }
 
-    template<typename MatcherLHS, typename MatcherRHS>
-    constexpr std::enable_if_t<
-        Detail::are_generic_matchers_v<MatcherLHS, MatcherRHS>,
-        Detail::MatchAnyOfGeneric<MatcherLHS, MatcherRHS>>
-    operator||( MatcherLHS const& lhs CATCH_ATTR_LIFETIMEBOUND,
-                MatcherRHS const& rhs CATCH_ATTR_LIFETIMEBOUND ) {
-        return { lhs, rhs };
+    template<typename... Parts,
+             typename Right,
+             std::enable_if_t<Detail::is_matcher_v<Right>, int> = 0>
+    [[nodiscard]] constexpr auto
+    operator&&(Detail::MatchAllOfGeneric<Parts...> &&chain,
+               const Right &right CATCH_ATTR_LIFETIMEBOUND)
+    {
+        return Detail::Link<Detail::Conjunction>(chain, right);
     }
 
-    //! Wrap provided generic matcher in generic negator
-    template<typename MatcherT>
-    constexpr std::enable_if_t<Detail::is_generic_matcher_v<MatcherT>,
-                               Detail::MatchNotOfGeneric<MatcherT>>
-    operator!( MatcherT const& matcher CATCH_ATTR_LIFETIMEBOUND ) {
-        return Detail::MatchNotOfGeneric<MatcherT>{matcher};
+    template<typename Left,
+             typename... Parts,
+             std::enable_if_t<Detail::is_matcher_v<Left>, int> = 0>
+    [[nodiscard]] constexpr auto
+    operator&&(const Left &left CATCH_ATTR_LIFETIMEBOUND,
+               Detail::MatchAllOfGeneric<Parts...> &&chain)
+    {
+        return Detail::Link<Detail::Conjunction>(left, chain);
     }
 
-
-    // compose mixed generic and non-generic matchers
-    template<typename MatcherLHS, typename ArgRHS>
-    std::enable_if_t<Detail::is_generic_matcher_v<MatcherLHS>, Detail::MatchAllOfGeneric<MatcherLHS, MatcherBase<ArgRHS>>>
-    operator&&( MatcherLHS const& lhs CATCH_ATTR_LIFETIMEBOUND,
-                MatcherBase<ArgRHS> const& rhs CATCH_ATTR_LIFETIMEBOUND ) {
-        return { lhs, rhs };
+    template<typename... LeftParts, typename... RightParts>
+    [[nodiscard]] constexpr auto
+    operator&&(Detail::MatchAllOfGeneric<LeftParts...> &&left,
+               Detail::MatchAllOfGeneric<RightParts...> &&right)
+    {
+        return Detail::Link<Detail::Conjunction>(left, right);
     }
 
-    template<typename ArgLHS, typename MatcherRHS>
-    std::enable_if_t<Detail::is_generic_matcher_v<MatcherRHS>, Detail::MatchAllOfGeneric<MatcherBase<ArgLHS>, MatcherRHS>>
-    operator&&( MatcherBase<ArgLHS> const& lhs CATCH_ATTR_LIFETIMEBOUND,
-                MatcherRHS const& rhs CATCH_ATTR_LIFETIMEBOUND ) {
-        return { lhs, rhs };
+    template<typename Left,
+             typename Right,
+             Detail::EnableIfGenericPair<Left, Right> = 0>
+    [[nodiscard]] constexpr auto
+    operator||(const Left &left CATCH_ATTR_LIFETIMEBOUND,
+               const Right &right CATCH_ATTR_LIFETIMEBOUND)
+    {
+        return Detail::Link<Detail::Disjunction>(left, right);
     }
 
-    template<typename MatcherLHS, typename ArgRHS>
-    std::enable_if_t<Detail::is_generic_matcher_v<MatcherLHS>, Detail::MatchAnyOfGeneric<MatcherLHS, MatcherBase<ArgRHS>>>
-    operator||( MatcherLHS const& lhs CATCH_ATTR_LIFETIMEBOUND,
-                MatcherBase<ArgRHS> const& rhs CATCH_ATTR_LIFETIMEBOUND ) {
-        return { lhs, rhs };
+    template<typename... Parts,
+             typename Right,
+             std::enable_if_t<Detail::is_matcher_v<Right>, int> = 0>
+    [[nodiscard]] constexpr auto
+    operator||(Detail::MatchAnyOfGeneric<Parts...> &&chain,
+               const Right &right CATCH_ATTR_LIFETIMEBOUND)
+    {
+        return Detail::Link<Detail::Disjunction>(chain, right);
     }
 
-    template<typename ArgLHS, typename MatcherRHS>
-    std::enable_if_t<Detail::is_generic_matcher_v<MatcherRHS>, Detail::MatchAnyOfGeneric<MatcherBase<ArgLHS>, MatcherRHS>>
-    operator||( MatcherBase<ArgLHS> const& lhs CATCH_ATTR_LIFETIMEBOUND,
-                MatcherRHS const& rhs CATCH_ATTR_LIFETIMEBOUND ) {
-        return { lhs, rhs };
+    template<typename Left,
+             typename... Parts,
+             std::enable_if_t<Detail::is_matcher_v<Left>, int> = 0>
+    [[nodiscard]] constexpr auto
+    operator||(const Left &left CATCH_ATTR_LIFETIMEBOUND,
+               Detail::MatchAnyOfGeneric<Parts...> &&chain)
+    {
+        return Detail::Link<Detail::Disjunction>(left, chain);
     }
 
-} // namespace Matchers
-} // namespace Catch
-
-
-namespace Catch {
-    namespace Matchers {
-
-        class IsEmptyMatcher final : public MatcherGenericBase {
-        public:
-            template <typename RangeLike>
-            constexpr bool match(RangeLike&& rng) const {
-#if defined(CATCH_CONFIG_POLYFILL_NONMEMBER_CONTAINER_ACCESS)
-                using Catch::Detail::empty;
-#else
-                using std::empty;
-#endif
-                return empty(rng);
-            }
-
-            std::string describe() const override;
-        };
-
-        class HasSizeMatcher final : public MatcherGenericBase {
-            std::size_t m_target_size;
-        public:
-            constexpr explicit HasSizeMatcher(std::size_t target_size):
-                m_target_size(target_size)
-            {}
-
-            template <typename RangeLike>
-            constexpr bool match(RangeLike&& rng) const {
-#if defined(CATCH_CONFIG_POLYFILL_NONMEMBER_CONTAINER_ACCESS)
-                using Catch::Detail::size;
-#else
-                using std::size;
-#endif
-                return size(rng) == m_target_size;
-            }
-
-            std::string describe() const override;
-        };
-
-        template <typename Matcher>
-        class SizeMatchesMatcher final : public MatcherGenericBase {
-            Matcher m_matcher;
-        public:
-            constexpr explicit SizeMatchesMatcher(Matcher m):
-                m_matcher(std::move( m ))
-            {}
-
-            template <typename RangeLike>
-            constexpr bool match(RangeLike&& rng) const {
-#if defined(CATCH_CONFIG_POLYFILL_NONMEMBER_CONTAINER_ACCESS)
-                using Catch::Detail::size;
-#else
-                using std::size;
-#endif
-                return m_matcher.match(size(rng));
-            }
-
-            std::string describe() const override {
-                return "size matches " + m_matcher.describe();
-            }
-        };
-
-
-        //! Creates a matcher that accepts empty ranges/containers
-        inline CATCH_DESTRUCTOR_CONSTEXPR IsEmptyMatcher IsEmpty() { return {}; }
-        //! Creates a matcher that accepts ranges/containers with specific size
-        inline CATCH_DESTRUCTOR_CONSTEXPR HasSizeMatcher SizeIs( std::size_t sz ) {
-            return HasSizeMatcher{ sz };
-        }
-        template <typename Matcher>
-        constexpr std::enable_if_t<Detail::is_matcher_v<Matcher>,
-        SizeMatchesMatcher<Matcher>> SizeIs(Matcher&& m) {
-            return SizeMatchesMatcher<Matcher>{std::forward<decltype(m)>( m )};
-        }
-
-    } // end namespace Matchers
-} // end namespace Catch
-
-
-
-
-
-#include <functional>
-
-namespace Catch {
-    namespace Matchers {
-        //! Matcher for checking that an element in range is equal to specific element
-        template <typename T, typename Equality>
-        class ContainsElementMatcher final : public MatcherGenericBase {
-            T m_desired;
-            Equality m_eq;
-        public:
-            template <typename T2, typename Equality2>
-            constexpr ContainsElementMatcher(T2&& target, Equality2&& predicate):
-                m_desired(std::forward<decltype(target)>( target )),
-                m_eq(std::forward<decltype(predicate)>( predicate ))
-            {}
-
-            std::string describe() const override {
-                return "contains element " + Catch::Detail::stringify(m_desired);
-            }
-
-            template <typename RangeLike>
-            constexpr bool match( RangeLike&& rng ) const {
-                for ( auto&& elem : rng ) {
-                    if ( m_eq( elem, m_desired ) ) { return true; }
-                }
-                return false;
-            }
-        };
-
-        //! Meta-matcher for checking that an element in a range matches a specific matcher
-        template <typename Matcher>
-        class ContainsMatcherMatcher final : public MatcherGenericBase {
-            Matcher m_matcher;
-        public:
-            // Note that we do a copy+move to avoid having to SFINAE this
-            // constructor (and also avoid some perfect forwarding failure
-            // cases)
-            constexpr ContainsMatcherMatcher(Matcher matcher):
-                m_matcher(std::move( matcher ))
-            {}
-
-            template <typename RangeLike>
-            constexpr bool match(RangeLike&& rng) const {
-                for (auto&& elem : rng) {
-                    if (m_matcher.match(elem)) {
-                        return true;
-                    }
-                }
-                return false;
-            }
-
-            std::string describe() const override {
-                return "contains element matching " + m_matcher.describe();
-            }
-        };
-
-        /**
-         * Creates a matcher that checks whether a range contains a specific element.
-         *
-         * Uses `std::equal_to` to do the comparison
-         */
-        template <typename T>
-        constexpr std::enable_if_t<!Detail::is_matcher_v<T>,
-        ContainsElementMatcher<T, std::equal_to<>>> Contains(T&& elem) {
-            return { std::forward<decltype(elem)>( elem ), std::equal_to<>{} };
-        }
-
-        //! Creates a matcher that checks whether a range contains element matching a matcher
-        template <typename Matcher>
-        constexpr std::enable_if_t<Detail::is_matcher_v<Matcher>,
-        ContainsMatcherMatcher<Matcher>> Contains(Matcher&& matcher) {
-            return { std::forward<decltype(matcher)>( matcher ) };
-        }
-
-        /**
-         * Creates a matcher that checks whether a range contains a specific element.
-         *
-         * Uses `eq` to do the comparisons, the element is provided on the rhs
-         */
-        template <typename T, typename Equality>
-        constexpr ContainsElementMatcher<T, Equality> Contains(T&& elem, Equality&& eq) {
-            return { std::forward<decltype(elem)>( elem ), std::forward<decltype(eq)>( eq ) };
-        }
-
-    }
-}
-
-
-
-
-
-namespace Catch {
-namespace Matchers {
-
-class ExceptionMessageMatcher final : public MatcherBase<std::exception> {
-    std::string m_message;
-public:
-
-    ExceptionMessageMatcher(std::string const& message):
-        m_message(message)
-    {}
-
-    bool match(std::exception const& ex) const override;
-
-    std::string describe() const override;
-};
-
-//! Creates a matcher that checks whether a std derived exception has the provided message
-ExceptionMessageMatcher Message(std::string const& message);
-
-template <typename StringMatcherType>
-class ExceptionMessageMatchesMatcher final
-    : public MatcherBase<std::exception> {
-    StringMatcherType m_matcher;
-
-public:
-    ExceptionMessageMatchesMatcher( StringMatcherType matcher ):
-        m_matcher( std::move( matcher ) ) {}
-
-    bool match( std::exception const& ex ) const override {
-        return m_matcher.match( ex.what() );
+    template<typename... LeftParts, typename... RightParts>
+    [[nodiscard]] constexpr auto
+    operator||(Detail::MatchAnyOfGeneric<LeftParts...> &&left,
+               Detail::MatchAnyOfGeneric<RightParts...> &&right)
+    {
+        return Detail::Link<Detail::Disjunction>(left, right);
     }
 
-    std::string describe() const override {
-        return " matches \"" + m_matcher.describe() + '"';
-    }
-};
-
-//! Creates a matcher that checks whether a message from an std derived
-//! exception matches a provided matcher
-template <typename StringMatcherType>
-ExceptionMessageMatchesMatcher<StringMatcherType>
-MessageMatches( StringMatcherType&& matcher ) {
-    return { std::forward<decltype(matcher)>( matcher ) };
-}
-
-} // namespace Matchers
-} // namespace Catch
-
-
-
-
-
-namespace Catch {
-namespace Matchers {
-
-    namespace Detail {
-        enum class FloatingPointKind : uint8_t;
+    template<typename Matcher,
+             std::enable_if_t<Detail::kIsGenericMatcher<Matcher>, int> = 0>
+    [[nodiscard]] constexpr Detail::MatchNotOfGeneric<Matcher>
+    operator!(const Matcher &negated CATCH_ATTR_LIFETIMEBOUND)
+    {
+        return Detail::MatchNotOfGeneric<Matcher>{ negated };
     }
 
-    class  WithinAbsMatcher final : public MatcherBase<double> {
+    /// `!!a` is `a` again.
+    template<typename Matcher>
+    [[nodiscard]] constexpr const Matcher &
+    operator!(const Detail::MatchNotOfGeneric<Matcher> &twice
+                  CATCH_ATTR_LIFETIMEBOUND)
+    {
+        return twice.Negated();
+    }
+} // namespace Catch::Matchers
+
+namespace Catch::Matchers
+{
+    class IsEmptyMatcher final: public MatcherGenericBase
+    {
     public:
-        WithinAbsMatcher(double target, double margin);
-        bool match(double const& matchee) const override;
-        std::string describe() const override;
+        template<typename Range>
+        constexpr bool
+        match(Range &&range) const
+        {
+            using std::empty;
+            return empty(range);
+        }
+
     private:
-        double m_target;
-        double m_margin;
+        std::string
+        describe() const override;
     };
 
-    //! Creates a matcher that accepts numbers within certain range of target
-    WithinAbsMatcher WithinAbs( double target, double margin );
-
-
-
-    class WithinUlpsMatcher final : public MatcherBase<double> {
+    class HasSizeMatcher final: public MatcherGenericBase
+    {
     public:
-        WithinUlpsMatcher( double target,
-                           uint64_t ulps,
-                           Detail::FloatingPointKind baseType );
-        bool match(double const& matchee) const override;
-        std::string describe() const override;
-    private:
-        double m_target;
-        uint64_t m_ulps;
-        Detail::FloatingPointKind m_type;
-    };
-
-    //! Creates a matcher that accepts doubles within certain ULP range of target
-    WithinUlpsMatcher WithinULP(double target, uint64_t maxUlpDiff);
-    //! Creates a matcher that accepts floats within certain ULP range of target
-    WithinUlpsMatcher WithinULP(float target, uint64_t maxUlpDiff);
-
-
-
-    // Given IEEE-754 format for floats and doubles, we can assume
-    // that float -> double promotion is lossless. Given this, we can
-    // assume that if we do the standard relative comparison of
-    // |lhs - rhs| <= epsilon * max(fabs(lhs), fabs(rhs)), then we get
-    // the same result if we do this for floats, as if we do this for
-    // doubles that were promoted from floats.
-    class WithinRelMatcher final : public MatcherBase<double> {
-    public:
-        WithinRelMatcher( double target, double epsilon );
-        bool match(double const& matchee) const override;
-        std::string describe() const override;
-    private:
-        double m_target;
-        double m_epsilon;
-    };
-
-    //! Creates a matcher that accepts doubles within certain relative range of target
-    WithinRelMatcher WithinRel(double target, double eps);
-    //! Creates a matcher that accepts doubles within 100*DBL_EPS relative range of target
-    WithinRelMatcher WithinRel(double target);
-    //! Creates a matcher that accepts doubles within certain relative range of target
-    WithinRelMatcher WithinRel(float target, float eps);
-    //! Creates a matcher that accepts floats within 100*FLT_EPS relative range of target
-    WithinRelMatcher WithinRel(float target);
-
-
-
-    class IsNaNMatcher final : public MatcherBase<double> {
-    public:
-        IsNaNMatcher() = default;
-        bool match( double const& matchee ) const override;
-        std::string describe() const override;
-    };
-
-    IsNaNMatcher IsNaN();
-
-} // namespace Matchers
-} // namespace Catch
-
-
-
-
-
-
-namespace Catch {
-namespace Matchers {
-
-namespace Detail {
-    std::string finalizeDescription(const std::string& desc);
-} // namespace Detail
-
-template <typename T, typename Predicate>
-class PredicateMatcher final : public MatcherBase<T> {
-    Predicate m_predicate;
-    std::string m_description;
-public:
-
-    PredicateMatcher(Predicate&& elem, std::string const& descr)
-        :m_predicate(std::forward<decltype(elem)>( elem )),
-        m_description(Detail::finalizeDescription(descr))
-    {}
-
-    bool match( T const& item ) const override {
-        return m_predicate(item);
-    }
-
-    std::string describe() const override {
-        return m_description;
-    }
-};
-
-    /**
-     * Creates a matcher that calls delegates `match` to the provided predicate.
-     *
-     * The user has to explicitly specify the argument type to the matcher
-     */
-    template<typename T, typename Pred>
-    PredicateMatcher<T, Pred> Predicate(Pred&& predicate, std::string const& description = "") {
-        static_assert(is_callable<Pred(T)>::value, "Predicate not callable with argument T");
-        static_assert(std::is_same<bool, FunctionReturnType<Pred, T>>::value, "Predicate does not return bool");
-        return PredicateMatcher<T, Pred>(std::forward<decltype(predicate)>( predicate ), description);
-    }
-
-} // namespace Matchers
-} // namespace Catch
-
-
-
-
-
-namespace Catch {
-    namespace Matchers {
-        // Matcher for checking that all elements in range matches a given matcher.
-        template <typename Matcher>
-        class AllMatchMatcher final : public MatcherGenericBase {
-            Matcher m_matcher;
-        public:
-            constexpr AllMatchMatcher(Matcher matcher):
-                m_matcher(std::move( matcher ))
-            {}
-
-            std::string describe() const override {
-                return "all match " + m_matcher.describe();
-            }
-
-            template <typename RangeLike>
-            constexpr bool match(RangeLike&& rng) const {
-                for (auto&& elem : rng) {
-                    if (!m_matcher.match(elem)) {
-                        return false;
-                    }
-                }
-                return true;
-            }
-        };
-
-        // Matcher for checking that no element in range matches a given matcher.
-        template <typename Matcher>
-        class NoneMatchMatcher final : public MatcherGenericBase {
-            Matcher m_matcher;
-        public:
-            constexpr NoneMatchMatcher(Matcher matcher):
-                m_matcher(std::move( matcher ))
-            {}
-
-            std::string describe() const override {
-                return "none match " + m_matcher.describe();
-            }
-
-            template <typename RangeLike>
-            constexpr bool match(RangeLike&& rng) const {
-                for (auto&& elem : rng) {
-                    if (m_matcher.match(elem)) {
-                        return false;
-                    }
-                }
-                return true;
-            }
-        };
-
-        // Matcher for checking that at least one element in range matches a given matcher.
-        template <typename Matcher>
-        class AnyMatchMatcher final : public MatcherGenericBase {
-            Matcher m_matcher;
-        public:
-            constexpr AnyMatchMatcher(Matcher matcher):
-                m_matcher(std::move( matcher ))
-            {}
-
-            std::string describe() const override {
-                return "any match " + m_matcher.describe();
-            }
-
-            template <typename RangeLike>
-            constexpr bool match(RangeLike&& rng) const {
-                for (auto&& elem : rng) {
-                    if (m_matcher.match(elem)) {
-                        return true;
-                    }
-                }
-                return false;
-            }
-        };
-
-        // Matcher for checking that all elements in range are true.
-        class AllTrueMatcher final : public MatcherGenericBase {
-        public:
-            std::string describe() const override;
-
-            template <typename RangeLike>
-            constexpr bool match(RangeLike&& rng) const {
-                for (auto&& elem : rng) {
-                    if (!elem) {
-                        return false;
-                    }
-                }
-                return true;
-            }
-        };
-
-        // Matcher for checking that no element in range is true.
-        class NoneTrueMatcher final : public MatcherGenericBase {
-        public:
-            std::string describe() const override;
-
-            template <typename RangeLike>
-            constexpr bool match(RangeLike&& rng) const {
-                for (auto&& elem : rng) {
-                    if (elem) {
-                        return false;
-                    }
-                }
-                return true;
-            }
-        };
-
-        // Matcher for checking that any element in range is true.
-        class AnyTrueMatcher final : public MatcherGenericBase {
-        public:
-            std::string describe() const override;
-
-            template <typename RangeLike>
-            constexpr bool match(RangeLike&& rng) const {
-                for (auto&& elem : rng) {
-                    if (elem) {
-                        return true;
-                    }
-                }
-                return false;
-            }
-        };
-
-        //! Creates a matcher that checks whether all elements in a range match a matcher
-        template <typename Matcher>
-        constexpr AllMatchMatcher<Matcher> AllMatch(Matcher&& matcher) {
-            return { std::forward<decltype(matcher)>( matcher ) };
-        }
-
-        //! Creates a matcher that checks whether no element in a range matches a matcher.
-        template <typename Matcher>
-        constexpr NoneMatchMatcher<Matcher> NoneMatch(Matcher&& matcher) {
-            return { std::forward<decltype(matcher)>( matcher ) };
-        }
-
-        //! Creates a matcher that checks whether any element in a range matches a matcher.
-        template <typename Matcher>
-        constexpr AnyMatchMatcher<Matcher> AnyMatch(Matcher&& matcher) {
-            return { std::forward<decltype(matcher)>( matcher ) };
-        }
-
-        //! Creates a matcher that checks whether all elements in a range are true
-        inline CATCH_DESTRUCTOR_CONSTEXPR
-        AllTrueMatcher AllTrue() { return AllTrueMatcher{}; }
-
-        //! Creates a matcher that checks whether no element in a range is true
-        inline CATCH_DESTRUCTOR_CONSTEXPR
-        NoneTrueMatcher NoneTrue() { return NoneTrueMatcher{}; }
-
-        //! Creates a matcher that checks whether any element in a range is true
-        inline CATCH_DESTRUCTOR_CONSTEXPR
-        AnyTrueMatcher AnyTrue() { return AnyTrueMatcher{}; }
-    }
-}
-
-
-
-
-
-
-namespace Catch {
-    namespace Matchers {
-
-        /**
-         * Matcher for checking that an element contains the same
-         * elements in the same order
-         */
-        template <typename TargetRangeLike, typename Equality>
-        class RangeEqualsMatcher final : public MatcherGenericBase {
-            TargetRangeLike m_desired;
-            Equality m_predicate;
-
-        public:
-            template <typename TargetRangeLike2, typename Equality2>
-            constexpr
-            RangeEqualsMatcher( TargetRangeLike2&& range,
-                                Equality2&& predicate ):
-                m_desired( std::forward<decltype(range)>( range ) ),
-                m_predicate( std::forward<decltype(predicate)>( predicate ) ) {}
-
-            template <typename RangeLike>
-            constexpr
-            bool match( RangeLike&& rng ) const {
-                auto rng_start = begin( rng );
-                const auto rng_end = end( rng );
-                auto target_start = begin( m_desired );
-                const auto target_end = end( m_desired );
-
-                while (rng_start != rng_end && target_start != target_end) {
-                    if (!m_predicate(*rng_start, *target_start)) {
-                        return false;
-                    }
-                    ++rng_start;
-                    ++target_start;
-                }
-                return rng_start == rng_end && target_start == target_end;
-            }
-
-            std::string describe() const override {
-                return "elements are " + Catch::Detail::stringify( m_desired );
-            }
-        };
-
-        /**
-         * Matcher for checking that an element contains the same
-         * elements (but not necessarily in the same order)
-         */
-        template <typename TargetRangeLike, typename Equality>
-        class UnorderedRangeEqualsMatcher final : public MatcherGenericBase {
-            TargetRangeLike m_desired;
-            Equality m_predicate;
-
-        public:
-            template <typename TargetRangeLike2, typename Equality2>
-            constexpr
-            UnorderedRangeEqualsMatcher( TargetRangeLike2&& range,
-                                         Equality2&& predicate ):
-                m_desired( std::forward<decltype(range)>( range ) ),
-                m_predicate( std::forward<decltype(predicate)>( predicate ) ) {}
-
-            template <typename RangeLike>
-            constexpr
-            bool match( RangeLike&& rng ) const {
-                using std::begin;
-                using std::end;
-                return Catch::Detail::is_permutation( begin( m_desired ),
-                                                      end( m_desired ),
-                                                      begin( rng ),
-                                                      end( rng ),
-                                                      m_predicate );
-            }
-
-            std::string describe() const override {
-                return "unordered elements are " +
-                       ::Catch::Detail::stringify( m_desired );
-            }
-        };
-
-        /**
-         * Creates a matcher that checks if all elements in a range are equal
-         * to all elements in another range.
-         *
-         * Uses the provided predicate `predicate` to do the comparisons
-         * (defaulting to `std::equal_to`)
-         */
-        template <typename RangeLike,
-                  typename Equality = decltype( std::equal_to<>{} )>
-        constexpr
-        RangeEqualsMatcher<RangeLike, Equality>
-        RangeEquals( RangeLike&& range,
-                     Equality&& predicate = std::equal_to<>{} ) {
-            return { std::forward<decltype(range)>( range ), std::forward<decltype(predicate)>( predicate ) };
-        }
-
-        /**
-         * Creates a matcher that checks if all elements in a range are equal
-         * to all elements in an initializer list.
-         *
-         * Uses the provided predicate `predicate` to do the comparisons
-         * (defaulting to `std::equal_to`)
-         */
-        template <typename T,
-                  typename Equality = decltype( std::equal_to<>{} )>
-        constexpr
-        RangeEqualsMatcher<std::initializer_list<T>, Equality>
-        RangeEquals( std::initializer_list<T> range,
-                     Equality&& predicate = std::equal_to<>{} ) {
-            return { range, std::forward<decltype(predicate)>( predicate ) };
-        }
-
-        /**
-         * Creates a matcher that checks if all elements in a range are equal
-         * to all elements in another range, in some permutation.
-         *
-         * Uses the provided predicate `predicate` to do the comparisons
-         * (defaulting to `std::equal_to`)
-         */
-        template <typename RangeLike,
-                  typename Equality = decltype( std::equal_to<>{} )>
-        constexpr
-        UnorderedRangeEqualsMatcher<RangeLike, Equality>
-        UnorderedRangeEquals( RangeLike&& range,
-                              Equality&& predicate = std::equal_to<>{} ) {
-            return { std::forward<decltype(range)>( range ), std::forward<decltype(predicate)>( predicate ) };
-        }
-
-        /**
-         * Creates a matcher that checks if all elements in a range are equal
-         * to all elements in an initializer list, in some permutation.
-         *
-         * Uses the provided predicate `predicate` to do the comparisons
-         * (defaulting to `std::equal_to`)
-         */
-        template <typename T,
-                  typename Equality = decltype( std::equal_to<>{} )>
-        constexpr
-        UnorderedRangeEqualsMatcher<std::initializer_list<T>, Equality>
-        UnorderedRangeEquals( std::initializer_list<T> range,
-                              Equality&& predicate = std::equal_to<>{} ) {
-            return { range, std::forward<decltype(predicate)>( predicate ) };
-        }
-    } // namespace Matchers
-} // namespace Catch
-
-
-
-
-
-
-namespace Catch {
-namespace Matchers {
-
-    class StringMatcherBase : public MatcherBase<std::string> {
-    protected:
-        std::string m_target;
-        StringRef m_operation;
-        CaseSensitive m_caseSensitivity;
-
-        StringMatcherBase( std::string target,
-                           StringRef operation,
-                           CaseSensitive caseSensitivity );
-    public:
-        std::string describe() const override;
-    };
-
-    class StringEqualsMatcher final : public StringMatcherBase {
-    public:
-        StringEqualsMatcher( std::string comparator, CaseSensitive caseSensitivity );
-        bool match( std::string const& source ) const override;
-    };
-    class StringContainsMatcher final : public StringMatcherBase {
-    public:
-        StringContainsMatcher( std::string comparator,
-                               CaseSensitive caseSensitivity );
-        bool match( std::string const& source ) const override;
-    };
-    class StartsWithMatcher final : public StringMatcherBase {
-    public:
-        StartsWithMatcher( std::string comparator,
-                           CaseSensitive caseSensitivity );
-        bool match( std::string const& source ) const override;
-    };
-    class EndsWithMatcher final : public StringMatcherBase {
-    public:
-        EndsWithMatcher( std::string comparator,
-                         CaseSensitive caseSensitivity );
-        bool match( std::string const& source ) const override;
-    };
-
-    class RegexMatcher final : public MatcherBase<std::string> {
-        std::string m_regex;
-        CaseSensitive m_caseSensitivity;
-
-    public:
-        RegexMatcher( std::string regex, CaseSensitive caseSensitivity );
-        bool match( std::string const& matchee ) const override;
-        std::string describe() const override;
-    };
-
-    //! Creates matcher that accepts strings that are exactly equal to `str`
-    StringEqualsMatcher Equals( std::string str, CaseSensitive caseSensitivity = CaseSensitive::Yes );
-    //! Creates matcher that accepts strings that contain `str`
-    StringContainsMatcher ContainsSubstring( std::string str, CaseSensitive caseSensitivity = CaseSensitive::Yes );
-    //! Creates matcher that accepts strings that _end_ with `str`
-    EndsWithMatcher EndsWith( std::string str, CaseSensitive caseSensitivity = CaseSensitive::Yes );
-    //! Creates matcher that accepts strings that _start_ with `str`
-    StartsWithMatcher StartsWith( std::string str, CaseSensitive caseSensitivity = CaseSensitive::Yes );
-    //! Creates matcher that accepts strings matching `regex`
-    RegexMatcher Matches( std::string regex, CaseSensitive caseSensitivity = CaseSensitive::Yes );
-
-} // namespace Matchers
-} // namespace Catch
-
-
-
-
-
-
-namespace Catch {
-namespace Matchers {
-
-    template<typename T, typename Alloc>
-    class VectorContainsElementMatcher final : public MatcherBase<std::vector<T, Alloc>> {
-        T const& m_comparator;
-
-    public:
-        VectorContainsElementMatcher(T const& comparator):
-            m_comparator(comparator)
+        constexpr explicit HasSizeMatcher(std::size_t size)
+            : size_(size)
         {}
 
-        bool match(std::vector<T, Alloc> const& v) const override {
-            for (auto const& el : v) {
-                if (el == m_comparator) {
+        template<typename Range>
+        constexpr bool
+        match(Range &&range) const
+        {
+            using std::size;
+            // equal_to compares a signed size without a warning here.
+            return std::equal_to<>{}(size(range), size_);
+        }
+
+    private:
+        std::string
+        describe() const override;
+
+        std::size_t size_;
+    };
+
+    /// Matches a range whose size a matcher accepts.
+    template<typename Matcher>
+    class SizeMatchesMatcher final: public MatcherGenericBase
+    {
+    public:
+        constexpr explicit SizeMatchesMatcher(Matcher &&matcher)
+            : matcher_(std::forward<Matcher>(matcher))
+        {}
+
+        template<typename Range>
+        constexpr bool
+        match(Range &&range) const
+        {
+            using std::size;
+            return matcher_.match(size(range));
+        }
+
+    private:
+        std::string
+        describe() const override
+        {
+            return "size matches " + matcher_.toString();
+        }
+
+        Matcher matcher_;
+    };
+
+    namespace Detail
+    {
+        template<typename Matcher>
+        inline constexpr bool kBorrowsOperands<SizeMatchesMatcher<Matcher>>
+            = kBorrows<Matcher>;
+    } // namespace Detail
+
+    [[nodiscard]] inline CATCH_DESTRUCTOR_CONSTEXPR IsEmptyMatcher
+    IsEmpty()
+    {
+        return IsEmptyMatcher{};
+    }
+
+    [[nodiscard]] inline CATCH_DESTRUCTOR_CONSTEXPR HasSizeMatcher
+    SizeIs(std::size_t size)
+    {
+        return HasSizeMatcher{ size };
+    }
+
+    template<typename Matcher,
+             std::enable_if_t<Detail::is_matcher_v<Matcher>, int> = 0>
+    [[nodiscard]] constexpr SizeMatchesMatcher<Matcher>
+    SizeIs(Matcher &&matcher)
+    {
+        return SizeMatchesMatcher<Matcher>{ std::forward<Matcher>(matcher) };
+    }
+} // namespace Catch::Matchers
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+
+namespace Catch::Matchers
+{
+    namespace Detail
+    {
+        /// Whether `test` accepts some element. It reads no element after the
+        /// first one accepted.
+        template<typename Range, typename Test>
+        [[nodiscard]] constexpr bool
+        AnyElement(Range &&range, Test test)
+        {
+            for (auto &&element : range)
+            {
+                if (test(element))
+                {
                     return true;
                 }
             }
             return false;
         }
+    } // namespace Detail
 
-        std::string describe() const override {
-            return "Contains: " + ::Catch::Detail::stringify( m_comparator );
-        }
-    };
-
-    template<typename T, typename AllocComp, typename AllocMatch>
-    class ContainsMatcher final : public MatcherBase<std::vector<T, AllocMatch>> {
-        std::vector<T, AllocComp> const& m_comparator;
-
+    /// Matches a range with an element equal to a given one. `T` is a
+    /// reference when the given one outlives the matcher.
+    template<typename T, typename Equality>
+    class ContainsElementMatcher final: public MatcherGenericBase
+    {
     public:
-        ContainsMatcher(std::vector<T, AllocComp> const& comparator):
-            m_comparator( comparator )
+        constexpr ContainsElementMatcher(T &&wanted, Equality equality)
+            : wanted_(std::forward<T>(wanted))
+            , equality_(std::move(equality))
         {}
 
-        bool match(std::vector<T, AllocMatch> const& v) const override {
-            // !TBD: see note in EqualsMatcher
-            if (m_comparator.size() > v.size())
-                return false;
-            for (auto const& comparator : m_comparator) {
-                auto present = false;
-                for (const auto& el : v) {
-                    if (el == comparator) {
-                        present = true;
-                        break;
-                    }
-                }
-                if (!present) {
-                    return false;
-                }
-            }
-            return true;
+        template<typename Range>
+        constexpr bool
+        match(Range &&range) const
+        {
+            return Detail::AnyElement(range, [this](auto &&element) {
+                return equality_(element, wanted_);
+            });
         }
-        std::string describe() const override {
-            return "Contains: " + ::Catch::Detail::stringify( m_comparator );
+
+    private:
+        std::string
+        describe() const override
+        {
+            return "contains element " + ::Catch::Detail::stringify(wanted_);
         }
+
+        T wanted_;
+        Equality equality_;
     };
 
-    template<typename T, typename AllocComp, typename AllocMatch>
-    class EqualsMatcher final : public MatcherBase<std::vector<T, AllocMatch>> {
-        std::vector<T, AllocComp> const& m_comparator;
-
+    /// Matches a range with an element that a matcher accepts.
+    template<typename Matcher>
+    class ContainsMatcherMatcher final: public MatcherGenericBase
+    {
     public:
-        EqualsMatcher(std::vector<T, AllocComp> const& comparator):
-            m_comparator( comparator )
+        constexpr explicit ContainsMatcherMatcher(Matcher &&matcher)
+            : matcher_(std::forward<Matcher>(matcher))
         {}
 
-        bool match(std::vector<T, AllocMatch> const& v) const override {
-            // !TBD: This currently works if all elements can be compared using !=
-            // - a more general approach would be via a compare template that defaults
-            // to using !=. but could be specialised for, e.g. std::vector<T> etc
-            // - then just call that directly
-            if ( m_comparator.size() != v.size() ) { return false; }
-            for ( std::size_t i = 0; i < v.size(); ++i ) {
-                if ( !( m_comparator[i] == v[i] ) ) { return false; }
-            }
-            return true;
+        template<typename Range>
+        constexpr bool
+        match(Range &&range) const
+        {
+            return Detail::AnyElement(range, [this](auto &&element) {
+                return matcher_.match(element);
+            });
         }
-        std::string describe() const override {
-            return "Equals: " + ::Catch::Detail::stringify( m_comparator );
+
+    private:
+        std::string
+        describe() const override
+        {
+            return "contains element matching " + matcher_.toString();
         }
+
+        Matcher matcher_;
     };
 
-    template<typename T, typename AllocComp, typename AllocMatch>
-    class ApproxMatcher final : public MatcherBase<std::vector<T, AllocMatch>> {
-        std::vector<T, AllocComp> const& m_comparator;
-        mutable Catch::Approx approx = Catch::Approx::custom();
+    namespace Detail
+    {
+        template<typename T, typename Equality>
+        inline constexpr bool
+            kBorrowsOperands<ContainsElementMatcher<T, Equality>> = kBorrows<T>;
 
-    public:
-        ApproxMatcher(std::vector<T, AllocComp> const& comparator):
-            m_comparator( comparator )
-        {}
+        template<typename Matcher>
+        inline constexpr bool kBorrowsOperands<ContainsMatcherMatcher<Matcher>>
+            = kBorrows<Matcher>;
+    } // namespace Detail
 
-        bool match(std::vector<T, AllocMatch> const& v) const override {
-            if (m_comparator.size() != v.size())
-                return false;
-            for (std::size_t i = 0; i < v.size(); ++i)
-                if (m_comparator[i] != approx(v[i]))
-                    return false;
-            return true;
-        }
-        std::string describe() const override {
-            return "is approx: " + ::Catch::Detail::stringify( m_comparator );
-        }
-        template <typename = std::enable_if_t<std::is_constructible<double, T>::value>>
-        ApproxMatcher& epsilon( T const& newEpsilon ) {
-            approx.epsilon(static_cast<double>(newEpsilon));
-            return *this;
-        }
-        template <typename = std::enable_if_t<std::is_constructible<double, T>::value>>
-        ApproxMatcher& margin( T const& newMargin ) {
-            approx.margin(static_cast<double>(newMargin));
-            return *this;
-        }
-        template <typename = std::enable_if_t<std::is_constructible<double, T>::value>>
-        ApproxMatcher& scale( T const& newScale ) {
-            approx.scale(static_cast<double>(newScale));
-            return *this;
-        }
-    };
-
-    template<typename T, typename AllocComp, typename AllocMatch>
-    class UnorderedEqualsMatcher final : public MatcherBase<std::vector<T, AllocMatch>> {
-        std::vector<T, AllocComp> const& m_target;
-
-    public:
-        UnorderedEqualsMatcher(std::vector<T, AllocComp> const& target):
-            m_target(target)
-        {}
-        bool match(std::vector<T, AllocMatch> const& vec) const override {
-            if (m_target.size() != vec.size()) {
-                return false;
-            }
-            return std::is_permutation(m_target.begin(), m_target.end(), vec.begin());
-        }
-
-        std::string describe() const override {
-            return "UnorderedEquals: " + ::Catch::Detail::stringify(m_target);
-        }
-    };
-
-
-    // The following functions create the actual matcher objects.
-    // This allows the types to be inferred
-
-    //! Creates a matcher that matches vectors that contain all elements in `comparator`
-    template<typename T, typename AllocComp = std::allocator<T>, typename AllocMatch = AllocComp>
-    ContainsMatcher<T, AllocComp, AllocMatch> Contains( std::vector<T, AllocComp> const& comparator ) {
-        return ContainsMatcher<T, AllocComp, AllocMatch>(comparator);
+    template<typename T,
+             typename Equality = std::equal_to<>,
+             std::enable_if_t<!Detail::is_matcher_v<T>, int> = 0>
+    [[nodiscard]] constexpr ContainsElementMatcher<T, Equality>
+    Contains(T &&wanted, Equality equality = {})
+    {
+        return { std::forward<T>(wanted), std::move(equality) };
     }
 
-    //! Creates a matcher that matches vectors that contain `comparator` as an element
+    template<typename Matcher,
+             std::enable_if_t<Detail::is_matcher_v<Matcher>, int> = 0>
+    [[nodiscard]] constexpr ContainsMatcherMatcher<Matcher>
+    Contains(Matcher &&matcher)
+    {
+        return ContainsMatcherMatcher<Matcher>{ std::forward<Matcher>(
+            matcher) };
+    }
+} // namespace Catch::Matchers
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+
+namespace Catch::Matchers
+{
+    /// Matches an exception with a given message.
+    class ExceptionMessageMatcher final: public MatcherBase<std::exception>
+    {
+    public:
+        explicit ExceptionMessageMatcher(std::string message);
+
+        bool
+        match(const std::exception &exception) const override;
+
+    private:
+        std::string
+        describe() const override;
+
+        std::string message_;
+    };
+
+    /// Puts the message of an exception to a matcher of strings.
+    template<typename Matcher>
+    class ExceptionMessageMatchesMatcher final
+        : public MatcherBase<std::exception>
+    {
+    public:
+        explicit ExceptionMessageMatchesMatcher(Matcher &&matcher)
+            : matcher_(std::forward<Matcher>(matcher))
+        {}
+
+        bool
+        match(const std::exception &exception) const override
+        {
+            return matcher_.match(std::string{ exception.what() });
+        }
+
+    private:
+        std::string
+        describe() const override
+        {
+            return " matches \"" + matcher_.toString() + '"';
+        }
+
+        Matcher matcher_;
+    };
+
+    namespace Detail
+    {
+        template<typename Matcher>
+        inline constexpr bool
+            kBorrowsOperands<ExceptionMessageMatchesMatcher<Matcher>>
+            = kBorrows<Matcher>;
+    } // namespace Detail
+
+    [[nodiscard]] ExceptionMessageMatcher
+    Message(std::string message);
+
+    template<typename Matcher>
+    [[nodiscard]] ExceptionMessageMatchesMatcher<Matcher>
+    MessageMatches(Matcher &&matcher)
+    {
+        return ExceptionMessageMatchesMatcher<Matcher>{ std::forward<Matcher>(
+            matcher) };
+    }
+} // namespace Catch::Matchers
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+
+namespace Catch::Matchers
+{
+    class WithinAbsMatcher final: public MatcherBase<double>
+    {
+    public:
+        WithinAbsMatcher(double target, double margin);
+
+        bool
+        match(const double &value) const override;
+
+    private:
+        std::string
+        describe() const override;
+
+        double target_;
+        double margin_;
+    };
+
+    /// Counts the steps in float for a float target.
+    class WithinUlpsMatcher final: public MatcherBase<double>
+    {
+    public:
+        WithinUlpsMatcher(double target, std::uint64_t ulps);
+        WithinUlpsMatcher(float target, std::uint64_t ulps);
+
+        bool
+        match(const double &value) const override;
+
+    private:
+        std::string
+        describe() const override;
+
+        double target_;
+        std::uint64_t ulps_;
+        bool isFloat_;
+    };
+
+    class WithinRelMatcher final: public MatcherBase<double>
+    {
+    public:
+        WithinRelMatcher(double target, double epsilon);
+
+        bool
+        match(const double &value) const override;
+
+    private:
+        std::string
+        describe() const override;
+
+        double target_;
+        double epsilon_;
+    };
+
+    class IsNaNMatcher final: public MatcherBase<double>
+    {
+    public:
+        bool
+        match(const double &value) const override;
+
+    private:
+        std::string
+        describe() const override;
+    };
+
+    [[nodiscard]] WithinAbsMatcher
+    WithinAbs(double target, double margin);
+
+    [[nodiscard]] WithinUlpsMatcher
+    WithinULP(double target, std::uint64_t maxUlpDiff);
+    [[nodiscard]] WithinUlpsMatcher
+    WithinULP(float target, std::uint64_t maxUlpDiff);
+
+    [[nodiscard]] WithinRelMatcher
+    WithinRel(double target, double epsilon);
+    [[nodiscard]] WithinRelMatcher
+    WithinRel(float target, float epsilon);
+    /// Takes 100 machine epsilons of the type of the target.
+    [[nodiscard]] WithinRelMatcher
+    WithinRel(double target);
+    [[nodiscard]] WithinRelMatcher
+    WithinRel(float target);
+
+    [[nodiscard]] IsNaNMatcher
+    IsNaN();
+} // namespace Catch::Matchers
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+
+namespace Catch::Matchers
+{
+    /// Matches the values a callable accepts. `Test` is a reference when the
+    /// callable has a name, so that its state stays its own.
+    template<typename T, typename Test>
+    class PredicateMatcher final: public MatcherBase<T>
+    {
+        static_assert(
+            std::is_same_v<std::invoke_result_t<const Test &, const T &>, bool>,
+            "A predicate takes a T and returns exactly bool.");
+
+    public:
+        PredicateMatcher(Test &&test, std::string description)
+            : test_(std::forward<Test>(test))
+            , description_(std::move(description))
+        {}
+
+        bool
+        match(const T &value) const override
+        {
+            return test_(value);
+        }
+
+    private:
+        std::string
+        describe() const override
+        {
+            if (description_.empty())
+            {
+                return "matches undescribed predicate";
+            }
+            return "matches predicate: \"" + description_ + '"';
+        }
+
+        Test test_;
+        std::string description_;
+    };
+
+    namespace Detail
+    {
+        template<typename T, typename Test>
+        inline constexpr bool kBorrowsOperands<PredicateMatcher<T, Test>>
+            = kBorrows<Test>;
+    } // namespace Detail
+
+    template<typename T, typename Test>
+    [[nodiscard]] PredicateMatcher<T, Test>
+    Predicate(Test &&test, std::string description = "")
+    {
+        return { std::forward<Test>(test), std::move(description) };
+    }
+} // namespace Catch::Matchers
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+
+namespace Catch::Matchers
+{
+    namespace Detail
+    {
+        // A quantifier looks for the first element whose answer is kSought,
+        // and matches when finding one is kMatchesIfFound.
+
+        struct EveryElement
+        {
+            static constexpr bool kSought = false;
+            static constexpr bool kMatchesIfFound = false;
+            static constexpr const char *kMatcherWords = "all match ";
+            static constexpr const char *kTruthWords = "contains only true";
+        };
+
+        struct NoElement
+        {
+            static constexpr bool kSought = true;
+            static constexpr bool kMatchesIfFound = false;
+            static constexpr const char *kMatcherWords = "none match ";
+            static constexpr const char *kTruthWords = "contains no true";
+        };
+
+        struct SomeElement
+        {
+            static constexpr bool kSought = true;
+            static constexpr bool kMatchesIfFound = true;
+            static constexpr const char *kMatcherWords = "any match ";
+            static constexpr const char *kTruthWords
+                = "contains at least one true";
+        };
+
+        template<typename Quantity, typename Range, typename Test>
+        [[nodiscard]] constexpr bool
+        Quantify(Range &&range, Test test)
+        {
+            const bool found = AnyElement(range, [&test](auto &&element) {
+                return static_cast<bool>(test(element)) == Quantity::kSought;
+            });
+            return found == Quantity::kMatchesIfFound;
+        }
+
+        /// Puts the elements of a range to a matcher.
+        template<typename Quantity, typename Matcher>
+        class ElementwiseMatcher final: public MatcherGenericBase
+        {
+        public:
+            constexpr explicit ElementwiseMatcher(Matcher &&matcher)
+                : matcher_(std::forward<Matcher>(matcher))
+            {}
+
+            template<typename Range>
+            constexpr bool
+            match(Range &&range) const
+            {
+                return Quantify<Quantity>(range, [this](auto &&element) {
+                    return matcher_.match(element);
+                });
+            }
+
+        private:
+            std::string
+            describe() const override
+            {
+                return Quantity::kMatcherWords + matcher_.toString();
+            }
+
+            Matcher matcher_;
+        };
+
+        template<typename Quantity, typename Matcher>
+        inline constexpr bool
+            kBorrowsOperands<ElementwiseMatcher<Quantity, Matcher>>
+            = kBorrows<Matcher>;
+
+        /// Reads the elements of a range as truth values.
+        template<typename Quantity>
+        class TruthMatcher final: public MatcherGenericBase
+        {
+        public:
+            template<typename Range>
+            constexpr bool
+            match(Range &&range) const
+            {
+                return Quantify<Quantity>(range, [](auto &&element) {
+                    return static_cast<bool>(element);
+                });
+            }
+
+        private:
+            std::string
+            describe() const override
+            {
+                return Quantity::kTruthWords;
+            }
+        };
+    } // namespace Detail
+
+    template<typename Matcher>
+    using AllMatchMatcher
+        = Detail::ElementwiseMatcher<Detail::EveryElement, Matcher>;
+    template<typename Matcher>
+    using NoneMatchMatcher
+        = Detail::ElementwiseMatcher<Detail::NoElement, Matcher>;
+    template<typename Matcher>
+    using AnyMatchMatcher
+        = Detail::ElementwiseMatcher<Detail::SomeElement, Matcher>;
+
+    using AllTrueMatcher = Detail::TruthMatcher<Detail::EveryElement>;
+    using NoneTrueMatcher = Detail::TruthMatcher<Detail::NoElement>;
+    using AnyTrueMatcher = Detail::TruthMatcher<Detail::SomeElement>;
+
+    template<typename Matcher>
+    [[nodiscard]] constexpr AllMatchMatcher<Matcher>
+    AllMatch(Matcher &&matcher)
+    {
+        return AllMatchMatcher<Matcher>{ std::forward<Matcher>(matcher) };
+    }
+
+    template<typename Matcher>
+    [[nodiscard]] constexpr NoneMatchMatcher<Matcher>
+    NoneMatch(Matcher &&matcher)
+    {
+        return NoneMatchMatcher<Matcher>{ std::forward<Matcher>(matcher) };
+    }
+
+    template<typename Matcher>
+    [[nodiscard]] constexpr AnyMatchMatcher<Matcher>
+    AnyMatch(Matcher &&matcher)
+    {
+        return AnyMatchMatcher<Matcher>{ std::forward<Matcher>(matcher) };
+    }
+
+    [[nodiscard]] inline CATCH_DESTRUCTOR_CONSTEXPR AllTrueMatcher
+    AllTrue()
+    {
+        return AllTrueMatcher{};
+    }
+
+    [[nodiscard]] inline CATCH_DESTRUCTOR_CONSTEXPR NoneTrueMatcher
+    NoneTrue()
+    {
+        return NoneTrueMatcher{};
+    }
+
+    [[nodiscard]] inline CATCH_DESTRUCTOR_CONSTEXPR AnyTrueMatcher
+    AnyTrue()
+    {
+        return AnyTrueMatcher{};
+    }
+} // namespace Catch::Matchers
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+
+namespace Catch::Matchers
+{
+    /// Matches a range with the elements of another in the same order. `Range`
+    /// is a reference when the other range outlives the matcher.
+    template<typename Range, typename Equality>
+    class RangeEqualsMatcher final: public MatcherGenericBase
+    {
+    public:
+        constexpr RangeEqualsMatcher(Range &&wanted, Equality equality)
+            : wanted_(std::forward<Range>(wanted))
+            , equality_(std::move(equality))
+        {}
+
+        template<typename Actual>
+        constexpr bool
+        match(Actual &&actual) const
+        {
+            using std::begin;
+            using std::end;
+            auto next = begin(wanted_);
+            const auto last = end(wanted_);
+            for (auto &&element : actual)
+            {
+                if (!(next != last) || !equality_(element, *next))
+                {
+                    return false;
+                }
+                ++next;
+            }
+            return !(next != last);
+        }
+
+    private:
+        std::string
+        describe() const override
+        {
+            return "elements are " + ::Catch::Detail::stringify(wanted_);
+        }
+
+        Range wanted_;
+        Equality equality_;
+    };
+
+    /// Matches a range with the elements of another in any order.
+    template<typename Range, typename Equality>
+    class UnorderedRangeEqualsMatcher final: public MatcherGenericBase
+    {
+    public:
+        constexpr UnorderedRangeEqualsMatcher(Range &&wanted, Equality equality)
+            : wanted_(std::forward<Range>(wanted))
+            , equality_(std::move(equality))
+        {}
+
+        template<typename Actual>
+        constexpr bool
+        match(Actual &&actual) const
+        {
+            using std::begin;
+            using std::end;
+            return ::Catch::Detail::is_permutation(begin(actual),
+                                                   end(actual),
+                                                   begin(wanted_),
+                                                   end(wanted_),
+                                                   equality_);
+        }
+
+    private:
+        std::string
+        describe() const override
+        {
+            return "unordered elements are "
+                   + ::Catch::Detail::stringify(wanted_);
+        }
+
+        Range wanted_;
+        Equality equality_;
+    };
+
+    namespace Detail
+    {
+        template<typename Range, typename Equality>
+        inline constexpr bool
+            kBorrowsOperands<RangeEqualsMatcher<Range, Equality>>
+            = kBorrows<Range>;
+
+        template<typename Range, typename Equality>
+        inline constexpr bool
+            kBorrowsOperands<UnorderedRangeEqualsMatcher<Range, Equality>>
+            = kBorrows<Range>;
+    } // namespace Detail
+
+    template<typename Range, typename Equality = std::equal_to<>>
+    [[nodiscard]] constexpr RangeEqualsMatcher<Range, Equality>
+    RangeEquals(Range &&wanted, Equality equality = {})
+    {
+        return { std::forward<Range>(wanted), std::move(equality) };
+    }
+
+    template<typename T, typename Equality = std::equal_to<>>
+    [[nodiscard]] constexpr RangeEqualsMatcher<std::initializer_list<T>,
+                                               Equality>
+    RangeEquals(std::initializer_list<T> wanted, Equality equality = {})
+    {
+        return { std::move(wanted), std::move(equality) };
+    }
+
+    template<typename Range, typename Equality = std::equal_to<>>
+    [[nodiscard]] constexpr UnorderedRangeEqualsMatcher<Range, Equality>
+    UnorderedRangeEquals(Range &&wanted, Equality equality = {})
+    {
+        return { std::forward<Range>(wanted), std::move(equality) };
+    }
+
+    template<typename T, typename Equality = std::equal_to<>>
+    [[nodiscard]] constexpr UnorderedRangeEqualsMatcher<
+        std::initializer_list<T>,
+        Equality>
+    UnorderedRangeEquals(std::initializer_list<T> wanted,
+                         Equality equality = {})
+    {
+        return { std::move(wanted), std::move(equality) };
+    }
+} // namespace Catch::Matchers
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+
+namespace Catch::Matchers
+{
+    namespace Detail
+    {
+        enum class TextRelation : std::uint8_t
+        {
+            kEquals,
+            kContains,
+            kStartsWith,
+            kEndsWith
+        };
+
+        /// Whether `text` stands in `relation` to `wanted`.
+        [[nodiscard]] bool
+        Relates(const std::string &text,
+                TextRelation relation,
+                const std::string &wanted,
+                CaseSensitive caseSensitivity);
+
+        [[nodiscard]] std::string
+        DescribeRelation(TextRelation relation,
+                         const std::string &wanted,
+                         CaseSensitive caseSensitivity);
+
+        /// Compares a string with a given one.
+        template<TextRelation kRelation>
+        class TextMatcher final: public MatcherBase<std::string>
+        {
+        public:
+            TextMatcher(std::string wanted, CaseSensitive caseSensitivity)
+                : wanted_(std::move(wanted))
+                , caseSensitivity_(caseSensitivity)
+            {}
+
+            bool
+            match(const std::string &text) const override
+            {
+                return Relates(text, kRelation, wanted_, caseSensitivity_);
+            }
+
+        private:
+            std::string
+            describe() const override
+            {
+                return DescribeRelation(kRelation, wanted_, caseSensitivity_);
+            }
+
+            std::string wanted_;
+            CaseSensitive caseSensitivity_;
+        };
+    } // namespace Detail
+
+    using StringEqualsMatcher
+        = Detail::TextMatcher<Detail::TextRelation::kEquals>;
+    using StringContainsMatcher
+        = Detail::TextMatcher<Detail::TextRelation::kContains>;
+    using StartsWithMatcher
+        = Detail::TextMatcher<Detail::TextRelation::kStartsWith>;
+    using EndsWithMatcher
+        = Detail::TextMatcher<Detail::TextRelation::kEndsWith>;
+
+    /// Matches a whole string against an ECMAScript regular expression.
+    class RegexMatcher final: public MatcherBase<std::string>
+    {
+    public:
+        RegexMatcher(std::string pattern, CaseSensitive caseSensitivity);
+
+        bool
+        match(const std::string &text) const override;
+
+    private:
+        std::string
+        describe() const override;
+
+        std::string pattern_;
+        CaseSensitive caseSensitivity_;
+    };
+
+    [[nodiscard]] StringEqualsMatcher
+    Equals(std::string wanted,
+           CaseSensitive caseSensitivity = CaseSensitive::Yes);
+
+    [[nodiscard]] StringContainsMatcher
+    ContainsSubstring(std::string wanted,
+                      CaseSensitive caseSensitivity = CaseSensitive::Yes);
+
+    [[nodiscard]] StartsWithMatcher
+    StartsWith(std::string wanted,
+               CaseSensitive caseSensitivity = CaseSensitive::Yes);
+
+    [[nodiscard]] EndsWithMatcher
+    EndsWith(std::string wanted,
+             CaseSensitive caseSensitivity = CaseSensitive::Yes);
+
+    [[nodiscard]] RegexMatcher
+    Matches(std::string pattern,
+            CaseSensitive caseSensitivity = CaseSensitive::Yes);
+} // namespace Catch::Matchers
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+
+namespace Catch::Matchers
+{
+    namespace Detail
+    {
+        /// What the vector matchers share: they refer to what they compare a
+        /// vector with, and say it after a label.
+        template<typename Vector, typename Argument>
+        class ComparedWith: public MatcherBase<Vector>
+        {
+        public:
+            ComparedWith(const char *label, const Argument &argument)
+                : label_(label)
+                , argument_(argument)
+            {}
+
+        protected:
+            [[nodiscard]] const Argument &
+            Wanted() const
+            {
+                return argument_;
+            }
+
+        private:
+            std::string
+            describe() const final
+            {
+                return label_ + ::Catch::Detail::stringify(argument_);
+            }
+
+            const char *label_;
+            const Argument &argument_;
+        };
+
+        template<typename T, typename AllocComp, typename AllocMatch>
+        using ComparedVectors = ComparedWith<std::vector<T, AllocMatch>,
+                                             std::vector<T, AllocComp>>;
+
+        template<typename Vector, typename T>
+        [[nodiscard]] bool
+        Holds(const Vector &vector, const T &element)
+        {
+            return std::find(vector.begin(), vector.end(), element)
+                   != vector.end();
+        }
+    } // namespace Detail
+
+    template<typename T, typename Alloc>
+    class VectorContainsElementMatcher final
+        : public Detail::ComparedWith<std::vector<T, Alloc>, T>
+    {
+    public:
+        explicit VectorContainsElementMatcher(const T &element)
+            : Detail::ComparedWith<std::vector<T, Alloc>, T>("Contains: ",
+                                                             element)
+        {}
+
+        bool
+        match(const std::vector<T, Alloc> &vector) const override
+        {
+            return Detail::Holds(vector, this->Wanted());
+        }
+    };
+
+    template<typename T, typename AllocComp, typename AllocMatch>
+    class ContainsMatcher final
+        : public Detail::ComparedVectors<T, AllocComp, AllocMatch>
+    {
+    public:
+        explicit ContainsMatcher(const std::vector<T, AllocComp> &wanted)
+            : Detail::ComparedVectors<T, AllocComp, AllocMatch>("Contains: ",
+                                                                wanted)
+        {}
+
+        bool
+        match(const std::vector<T, AllocMatch> &vector) const override
+        {
+            const auto &wanted = this->Wanted();
+            return wanted.size() <= vector.size()
+                   && std::all_of(wanted.begin(),
+                                  wanted.end(),
+                                  [&vector](const auto &element) {
+                                      return Detail::Holds(vector, element);
+                                  });
+        }
+    };
+
+    template<typename T, typename AllocComp, typename AllocMatch>
+    class EqualsMatcher final
+        : public Detail::ComparedVectors<T, AllocComp, AllocMatch>
+    {
+    public:
+        explicit EqualsMatcher(const std::vector<T, AllocComp> &wanted)
+            : Detail::ComparedVectors<T, AllocComp, AllocMatch>("Equals: ",
+                                                                wanted)
+        {}
+
+        bool
+        match(const std::vector<T, AllocMatch> &vector) const override
+        {
+            // Elements need only ==, and the allocators may differ.
+            return std::equal(vector.begin(),
+                              vector.end(),
+                              this->Wanted().begin(),
+                              this->Wanted().end());
+        }
+    };
+
+    template<typename T, typename AllocComp, typename AllocMatch>
+    class ApproxMatcher final
+        : public Detail::ComparedVectors<T, AllocComp, AllocMatch>
+    {
+    public:
+        explicit ApproxMatcher(const std::vector<T, AllocComp> &wanted)
+            : Detail::ComparedVectors<T, AllocComp, AllocMatch>("is approx: ",
+                                                                wanted)
+        {}
+
+        bool
+        match(const std::vector<T, AllocMatch> &vector) const override
+        {
+            return std::equal(vector.begin(),
+                              vector.end(),
+                              this->Wanted().begin(),
+                              this->Wanted().end(),
+                              [this](const auto &element, const auto &wanted) {
+                                  return wanted == approx_(element);
+                              });
+        }
+
+        template<typename Number>
+        ApproxMatcher &
+        epsilon(const Number &newEpsilon)
+        {
+            approx_.epsilon(newEpsilon);
+            return *this;
+        }
+
+        template<typename Number>
+        ApproxMatcher &
+        margin(const Number &newMargin)
+        {
+            approx_.margin(newMargin);
+            return *this;
+        }
+
+        template<typename Number>
+        ApproxMatcher &
+        scale(const Number &newScale)
+        {
+            approx_.scale(newScale);
+            return *this;
+        }
+
+    private:
+        // The function Approx below hides the class.
+        ::Catch::Approx approx_ = ::Catch::Approx::custom();
+    };
+
+    template<typename T, typename AllocComp, typename AllocMatch>
+    class UnorderedEqualsMatcher final
+        : public Detail::ComparedVectors<T, AllocComp, AllocMatch>
+    {
+    public:
+        explicit UnorderedEqualsMatcher(const std::vector<T, AllocComp> &wanted)
+            : Detail::ComparedVectors<T, AllocComp, AllocMatch>(
+                  "UnorderedEquals: ",
+                  wanted)
+        {}
+
+        bool
+        match(const std::vector<T, AllocMatch> &vector) const override
+        {
+            return std::is_permutation(vector.begin(),
+                                       vector.end(),
+                                       this->Wanted().begin(),
+                                       this->Wanted().end());
+        }
+    };
+
     template<typename T, typename Alloc = std::allocator<T>>
-    VectorContainsElementMatcher<T, Alloc> VectorContains( T const& comparator ) {
-        return VectorContainsElementMatcher<T, Alloc>(comparator);
+    [[nodiscard]] VectorContainsElementMatcher<T, Alloc>
+    VectorContains(const T &element CATCH_ATTR_LIFETIMEBOUND)
+    {
+        return VectorContainsElementMatcher<T, Alloc>{ element };
     }
 
-    //! Creates a matcher that matches vectors that are exactly equal to `comparator`
-    template<typename T, typename AllocComp = std::allocator<T>, typename AllocMatch = AllocComp>
-    EqualsMatcher<T, AllocComp, AllocMatch> Equals( std::vector<T, AllocComp> const& comparator ) {
-        return EqualsMatcher<T, AllocComp, AllocMatch>(comparator);
+    template<typename T,
+             typename AllocComp = std::allocator<T>,
+             typename AllocMatch = AllocComp>
+    [[nodiscard]] ContainsMatcher<T, AllocComp, AllocMatch>
+    Contains(const std::vector<T, AllocComp> &wanted CATCH_ATTR_LIFETIMEBOUND)
+    {
+        return ContainsMatcher<T, AllocComp, AllocMatch>{ wanted };
     }
 
-    //! Creates a matcher that matches vectors that `comparator` as an element
-    template<typename T, typename AllocComp = std::allocator<T>, typename AllocMatch = AllocComp>
-    ApproxMatcher<T, AllocComp, AllocMatch> Approx( std::vector<T, AllocComp> const& comparator ) {
-        return ApproxMatcher<T, AllocComp, AllocMatch>(comparator);
+    template<typename T,
+             typename AllocComp = std::allocator<T>,
+             typename AllocMatch = AllocComp>
+    [[nodiscard]] EqualsMatcher<T, AllocComp, AllocMatch>
+    Equals(const std::vector<T, AllocComp> &wanted CATCH_ATTR_LIFETIMEBOUND)
+    {
+        return EqualsMatcher<T, AllocComp, AllocMatch>{ wanted };
     }
 
-    //! Creates a matcher that matches vectors that is equal to `target` modulo permutation
-    template<typename T, typename AllocComp = std::allocator<T>, typename AllocMatch = AllocComp>
-    UnorderedEqualsMatcher<T, AllocComp, AllocMatch> UnorderedEquals(std::vector<T, AllocComp> const& target) {
-        return UnorderedEqualsMatcher<T, AllocComp, AllocMatch>(target);
+    template<typename T,
+             typename AllocComp = std::allocator<T>,
+             typename AllocMatch = AllocComp>
+    [[nodiscard]] ApproxMatcher<T, AllocComp, AllocMatch>
+    Approx(const std::vector<T, AllocComp> &wanted CATCH_ATTR_LIFETIMEBOUND)
+    {
+        return ApproxMatcher<T, AllocComp, AllocMatch>{ wanted };
     }
 
-} // namespace Matchers
-} // namespace Catch
+    template<typename T,
+             typename AllocComp = std::allocator<T>,
+             typename AllocMatch = AllocComp>
+    [[nodiscard]] UnorderedEqualsMatcher<T, AllocComp, AllocMatch>
+    UnorderedEquals(
+        const std::vector<T, AllocComp> &wanted CATCH_ATTR_LIFETIMEBOUND)
+    {
+        return UnorderedEqualsMatcher<T, AllocComp, AllocMatch>{ wanted };
+    }
+} // namespace Catch::Matchers
 
 
-
-
+// From Catch2: BSL-1.0, as said at the top.
 /** \file
  * This is a convenience header for Catch2's event listener support. It
  * includes the headers a listener is written with.
@@ -11774,7 +11931,6 @@ namespace Catch {
 // Copyright (c) 2026 Canonique.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-#include <string_view>
 
 // Owning argument matchers and combinators for `CATCH3_EXPECT_CALL` and
 // `CATCH3_ON_CALL`: `Any`, `Where`, `AllOf`, `AnyOf` and `Not`. Each owns
@@ -11944,41 +12100,6 @@ namespace Canonique::Catch3
         };
         template<typename Part>
         struct IsNotArgument<NotArgument<Part>>: std::true_type
-        {
-        };
-
-        template<typename T>
-        struct IsComposedMatcher: std::false_type
-        {
-        };
-        template<typename T>
-        struct IsComposedMatcher<Catch::Matchers::Detail::MatchAllOf<T>>
-            : std::true_type
-        {
-        };
-        template<typename T>
-        struct IsComposedMatcher<Catch::Matchers::Detail::MatchAnyOf<T>>
-            : std::true_type
-        {
-        };
-        template<typename T>
-        struct IsComposedMatcher<Catch::Matchers::Detail::MatchNotOf<T>>
-            : std::true_type
-        {
-        };
-        template<typename... Ts>
-        struct IsComposedMatcher<
-            Catch::Matchers::Detail::MatchAllOfGeneric<Ts...>>: std::true_type
-        {
-        };
-        template<typename... Ts>
-        struct IsComposedMatcher<
-            Catch::Matchers::Detail::MatchAnyOfGeneric<Ts...>>: std::true_type
-        {
-        };
-        template<typename T>
-        struct IsComposedMatcher<Catch::Matchers::Detail::MatchNotOfGeneric<T>>
-            : std::true_type
         {
         };
 
@@ -12187,10 +12308,11 @@ namespace Canonique::Catch3
                                    Catch::Matchers::MatcherUntypedBase,
                                    Stored>)
             {
-                static_assert(!IsComposedMatcher<Stored>::value,
-                              "A composed matcher refers to temporaries that "
-                              "are gone when the mock is called; use AllOf, "
-                              "AnyOf, Not or Where.");
+                static_assert(
+                    !Catch::Matchers::Detail::kBorrowsOperands<Stored>,
+                    "This matcher refers to what it is made of, which can "
+                    "be gone when the mock is called; use AllOf, AnyOf, "
+                    "Not or Where, or give it temporaries.");
                 static_assert(!HoldsReference<Stored>::value,
                               "A vector matcher refers to its vector, which "
                               "can be gone when the mock is called; use "

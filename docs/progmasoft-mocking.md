@@ -95,8 +95,10 @@ CATCH3_ON_CALL(store.GetMock)(AnyOf("guest", "anon")).Returns(0);
 ```
 
 Catch's vector matchers, such as `Equals(vector)`, refer to their vector and
-still do not compile here; put them in a `Where`. A matcher of your own has
-to hold what it compares with.
+still do not compile here; put them in a `Where`. The same holds for a matcher
+made of something with a name: `AllMatch(named)`, `RangeEquals(vector)` and
+`Predicate<int>(lambda)` refer to it, while `AllMatch(StartsWith("a"))` holds
+its part. A matcher of your own has to hold what it compares with.
 
 The result of `CATCH3_EXPECT_CALL` takes these, in any order:
 

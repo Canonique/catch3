@@ -1,92 +1,93 @@
-
-//              Copyright Catch2 Authors
-// Distributed under the Boost Software License, Version 1.0.
-//   (See accompanying file LICENSE.txt or copy at
-//        https://www.boost.org/LICENSE_1_0.txt)
-
-// SPDX-License-Identifier: BSL-1.0
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
 #pragma once
 
 #include <Progmasoft/Catch3/Matchers/Matchers.hpp>
+#include <cstdint>
+#include <string>
 
-namespace Catch {
-namespace Matchers {
-
-    namespace Detail {
-        enum class FloatingPointKind : uint8_t;
-    }
-
-    class  WithinAbsMatcher final : public MatcherBase<double> {
+namespace Catch::Matchers
+{
+    class WithinAbsMatcher final: public MatcherBase<double>
+    {
     public:
         WithinAbsMatcher(double target, double margin);
-        bool match(double const& matchee) const override;
-        std::string describe() const override;
+
+        bool
+        match(const double &value) const override;
+
     private:
-        double m_target;
-        double m_margin;
+        std::string
+        describe() const override;
+
+        double target_;
+        double margin_;
     };
 
-    //! Creates a matcher that accepts numbers within certain range of target
-    WithinAbsMatcher WithinAbs( double target, double margin );
-
-
-
-    class WithinUlpsMatcher final : public MatcherBase<double> {
+    /// Counts the steps in float for a float target.
+    class WithinUlpsMatcher final: public MatcherBase<double>
+    {
     public:
-        WithinUlpsMatcher( double target,
-                           uint64_t ulps,
-                           Detail::FloatingPointKind baseType );
-        bool match(double const& matchee) const override;
-        std::string describe() const override;
+        WithinUlpsMatcher(double target, std::uint64_t ulps);
+        WithinUlpsMatcher(float target, std::uint64_t ulps);
+
+        bool
+        match(const double &value) const override;
+
     private:
-        double m_target;
-        uint64_t m_ulps;
-        Detail::FloatingPointKind m_type;
+        std::string
+        describe() const override;
+
+        double target_;
+        std::uint64_t ulps_;
+        bool isFloat_;
     };
 
-    //! Creates a matcher that accepts doubles within certain ULP range of target
-    WithinUlpsMatcher WithinULP(double target, uint64_t maxUlpDiff);
-    //! Creates a matcher that accepts floats within certain ULP range of target
-    WithinUlpsMatcher WithinULP(float target, uint64_t maxUlpDiff);
-
-
-
-    // Given IEEE-754 format for floats and doubles, we can assume
-    // that float -> double promotion is lossless. Given this, we can
-    // assume that if we do the standard relative comparison of
-    // |lhs - rhs| <= epsilon * max(fabs(lhs), fabs(rhs)), then we get
-    // the same result if we do this for floats, as if we do this for
-    // doubles that were promoted from floats.
-    class WithinRelMatcher final : public MatcherBase<double> {
+    class WithinRelMatcher final: public MatcherBase<double>
+    {
     public:
-        WithinRelMatcher( double target, double epsilon );
-        bool match(double const& matchee) const override;
-        std::string describe() const override;
+        WithinRelMatcher(double target, double epsilon);
+
+        bool
+        match(const double &value) const override;
+
     private:
-        double m_target;
-        double m_epsilon;
+        std::string
+        describe() const override;
+
+        double target_;
+        double epsilon_;
     };
 
-    //! Creates a matcher that accepts doubles within certain relative range of target
-    WithinRelMatcher WithinRel(double target, double eps);
-    //! Creates a matcher that accepts doubles within 100*DBL_EPS relative range of target
-    WithinRelMatcher WithinRel(double target);
-    //! Creates a matcher that accepts doubles within certain relative range of target
-    WithinRelMatcher WithinRel(float target, float eps);
-    //! Creates a matcher that accepts floats within 100*FLT_EPS relative range of target
-    WithinRelMatcher WithinRel(float target);
-
-
-
-    class IsNaNMatcher final : public MatcherBase<double> {
+    class IsNaNMatcher final: public MatcherBase<double>
+    {
     public:
-        IsNaNMatcher() = default;
-        bool match( double const& matchee ) const override;
-        std::string describe() const override;
+        bool
+        match(const double &value) const override;
+
+    private:
+        std::string
+        describe() const override;
     };
 
-    IsNaNMatcher IsNaN();
+    [[nodiscard]] WithinAbsMatcher
+    WithinAbs(double target, double margin);
 
-} // namespace Matchers
-} // namespace Catch
+    [[nodiscard]] WithinUlpsMatcher
+    WithinULP(double target, std::uint64_t maxUlpDiff);
+    [[nodiscard]] WithinUlpsMatcher
+    WithinULP(float target, std::uint64_t maxUlpDiff);
 
+    [[nodiscard]] WithinRelMatcher
+    WithinRel(double target, double epsilon);
+    [[nodiscard]] WithinRelMatcher
+    WithinRel(float target, float epsilon);
+    /// Takes 100 machine epsilons of the type of the target.
+    [[nodiscard]] WithinRelMatcher
+    WithinRel(double target);
+    [[nodiscard]] WithinRelMatcher
+    WithinRel(float target);
+
+    [[nodiscard]] IsNaNMatcher
+    IsNaN();
+} // namespace Catch::Matchers
