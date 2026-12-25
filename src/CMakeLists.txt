@@ -356,6 +356,8 @@ set(CANONIQUE_FILES
   "${CATCH_DIR}/src/Canonique/Approval.cpp"
   "${CATCH_DIR}/src/Canonique/Runner/ApprovalPromotion.cpp"
   "${CATCH_DIR}/src/Canonique/Runner/ApprovalPromotion.hpp"
+  "${CATCH_DIR}/src/Canonique/Runner/ChangeImpact.cpp"
+  "${CATCH_DIR}/src/Canonique/Runner/ChangeImpact.hpp"
   "${CATCH_DIR}/src/Canonique/SnapshotIO.cpp"
   "${CATCH_DIR}/src/Canonique/SnapshotIO.hpp"
   "${CATCH_DIR}/src/Canonique/StructuredSnapshot.cpp"

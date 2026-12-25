@@ -24,7 +24,7 @@ The steps are ordered by what each one builds on.
 | 2 | The Catch3 runner | done; see [The Catch3 runner](progmasoft-runner.md#top) |
 | 3 | Mocking | done; see [Mocking](progmasoft-mocking.md#top) |
 | 4 | Per-test code coverage | done; see [Per-test coverage](progmasoft-runner.md#per-test-coverage) |
-| 5 | Change-impact test selection and test prioritization | planned |
+| 5 | Change-impact test selection and test prioritization | done; see [Choosing and ordering tests](progmasoft-runner.md#choosing-and-ordering-tests) |
 | 6 | Mutation testing | planned |
 | 7 | Coverage-, mutation- and history-guided test generation | planned |
 | 8 | Micro-benchmarking | planned, after steps 4 to 7 |

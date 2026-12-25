@@ -271,6 +271,22 @@ namespace Progmasoft::Catch3::Runner
                      options.changesSince = *value;
                      return Status::Ok();
                  }},
+                {"coverage-map",
+                 '\0',
+                 Takes::kValue,
+                 "PATH",
+                 "Selecting tests",
+                 "per-test coverage.json (or --coverage directory) for "
+                 "change-impact selection and priority ordering",
+                 [](Options &options, const std::optional<std::string> &value) {
+                     if (value->empty())
+                     {
+                         return Status{Error{
+                             "--coverage-map needs a file or directory"}};
+                     }
+                     options.coverageMap = *value;
+                     return Status::Ok();
+                 }},
                 {"incremental",
                  '\0',
                  Takes::kNothing,

@@ -94,6 +94,53 @@ namespace Progmasoft::Catch3::Runner
             }
             return index;
         }
+
+        std::string
+        SelectionName(Selection selection)
+        {
+            switch (selection)
+            {
+                case Selection::kAll:
+                    return "all";
+                case Selection::kFailed:
+                    return "failed";
+                case Selection::kChanged:
+                    return "changed";
+                case Selection::kNew:
+                    return "new";
+                case Selection::kSmart:
+                    return "smart";
+            }
+            return "all";
+        }
+
+        bool
+        LineInSorted(const std::vector<std::size_t> &lines, std::size_t line)
+        {
+            return std::binary_search(lines.begin(), lines.end(), line);
+        }
+
+        bool
+        SourceLineChanged(
+            const std::string &file,
+            std::size_t line,
+            const std::vector<Canonique::Catch3::Runner::ChangedFileLines>
+                &changedFiles)
+        {
+            for (const auto &changed : changedFiles)
+            {
+                if (!SameSourceFile(changed.file, file))
+                {
+                    continue;
+                }
+                if (changed.wholeFile || LineInSorted(changed.oldLines, line) ||
+                    LineInSorted(changed.newLines, line))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
     } // namespace
 
     unsigned
@@ -126,6 +173,73 @@ namespace Progmasoft::Catch3::Runner
             tests.size());
         std::vector<std::optional<std::uint32_t>> replaySeeds(tests.size());
 
+        namespace ChangeImpact = Canonique::Catch3::Runner;
+        std::vector<ChangeImpact::ChangedFileLines> effectiveLineChanges;
+        bool hasLineGranularity = false;
+        if (inputs.changes != nullptr)
+        {
+            if (!inputs.changes->lineChanges.empty())
+            {
+                effectiveLineChanges = inputs.changes->lineChanges;
+                hasLineGranularity = true;
+            }
+            else if (!inputs.changes->files.empty())
+            {
+                effectiveLineChanges.reserve(inputs.changes->files.size());
+                for (const auto &file : inputs.changes->files)
+                {
+                    ChangeImpact::ChangedFileLines entry;
+                    entry.file = file;
+                    entry.wholeFile = true;
+                    effectiveLineChanges.push_back(std::move(entry));
+                }
+            }
+        }
+
+        std::vector<ChangeImpact::ImpactMatch> impacts(tests.size());
+        std::vector<bool> sourceChanged(tests.size(), false);
+        for (const std::size_t index : inputs.matched)
+        {
+            if (inputs.changes == nullptr)
+            {
+                continue;
+            }
+            const TestEntry &entry = tests[index];
+            bool fileChanged = false;
+            for (const auto &file : inputs.changes->files)
+            {
+                if (SameSourceFile(file, entry.file))
+                {
+                    fileChanged = true;
+                    break;
+                }
+            }
+            if (inputs.coverageMap != nullptr)
+            {
+                if (const auto *covered =
+                        inputs.coverageMap->FindTest(entry.name);
+                    covered != nullptr && covered->HasCoveredLines())
+                {
+                    impacts[index] = ChangeImpact::EvaluateTestImpact(
+                        *covered, effectiveLineChanges);
+                    if (!impacts[index].Impacted() && fileChanged)
+                    {
+                        sourceChanged[index] =
+                            !hasLineGranularity ||
+                            SourceLineChanged(entry.file,
+                                              entry.line,
+                                              effectiveLineChanges);
+                    }
+                    continue;
+                }
+            }
+            sourceChanged[index] = fileChanged;
+        }
+
+        ChangeImpact::SelectionSummary summary;
+        summary.selectionMode = SelectionName(options.selection);
+        summary.candidates = inputs.matched.size();
+
         // 1. Selection.
         if (options.replayFailures)
         {
@@ -155,15 +269,6 @@ namespace Progmasoft::Catch3::Runner
         }
         else
         {
-            const bool needsChanges =
-                options.selection == Selection::kChanged ||
-                options.selection == Selection::kSmart;
-            if (needsChanges && inputs.changes == nullptr)
-            {
-                plan.notes.emplace_back(
-                    "Git could not list the changed files, so no test is "
-                    "selected for a change");
-            }
             for (const std::size_t index : inputs.matched)
             {
                 const TestEntry &entry = tests[index];
@@ -172,24 +277,19 @@ namespace Progmasoft::Catch3::Runner
                 const bool failedLast =
                     last != nullptr && (IsFailure(last->outcome) || last->flaky);
                 const bool isNew = last == nullptr;
-                bool changed = false;
-                if (inputs.changes != nullptr)
-                {
-                    for (const auto &file : inputs.changes->files)
-                    {
-                        if (SameSourceFile(file, entry.file))
-                        {
-                            changed = true;
-                            break;
-                        }
-                    }
-                }
+                const bool coveredChange = impacts[index].Impacted();
+                const bool changed = sourceChanged[index];
                 const double probability =
                     past == nullptr ? 0.3 : past->FailureProbability();
                 switch (options.selection)
                 {
                     case Selection::kAll:
                         selected[index] = true;
+                        if (coveredChange)
+                        {
+                            reasons[index] =
+                                ChangeImpact::FormatImpactReason(impacts[index]);
+                        }
                         break;
                     case Selection::kFailed:
                         if (failedLast)
@@ -197,6 +297,7 @@ namespace Progmasoft::Catch3::Runner
                             selected[index] = true;
                             reasons[index] = last->flaky ? "flaky last run"
                                                          : "failed last run";
+                            ++summary.byHistory;
                         }
                         break;
                     case Selection::kNew:
@@ -204,36 +305,56 @@ namespace Progmasoft::Catch3::Runner
                         {
                             selected[index] = true;
                             reasons[index] = "no earlier result";
+                            ++summary.byHistory;
                         }
                         break;
                     case Selection::kChanged:
-                        if (changed)
+                        if (coveredChange)
+                        {
+                            selected[index] = true;
+                            reasons[index] =
+                                ChangeImpact::FormatImpactReason(impacts[index]);
+                            ++summary.byCoverage;
+                        }
+                        else if (changed)
                         {
                             selected[index] = true;
                             reasons[index] = "its source file changed";
+                            ++summary.bySourceFile;
                         }
                         break;
                     case Selection::kSmart:
-                        if (changed)
+                        if (coveredChange)
+                        {
+                            reasons[index] =
+                                ChangeImpact::FormatImpactReason(impacts[index]);
+                            ++summary.byCoverage;
+                        }
+                        else if (changed)
                         {
                             reasons[index] = "its source file changed";
+                            ++summary.bySourceFile;
                         }
                         else if (failedLast)
                         {
                             reasons[index] = "failed last run";
+                            ++summary.byHistory;
                         }
                         else if (isNew)
                         {
                             reasons[index] = "no earlier result";
+                            ++summary.byHistory;
                         }
                         else if (probability >= 0.5)
                         {
                             reasons[index] = "likely to fail (" +
                                              Percent(probability) + ")";
+                            ++summary.byHistory;
                         }
                         else if (past != nullptr && past->quarantine)
                         {
                             reasons[index] = "in quarantine";
+                            ++summary.byHistory;
                         }
                         selected[index] = !reasons[index].empty();
                         break;
@@ -270,6 +391,7 @@ namespace Progmasoft::Catch3::Runner
                     selected[dependency->index] = true;
                     reasons[dependency->index] =
                         "needed by '" + tests[index].name + "'";
+                    ++summary.byDependency;
                     pending.push_back(dependency->index);
                 }
             }
@@ -472,8 +594,17 @@ namespace Progmasoft::Catch3::Runner
             test.entry = &entry;
             test.selectionReason = reasons[index];
             test.fingerprint = plan.fingerprints[entry.key];
-            test.failureProbability =
+            const double historicalProbability =
                 past == nullptr ? 0.3 : past->FailureProbability();
+            test.failureProbability =
+                ChangeImpact::EffectiveFailureProbability(
+                    historicalProbability,
+                    impacts[index],
+                    sourceChanged[index]);
+            if (impacts[index].Impacted() || sourceChanged[index])
+            {
+                ++summary.prioritizedByImpact;
+            }
             test.flakyHistory = past != nullptr && past->FlakyEvents(20) > 0;
             const auto median =
                 past == nullptr ? std::nullopt : past->DurationPercentile(0.5);
@@ -555,18 +686,17 @@ namespace Progmasoft::Catch3::Runner
             }
             case Order::kPriority:
             {
-                // Tests likely to fail go first, the most failures per second
-                // first, so a failing run fails early. The rest go longest
-                // first, which keeps the workers busy until the end.
+                // Tests likely to fail or impacted by a change go first, the
+                // most expected failures per second first, so a failing run
+                // fails early. The rest go longest first, which keeps the
+                // workers busy until the end.
                 const auto risky = [&](std::size_t index) {
                     return planned.at(index).failureProbability >= 0.5;
                 };
                 const auto rate = [&](std::size_t index) {
                     const auto &test = planned.at(index);
-                    const double seconds = std::max(
-                        0.05,
-                        static_cast<double>(test.predictedMicroseconds) / 1e6);
-                    return test.failureProbability / seconds;
+                    return ChangeImpact::PrioritizationScore(
+                        test.failureProbability, test.predictedMicroseconds);
                 };
                 std::stable_sort(
                     order.begin(),
@@ -622,6 +752,52 @@ namespace Progmasoft::Catch3::Runner
                 test.replaySequence = std::move(sequence);
             }
             plan.tests.push_back(std::move(test));
+        }
+
+        // 8. Selection and prioritization reporting (never silent).
+        summary.selected = plan.tests.size() + plan.kept.size();
+        if (!options.replayFailures)
+        {
+            if (options.selection != Selection::kAll)
+            {
+                if (options.selection == Selection::kChanged &&
+                    inputs.changes == nullptr)
+                {
+                    plan.notes.emplace_back(
+                        "Git could not list the changed files, so 0 of " +
+                        std::to_string(summary.candidates) +
+                        " test(s) selected (--select=changed; pass "
+                        "--select=all for a full run)");
+                }
+                else
+                {
+                    if (options.selection == Selection::kSmart &&
+                        inputs.changes == nullptr)
+                    {
+                        plan.notes.emplace_back(
+                            "Git could not list the changed files, so no test "
+                            "is selected for a change");
+                    }
+                    plan.notes.push_back(
+                        ChangeImpact::FormatSelectionSummary(summary));
+                }
+            }
+            else if (inputs.coverageMap != nullptr)
+            {
+                if (inputs.changes == nullptr)
+                {
+                    plan.notes.emplace_back(
+                        "--coverage-map: Git could not list the changed files, "
+                        "so change-impact prioritization was skipped");
+                }
+                else if (options.order == Order::kPriority &&
+                         summary.prioritizedByImpact > 0)
+                {
+                    plan.notes.push_back(
+                        ChangeImpact::FormatPrioritizationSummary(
+                            summary.prioritizedByImpact, plan.tests.size()));
+                }
+            }
         }
         return plan;
     }

@@ -64,6 +64,7 @@ namespace Progmasoft::Catch3::Runner
                 // Selecting tests.
                 { "select", ValueKind::kWord },
                 { "changes-since", ValueKind::kWord },
+                { "coverage-map", ValueKind::kPath },
                 { "incremental", ValueKind::kFlag },
                 { "incremental-input", ValueKind::kPaths },
                 { "incremental-env", ValueKind::kWords },

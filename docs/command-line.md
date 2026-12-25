@@ -57,7 +57,8 @@ Without a spec, every test runs except hidden ones, whose tags start with
 | `-p`, `--path-filter=c:SECTION\|g:INDEX` | run one path through sections (`c:`) and generator values (`g:`, an index or `*`); repeat for each level. See [running a section](filtering-execution-path.md#top). |
 | `-f`, `--input-file=FILE` | run the tests named in FILE, one exact name per line; lines starting with `#` are comments |
 | `--select=WHICH` | `all` (default), `failed`, `changed`, `new` or `smart`; see [choosing tests](progmasoft-runner.md#choosing-and-ordering-tests) |
-| `--changes-since=REVISION` | the Git revision `changed` and `smart` compare with (default `HEAD`) |
+| `--changes-since=REVISION` | the Git revision `changed`, `smart` and `--coverage-map` compare with (default `HEAD`) |
+| `--coverage-map=PATH` | per-test `coverage.json` (or `--coverage` directory) for change-impact selection and priority ordering |
 | `--incremental` | skip tests that passed last time and whose inputs did not change |
 | `--incremental-input=PATH` | a file or directory the tests read; `--incremental` reruns every test when its contents change (repeatable) |
 | `--incremental-env=NAME` | a variable the tests read; `--incremental` reruns every test when its value changes (repeatable) |
