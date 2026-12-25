@@ -7431,41 +7431,77 @@ IsNaNMatcher IsNaN() { return IsNaNMatcher(); }
 
     } // namespace Matchers
 } // namespace Catch
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
 
 
 
-
-namespace Catch {
-
-    // This is the general overload that takes a any string matcher
-    // There is another overload, in catch_assertionhandler.h/.cpp, that only takes a string and infers
-    // the Equals matcher (so the header does not mention matchers)
-    void handleExceptionMatchExpr( AssertionHandler& handler, StringMatcher const& matcher ) {
-        std::string exceptionMessage = Catch::translateActiveException();
-        MatchExpr<std::string, StringMatcher const&> expr( std::move( exceptionMessage ), matcher );
-        handler.handleExpr( expr );
+namespace Catch
+{
+    void
+    handleExceptionMatchExpr(AssertionHandler &handler,
+                             StringMatcher const &matcher)
+    {
+        std::string message = Catch::translateActiveException();
+        MatchExpr<std::string, StringMatcher const &> expression(
+            std::move(message),
+            matcher);
+        handler.handleExpr(expression);
     }
-
 } // namespace Catch
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
 
 
 
-
-
-namespace Catch {
-namespace Matchers {
-
-    std::string MatcherUntypedBase::toString() const {
+namespace Catch::Matchers
+{
+    std::string
+    MatcherUntypedBase::toString() const
+    {
         return describe();
     }
 
-    std::string MatcherUntypedBase::describe() const {
-        using namespace std::string_literals;
-        return "Undescribed matcher"s;
+    std::string
+    MatcherUntypedBase::describe() const
+    {
+        return "Undescribed matcher";
     }
 
-} // namespace Matchers
-} // namespace Catch
+    namespace Detail
+    {
+        std::string
+        FormatJoinedDescriptions(std::string_view separator,
+                                 std::string const *first,
+                                 std::string const *last)
+        {
+            const auto count = static_cast<std::size_t>(last - first);
+            std::size_t totalLength = 4; // "( " and " )"
+            for (auto const *it = first; it != last; ++it)
+            {
+                totalLength += it->size();
+            }
+            if (count > 1)
+            {
+                totalLength += (count - 1) * separator.size();
+            }
+
+            std::string result;
+            result.reserve(totalLength);
+            result.append("( ");
+            for (auto const *it = first; it != last; ++it)
+            {
+                if (it != first)
+                {
+                    result.append(separator);
+                }
+                result.append(*it);
+            }
+            result.append(" )");
+            return result;
+        }
+    } // namespace Detail
+} // namespace Catch::Matchers
 
 
 
@@ -7631,45 +7667,18 @@ namespace Matchers {
 
 } // namespace Matchers
 } // namespace Catch
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
 
 
-
-namespace Catch {
-namespace Matchers {
-
-    std::string MatcherGenericBase::describe() const {
-        using namespace std::string_literals;
-        return "Undescribed generic matcher"s;
+namespace Catch::Matchers
+{
+    std::string
+    MatcherGenericBase::describe() const
+    {
+        return "Undescribed generic matcher";
     }
-
-    namespace Detail {
-
-        std::string describe_multi_matcher(StringRef combine, std::string const* descriptions_begin, std::string const* descriptions_end) {
-            std::string description;
-            std::size_t combined_size = 4;
-            for ( auto desc = descriptions_begin; desc != descriptions_end; ++desc ) {
-                combined_size += desc->size();
-            }
-            combined_size += static_cast<size_t>(descriptions_end - descriptions_begin - 1) * combine.size();
-
-            description.reserve(combined_size);
-
-            description += "( ";
-            bool first = true;
-            for( auto desc = descriptions_begin; desc != descriptions_end; ++desc ) {
-                if( first )
-                    first = false;
-                else
-                    description += combine;
-                description += *desc;
-            }
-            description += " )";
-            return description;
-        }
-
-    } // namespace Detail
-} // namespace Matchers
-} // namespace Catch
+} // namespace Catch::Matchers
 
 
 

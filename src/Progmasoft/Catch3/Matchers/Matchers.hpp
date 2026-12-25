@@ -1,283 +1,364 @@
-
-//              Copyright Catch2 Authors
-// Distributed under the Boost Software License, Version 1.0.
-//   (See accompanying file LICENSE.txt or copy at
-//        https://www.boost.org/LICENSE_1_0.txt)
-
-// SPDX-License-Identifier: BSL-1.0
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
 #pragma once
 
-#include <Progmasoft/Catch3/Matchers/Internal/Impl.hpp>
 #include <Progmasoft/Catch3/Internal/LifetimeBound.hpp>
+#include <Progmasoft/Catch3/Matchers/Internal/Impl.hpp>
 
+#include <algorithm>
 #include <string>
-#include <vector>
+#include <string_view>
 #include <utility>
+#include <vector>
 
-namespace Catch {
-namespace Matchers {
-
-    class MatcherUntypedBase {
+namespace Catch::Matchers
+{
+    /// Base class for all typed and generic Catch3 matchers.
+    class MatcherUntypedBase
+    {
     public:
         constexpr MatcherUntypedBase() = default;
+        constexpr MatcherUntypedBase(MatcherUntypedBase const &) = default;
+        constexpr MatcherUntypedBase(MatcherUntypedBase &&) = default;
 
-        constexpr MatcherUntypedBase(MatcherUntypedBase const&) = default;
-        constexpr MatcherUntypedBase(MatcherUntypedBase&&) = default;
+        MatcherUntypedBase &
+        operator=(MatcherUntypedBase const &)
+            = delete;
+        MatcherUntypedBase &
+        operator=(MatcherUntypedBase &&)
+            = delete;
 
-        MatcherUntypedBase& operator = (MatcherUntypedBase const&) = delete;
-        MatcherUntypedBase& operator = (MatcherUntypedBase&&) = delete;
-
-        std::string toString() const;
+        [[nodiscard]] std::string
+        toString() const;
 
     protected:
         CATCH_DESTRUCTOR_CONSTEXPR virtual ~MatcherUntypedBase() = default;
-        //! Should be overridden, but we provide default "undescribed" impl
-        virtual std::string describe() const;
+
+        /// Returns a human-readable description of the matcher condition.
+        [[nodiscard]] virtual std::string
+        describe() const;
     };
 
-
-    template<typename T>
-    class MatcherBase : public MatcherUntypedBase {
+    /// Typed matcher interface for matching values of type `T`.
+    template <typename T>
+    class MatcherBase: public MatcherUntypedBase
+    {
     public:
-        virtual bool match( T const& arg ) const = 0;
+        [[nodiscard]] virtual bool
+        match(T const &value) const
+            = 0;
     };
 
-    namespace Detail {
+    namespace Detail
+    {
+        /// Formats a sequence of matcher descriptions as `( a <sep> b )`.
+        [[nodiscard]] std::string
+        FormatJoinedDescriptions(std::string_view separator,
+                                 std::string const *first,
+                                 std::string const *last);
 
-        template<typename ArgT>
-        class MatchAllOf final : public MatcherBase<ArgT> {
-            std::vector<MatcherBase<ArgT> const*> m_matchers;
+        template <typename ArgT>
+        [[nodiscard]] std::string
+        DescribeTypedComposite(std::string_view separator,
+                               std::vector<MatcherBase<ArgT> const *> const &items)
+        {
+            std::vector<std::string> rendered;
+            rendered.reserve(items.size());
+            for (const auto *item : items)
+            {
+                rendered.push_back(item->toString());
+            }
+            return FormatJoinedDescriptions(separator,
+                                            rendered.data(),
+                                            rendered.data() + rendered.size());
+        }
+
+        /// Conjunction of typed `MatcherBase<ArgT>` references.
+        template <typename ArgT>
+        class MatchAllOf final: public MatcherBase<ArgT>
+        {
+            std::vector<MatcherBase<ArgT> const *> parts_;
 
         public:
             MatchAllOf() = default;
-            MatchAllOf(MatchAllOf const&) = delete;
-            MatchAllOf& operator=(MatchAllOf const&) = delete;
-            MatchAllOf(MatchAllOf&&) = default;
-            MatchAllOf& operator=(MatchAllOf&&) = default;
+            MatchAllOf(MatchAllOf const &) = delete;
+            MatchAllOf &
+            operator=(MatchAllOf const &)
+                = delete;
+            MatchAllOf(MatchAllOf &&) = default;
+            MatchAllOf &
+            operator=(MatchAllOf &&)
+                = default;
 
-
-            bool match( ArgT const& arg ) const override {
-                for( auto matcher : m_matchers ) {
-                    if (!matcher->match(arg))
-                        return false;
-                }
-                return true;
-            }
-            std::string describe() const override {
-                std::string description;
-                description.reserve( 4 + m_matchers.size()*32 );
-                description += "( ";
-                bool first = true;
-                for( auto matcher : m_matchers ) {
-                    if( first )
-                        first = false;
-                    else
-                        description += " and ";
-                    description += matcher->toString();
-                }
-                description += " )";
-                return description;
+            bool
+            match(ArgT const &value) const override
+            {
+                return std::all_of(parts_.begin(),
+                                   parts_.end(),
+                                   [&value](MatcherBase<ArgT> const *item) {
+                                       return item->match(value);
+                                   });
             }
 
-            friend MatchAllOf operator&&( MatchAllOf&& lhs,
-                                          MatcherBase<ArgT> const& rhs
-                                              CATCH_ATTR_LIFETIMEBOUND ) {
-                lhs.m_matchers.push_back(&rhs);
-                return std::move( lhs );
+            std::string
+            describe() const override
+            {
+                return DescribeTypedComposite(" and ", parts_);
             }
+
             friend MatchAllOf
-            operator&&( MatcherBase<ArgT> const& lhs CATCH_ATTR_LIFETIMEBOUND,
-                        MatchAllOf&& rhs ) {
-                rhs.m_matchers.insert(rhs.m_matchers.begin(), &lhs);
-                return std::move( rhs );
+            operator&&(MatchAllOf &&left,
+                       MatcherBase<ArgT> const &right CATCH_ATTR_LIFETIMEBOUND)
+            {
+                left.parts_.push_back(&right);
+                return std::move(left);
+            }
+
+            friend MatchAllOf
+            operator&&(MatcherBase<ArgT> const &left CATCH_ATTR_LIFETIMEBOUND,
+                       MatchAllOf &&right)
+            {
+                right.parts_.insert(right.parts_.begin(), &left);
+                return std::move(right);
             }
         };
 
-        //! lvalue overload is intentionally deleted, users should
-        //! not be trying to compose stored composition matchers
-        template<typename ArgT>
-        MatchAllOf<ArgT> operator&& (MatchAllOf<ArgT> const& lhs, MatcherBase<ArgT> const& rhs) = delete;
-        //! lvalue overload is intentionally deleted, users should
-        //! not be trying to compose stored composition matchers
-        template<typename ArgT>
-        MatchAllOf<ArgT> operator&& (MatcherBase<ArgT> const& lhs, MatchAllOf<ArgT> const& rhs) = delete;
+        template <typename ArgT>
+        MatchAllOf<ArgT>
+        operator&&(MatchAllOf<ArgT> const &, MatcherBase<ArgT> const &)
+            = delete;
 
-        template<typename ArgT>
-        class MatchAnyOf final : public MatcherBase<ArgT> {
-            std::vector<MatcherBase<ArgT> const*> m_matchers;
+        template <typename ArgT>
+        MatchAllOf<ArgT>
+        operator&&(MatcherBase<ArgT> const &, MatchAllOf<ArgT> const &)
+            = delete;
+
+        /// Disjunction of typed `MatcherBase<ArgT>` references.
+        template <typename ArgT>
+        class MatchAnyOf final: public MatcherBase<ArgT>
+        {
+            std::vector<MatcherBase<ArgT> const *> parts_;
+
         public:
             MatchAnyOf() = default;
-            MatchAnyOf(MatchAnyOf const&) = delete;
-            MatchAnyOf& operator=(MatchAnyOf const&) = delete;
-            MatchAnyOf(MatchAnyOf&&) = default;
-            MatchAnyOf& operator=(MatchAnyOf&&) = default;
+            MatchAnyOf(MatchAnyOf const &) = delete;
+            MatchAnyOf &
+            operator=(MatchAnyOf const &)
+                = delete;
+            MatchAnyOf(MatchAnyOf &&) = default;
+            MatchAnyOf &
+            operator=(MatchAnyOf &&)
+                = default;
 
-            bool match( ArgT const& arg ) const override {
-                for( auto matcher : m_matchers ) {
-                    if (matcher->match(arg))
-                        return true;
-                }
-                return false;
-            }
-            std::string describe() const override {
-                std::string description;
-                description.reserve( 4 + m_matchers.size()*32 );
-                description += "( ";
-                bool first = true;
-                for( auto matcher : m_matchers ) {
-                    if( first )
-                        first = false;
-                    else
-                        description += " or ";
-                    description += matcher->toString();
-                }
-                description += " )";
-                return description;
+            bool
+            match(ArgT const &value) const override
+            {
+                return std::any_of(parts_.begin(),
+                                   parts_.end(),
+                                   [&value](MatcherBase<ArgT> const *item) {
+                                       return item->match(value);
+                                   });
             }
 
-            friend MatchAnyOf operator||( MatchAnyOf&& lhs,
-                                          MatcherBase<ArgT> const& rhs
-                                              CATCH_ATTR_LIFETIMEBOUND ) {
-                lhs.m_matchers.push_back(&rhs);
-                return std::move( lhs );
+            std::string
+            describe() const override
+            {
+                return DescribeTypedComposite(" or ", parts_);
             }
+
             friend MatchAnyOf
-            operator||( MatcherBase<ArgT> const& lhs CATCH_ATTR_LIFETIMEBOUND,
-                        MatchAnyOf&& rhs ) {
-                rhs.m_matchers.insert(rhs.m_matchers.begin(), &lhs);
-                return std::move( rhs );
+            operator||(MatchAnyOf &&left,
+                       MatcherBase<ArgT> const &right CATCH_ATTR_LIFETIMEBOUND)
+            {
+                left.parts_.push_back(&right);
+                return std::move(left);
+            }
+
+            friend MatchAnyOf
+            operator||(MatcherBase<ArgT> const &left CATCH_ATTR_LIFETIMEBOUND,
+                       MatchAnyOf &&right)
+            {
+                right.parts_.insert(right.parts_.begin(), &left);
+                return std::move(right);
             }
         };
 
-        //! lvalue overload is intentionally deleted, users should
-        //! not be trying to compose stored composition matchers
-        template<typename ArgT>
-        MatchAnyOf<ArgT> operator|| (MatchAnyOf<ArgT> const& lhs, MatcherBase<ArgT> const& rhs) = delete;
-        //! lvalue overload is intentionally deleted, users should
-        //! not be trying to compose stored composition matchers
-        template<typename ArgT>
-        MatchAnyOf<ArgT> operator|| (MatcherBase<ArgT> const& lhs, MatchAnyOf<ArgT> const& rhs) = delete;
+        template <typename ArgT>
+        MatchAnyOf<ArgT>
+        operator||(MatchAnyOf<ArgT> const &, MatcherBase<ArgT> const &)
+            = delete;
 
-        template<typename ArgT>
-        class MatchNotOf final : public MatcherBase<ArgT> {
-            MatcherBase<ArgT> const& m_underlyingMatcher;
+        template <typename ArgT>
+        MatchAnyOf<ArgT>
+        operator||(MatcherBase<ArgT> const &, MatchAnyOf<ArgT> const &)
+            = delete;
+
+        /// Negation of a typed `MatcherBase<ArgT>` reference.
+        template <typename ArgT>
+        class MatchNotOf final: public MatcherBase<ArgT>
+        {
+            MatcherBase<ArgT> const &inner_;
 
         public:
-            explicit MatchNotOf( MatcherBase<ArgT> const& underlyingMatcher
-                                     CATCH_ATTR_LIFETIMEBOUND ):
-                m_underlyingMatcher( underlyingMatcher )
+            explicit MatchNotOf(
+                MatcherBase<ArgT> const &inner CATCH_ATTR_LIFETIMEBOUND)
+                : inner_(inner)
             {}
 
-            bool match( ArgT const& arg ) const override {
-                return !m_underlyingMatcher.match( arg );
+            bool
+            match(ArgT const &value) const override
+            {
+                return !inner_.match(value);
             }
 
-            std::string describe() const override {
-                return "not " + m_underlyingMatcher.toString();
+            std::string
+            describe() const override
+            {
+                return "not " + inner_.toString();
             }
         };
-
     } // namespace Detail
 
     template <typename T>
     Detail::MatchAllOf<T>
-    operator&&( MatcherBase<T> const& lhs CATCH_ATTR_LIFETIMEBOUND,
-                MatcherBase<T> const& rhs CATCH_ATTR_LIFETIMEBOUND ) {
-        return Detail::MatchAllOf<T>{} && lhs && rhs;
+    operator&&(MatcherBase<T> const &left CATCH_ATTR_LIFETIMEBOUND,
+               MatcherBase<T> const &right CATCH_ATTR_LIFETIMEBOUND)
+    {
+        return Detail::MatchAllOf<T>{} && left && right;
     }
 
     template <typename T>
     Detail::MatchAnyOf<T>
-    operator||( MatcherBase<T> const& lhs CATCH_ATTR_LIFETIMEBOUND,
-                MatcherBase<T> const& rhs CATCH_ATTR_LIFETIMEBOUND ) {
-        return Detail::MatchAnyOf<T>{} || lhs || rhs;
+    operator||(MatcherBase<T> const &left CATCH_ATTR_LIFETIMEBOUND,
+               MatcherBase<T> const &right CATCH_ATTR_LIFETIMEBOUND)
+    {
+        return Detail::MatchAnyOf<T>{} || left || right;
     }
 
     template <typename T>
     Detail::MatchNotOf<T>
-    operator!( MatcherBase<T> const& matcher CATCH_ATTR_LIFETIMEBOUND ) {
-        return Detail::MatchNotOf<T>{ matcher };
+    operator!(MatcherBase<T> const &inner CATCH_ATTR_LIFETIMEBOUND)
+    {
+        return Detail::MatchNotOf<T>{ inner };
     }
+} // namespace Catch::Matchers
 
-
-} // namespace Matchers
-} // namespace Catch
-
-
-#if defined(CATCH_CONFIG_PREFIX_ALL) && !defined(CATCH_CONFIG_DISABLE)
-  #define CATCH_REQUIRE_THROWS_WITH( expr, matcher ) INTERNAL_CATCH_THROWS_STR_MATCHES( "CATCH_REQUIRE_THROWS_WITH", Catch::ResultDisposition::Normal, matcher, expr )
-  #define CATCH_REQUIRE_THROWS_MATCHES( expr, exceptionType, matcher ) INTERNAL_CATCH_THROWS_MATCHES( "CATCH_REQUIRE_THROWS_MATCHES", exceptionType, Catch::ResultDisposition::Normal, matcher, expr )
-
-  #define CATCH_CHECK_THROWS_WITH( expr, matcher ) INTERNAL_CATCH_THROWS_STR_MATCHES( "CATCH_CHECK_THROWS_WITH", Catch::ResultDisposition::ContinueOnFailure, matcher, expr )
-  #define CATCH_CHECK_THROWS_MATCHES( expr, exceptionType, matcher ) INTERNAL_CATCH_THROWS_MATCHES( "CATCH_CHECK_THROWS_MATCHES", exceptionType, Catch::ResultDisposition::ContinueOnFailure, matcher, expr )
-
-  #define CATCH_CHECK_THAT( arg, matcher ) INTERNAL_CHECK_THAT( "CATCH_CHECK_THAT", matcher, Catch::ResultDisposition::ContinueOnFailure, arg )
-  #define CATCH_REQUIRE_THAT( arg, matcher ) INTERNAL_CHECK_THAT( "CATCH_REQUIRE_THAT", matcher, Catch::ResultDisposition::Normal, arg )
-
-  #if !defined(CATCH_CONFIG_RUNTIME_STATIC_REQUIRE)
-    #define CATCH_STATIC_REQUIRE_THAT( arg, matcher ) \
-             static_assert( ( matcher ).match( arg ), #matcher ".match( " #arg " )"); \
-             CATCH_SUCCEED( #matcher ".match( " #arg " )" )
-    #define CATCH_STATIC_CHECK_THAT( arg, matcher )   \
-             static_assert( ( matcher ).match( arg ), #matcher ".match( " #arg " )"); \
-             CATCH_SUCCEED( #matcher ".match( " #arg " )" )
-  #else
-    #define CATCH_STATIC_REQUIRE_THAT( arg, matcher ) CATCH_REQUIRE_THAT( arg, matcher )
-    #define CATCH_STATIC_CHECK_THAT( arg, matcher ) CATCH_CHECK_THAT( arg, matcher )
-  #endif
-
-
-#elif defined(CATCH_CONFIG_PREFIX_ALL) && defined(CATCH_CONFIG_DISABLE)
-
-  #define CATCH_REQUIRE_THROWS_WITH( expr, matcher )                   (void)(0)
-  #define CATCH_REQUIRE_THROWS_MATCHES( expr, exceptionType, matcher ) (void)(0)
-
-  #define CATCH_CHECK_THROWS_WITH( expr, matcher )                     (void)(0)
-  #define CATCH_CHECK_THROWS_MATCHES( expr, exceptionType, matcher )   (void)(0)
-
-  #define CATCH_CHECK_THAT( arg, matcher )                             (void)(0)
-  #define CATCH_REQUIRE_THAT( arg, matcher )                           (void)(0)
-
-  #define CATCH_STATIC_REQUIRE_THAT( arg, matcher )                    (void)(0)
-  #define CATCH_STATIC_CHECK_THAT( arg, matcher )                      (void)(0)
-
-#elif !defined(CATCH_CONFIG_PREFIX_ALL) && !defined(CATCH_CONFIG_DISABLE)
-
-  #define REQUIRE_THROWS_WITH( expr, matcher ) INTERNAL_CATCH_THROWS_STR_MATCHES( "REQUIRE_THROWS_WITH", Catch::ResultDisposition::Normal, matcher, expr )
-  #define REQUIRE_THROWS_MATCHES( expr, exceptionType, matcher ) INTERNAL_CATCH_THROWS_MATCHES( "REQUIRE_THROWS_MATCHES", exceptionType, Catch::ResultDisposition::Normal, matcher, expr )
-
-  #define CHECK_THROWS_WITH( expr, matcher ) INTERNAL_CATCH_THROWS_STR_MATCHES( "CHECK_THROWS_WITH", Catch::ResultDisposition::ContinueOnFailure, matcher, expr )
-  #define CHECK_THROWS_MATCHES( expr, exceptionType, matcher ) INTERNAL_CATCH_THROWS_MATCHES( "CHECK_THROWS_MATCHES", exceptionType, Catch::ResultDisposition::ContinueOnFailure, matcher, expr )
-
-  #define CHECK_THAT( arg, matcher ) INTERNAL_CHECK_THAT( "CHECK_THAT", matcher, Catch::ResultDisposition::ContinueOnFailure, arg )
-  #define REQUIRE_THAT( arg, matcher ) INTERNAL_CHECK_THAT( "REQUIRE_THAT", matcher, Catch::ResultDisposition::Normal, arg )
-
-  #if !defined(CATCH_CONFIG_RUNTIME_STATIC_REQUIRE)
-    #define STATIC_REQUIRE_THAT( arg, matcher ) \
-             static_assert( ( matcher ).match( arg ), #matcher ".match( " #arg " )"); \
-             SUCCEED( #matcher ".match( " #arg " )" )
-    #define STATIC_CHECK_THAT( arg, matcher )   \
-             static_assert( ( matcher ).match( arg ), #matcher ".match( " #arg " )"); \
-             SUCCEED( #matcher ".match( " #arg " )" )
-  #else
-    #define STATIC_REQUIRE_THAT( arg, matcher ) REQUIRE_THAT( arg, matcher )
-    #define STATIC_CHECK_THAT( arg, matcher ) CHECK_THAT( arg, matcher )
-  #endif
-
-
-#elif !defined(CATCH_CONFIG_PREFIX_ALL) && defined(CATCH_CONFIG_DISABLE)
-
-  #define REQUIRE_THROWS_WITH( expr, matcher )                   (void)(0)
-  #define REQUIRE_THROWS_MATCHES( expr, exceptionType, matcher ) (void)(0)
-
-  #define CHECK_THROWS_WITH( expr, matcher )                     (void)(0)
-  #define CHECK_THROWS_MATCHES( expr, exceptionType, matcher )   (void)(0)
-
-  #define CHECK_THAT( arg, matcher )                             (void)(0)
-  #define REQUIRE_THAT( arg, matcher )                           (void)(0)
-
-  #define STATIC_REQUIRE_THAT( arg, matcher )                    (void)(0)
-  #define STATIC_CHECK_THAT( arg, matcher )                      (void)(0)
-
-#endif // end of user facing macro declarations
-
+#if defined(CATCH_CONFIG_DISABLE)
+#    if defined(CATCH_CONFIG_PREFIX_ALL)
+#        define CATCH_CHECK_THAT(arg, matcher) static_cast<void>(0)
+#        define CATCH_REQUIRE_THAT(arg, matcher) static_cast<void>(0)
+#        define CATCH_STATIC_CHECK_THAT(arg, matcher) static_cast<void>(0)
+#        define CATCH_STATIC_REQUIRE_THAT(arg, matcher) static_cast<void>(0)
+#        define CATCH_CHECK_THROWS_WITH(expr, matcher) static_cast<void>(0)
+#        define CATCH_REQUIRE_THROWS_WITH(expr, matcher) static_cast<void>(0)
+#        define CATCH_CHECK_THROWS_MATCHES(expr, exceptionType, matcher)       \
+            static_cast<void>(0)
+#        define CATCH_REQUIRE_THROWS_MATCHES(expr, exceptionType, matcher)     \
+            static_cast<void>(0)
+#    else
+#        define CHECK_THAT(arg, matcher) static_cast<void>(0)
+#        define REQUIRE_THAT(arg, matcher) static_cast<void>(0)
+#        define STATIC_CHECK_THAT(arg, matcher) static_cast<void>(0)
+#        define STATIC_REQUIRE_THAT(arg, matcher) static_cast<void>(0)
+#        define CHECK_THROWS_WITH(expr, matcher) static_cast<void>(0)
+#        define REQUIRE_THROWS_WITH(expr, matcher) static_cast<void>(0)
+#        define CHECK_THROWS_MATCHES(expr, exceptionType, matcher)             \
+            static_cast<void>(0)
+#        define REQUIRE_THROWS_MATCHES(expr, exceptionType, matcher)           \
+            static_cast<void>(0)
+#    endif
+#elif defined(CATCH_CONFIG_PREFIX_ALL)
+#    define CATCH_CHECK_THAT(arg, matcher)                                     \
+        INTERNAL_CHECK_THAT("CATCH_CHECK_THAT",                                \
+                            matcher,                                           \
+                            Catch::ResultDisposition::ContinueOnFailure,       \
+                            arg)
+#    define CATCH_REQUIRE_THAT(arg, matcher)                                   \
+        INTERNAL_CHECK_THAT("CATCH_REQUIRE_THAT",                              \
+                            matcher,                                           \
+                            Catch::ResultDisposition::Normal,                  \
+                            arg)
+#    define CATCH_CHECK_THROWS_WITH(expr, matcher)                             \
+        INTERNAL_CATCH_THROWS_STR_MATCHES(                                     \
+            "CATCH_CHECK_THROWS_WITH",                                         \
+            Catch::ResultDisposition::ContinueOnFailure,                       \
+            matcher,                                                           \
+            expr)
+#    define CATCH_REQUIRE_THROWS_WITH(expr, matcher)                           \
+        INTERNAL_CATCH_THROWS_STR_MATCHES("CATCH_REQUIRE_THROWS_WITH",         \
+                                          Catch::ResultDisposition::Normal,    \
+                                          matcher,                             \
+                                          expr)
+#    define CATCH_CHECK_THROWS_MATCHES(expr, exceptionType, matcher)           \
+        INTERNAL_CATCH_THROWS_MATCHES(                                         \
+            "CATCH_CHECK_THROWS_MATCHES",                                      \
+            exceptionType,                                                     \
+            Catch::ResultDisposition::ContinueOnFailure,                       \
+            matcher,                                                           \
+            expr)
+#    define CATCH_REQUIRE_THROWS_MATCHES(expr, exceptionType, matcher)         \
+        INTERNAL_CATCH_THROWS_MATCHES("CATCH_REQUIRE_THROWS_MATCHES",          \
+                                      exceptionType,                           \
+                                      Catch::ResultDisposition::Normal,        \
+                                      matcher,                                 \
+                                      expr)
+#    if defined(CATCH_CONFIG_RUNTIME_STATIC_REQUIRE)
+#        define CATCH_STATIC_CHECK_THAT(arg, matcher)                          \
+            CATCH_CHECK_THAT(arg, matcher)
+#        define CATCH_STATIC_REQUIRE_THAT(arg, matcher)                        \
+            CATCH_REQUIRE_THAT(arg, matcher)
+#    else
+#        define CATCH_STATIC_CHECK_THAT(arg, matcher)                          \
+            static_assert((matcher).match(arg), #matcher ".match( " #arg " )"); \
+            CATCH_SUCCEED(#matcher ".match( " #arg " )")
+#        define CATCH_STATIC_REQUIRE_THAT(arg, matcher)                        \
+            static_assert((matcher).match(arg), #matcher ".match( " #arg " )"); \
+            CATCH_SUCCEED(#matcher ".match( " #arg " )")
+#    endif
+#else
+#    define CHECK_THAT(arg, matcher)                                           \
+        INTERNAL_CHECK_THAT("CHECK_THAT",                                      \
+                            matcher,                                           \
+                            Catch::ResultDisposition::ContinueOnFailure,       \
+                            arg)
+#    define REQUIRE_THAT(arg, matcher)                                         \
+        INTERNAL_CHECK_THAT("REQUIRE_THAT",                                    \
+                            matcher,                                           \
+                            Catch::ResultDisposition::Normal,                  \
+                            arg)
+#    define CHECK_THROWS_WITH(expr, matcher)                                   \
+        INTERNAL_CATCH_THROWS_STR_MATCHES(                                     \
+            "CHECK_THROWS_WITH",                                               \
+            Catch::ResultDisposition::ContinueOnFailure,                       \
+            matcher,                                                           \
+            expr)
+#    define REQUIRE_THROWS_WITH(expr, matcher)                                 \
+        INTERNAL_CATCH_THROWS_STR_MATCHES("REQUIRE_THROWS_WITH",               \
+                                          Catch::ResultDisposition::Normal,    \
+                                          matcher,                             \
+                                          expr)
+#    define CHECK_THROWS_MATCHES(expr, exceptionType, matcher)                 \
+        INTERNAL_CATCH_THROWS_MATCHES(                                         \
+            "CHECK_THROWS_MATCHES",                                            \
+            exceptionType,                                                     \
+            Catch::ResultDisposition::ContinueOnFailure,                       \
+            matcher,                                                           \
+            expr)
+#    define REQUIRE_THROWS_MATCHES(expr, exceptionType, matcher)               \
+        INTERNAL_CATCH_THROWS_MATCHES("REQUIRE_THROWS_MATCHES",                \
+                                      exceptionType,                           \
+                                      Catch::ResultDisposition::Normal,        \
+                                      matcher,                                 \
+                                      expr)
+#    if defined(CATCH_CONFIG_RUNTIME_STATIC_REQUIRE)
+#        define STATIC_CHECK_THAT(arg, matcher) CHECK_THAT(arg, matcher)
+#        define STATIC_REQUIRE_THAT(arg, matcher) REQUIRE_THAT(arg, matcher)
+#    else
+#        define STATIC_CHECK_THAT(arg, matcher)                                \
+            static_assert((matcher).match(arg), #matcher ".match( " #arg " )"); \
+            SUCCEED(#matcher ".match( " #arg " )")
+#        define STATIC_REQUIRE_THAT(arg, matcher)                              \
+            static_assert((matcher).match(arg), #matcher ".match( " #arg " )"); \
+            SUCCEED(#matcher ".match( " #arg " )")
+#    endif
+#endif

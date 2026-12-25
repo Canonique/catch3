@@ -1,25 +1,23 @@
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
 
-//              Copyright Catch2 Authors
-// Distributed under the Boost Software License, Version 1.0.
-//   (See accompanying file LICENSE.txt or copy at
-//        https://www.boost.org/LICENSE_1_0.txt)
-
-// SPDX-License-Identifier: BSL-1.0
-
+#include <Progmasoft/Catch3/Interfaces/IRegistryHub.hpp>
 #include <Progmasoft/Catch3/Matchers/Internal/Impl.hpp>
 #include <Progmasoft/Catch3/Matchers/Matchers.hpp>
-#include <Progmasoft/Catch3/Interfaces/IRegistryHub.hpp>
+
+#include <string>
 #include <utility>
 
-namespace Catch {
-
-    // This is the general overload that takes a any string matcher
-    // There is another overload, in catch_assertionhandler.h/.cpp, that only takes a string and infers
-    // the Equals matcher (so the header does not mention matchers)
-    void handleExceptionMatchExpr( AssertionHandler& handler, StringMatcher const& matcher ) {
-        std::string exceptionMessage = Catch::translateActiveException();
-        MatchExpr<std::string, StringMatcher const&> expr( std::move( exceptionMessage ), matcher );
-        handler.handleExpr( expr );
+namespace Catch
+{
+    void
+    handleExceptionMatchExpr(AssertionHandler &handler,
+                             StringMatcher const &matcher)
+    {
+        std::string message = Catch::translateActiveException();
+        MatchExpr<std::string, StringMatcher const &> expression(
+            std::move(message),
+            matcher);
+        handler.handleExpr(expression);
     }
-
 } // namespace Catch

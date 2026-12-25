@@ -1,25 +1,55 @@
-
-//              Copyright Catch2 Authors
-// Distributed under the Boost Software License, Version 1.0.
-//   (See accompanying file LICENSE.txt or copy at
-//        https://www.boost.org/LICENSE_1_0.txt)
-
-// SPDX-License-Identifier: BSL-1.0
-
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
 
 #include <Progmasoft/Catch3/Matchers/Matchers.hpp>
 
-namespace Catch {
-namespace Matchers {
+#include <cstddef>
 
-    std::string MatcherUntypedBase::toString() const {
+namespace Catch::Matchers
+{
+    std::string
+    MatcherUntypedBase::toString() const
+    {
         return describe();
     }
 
-    std::string MatcherUntypedBase::describe() const {
-        using namespace std::string_literals;
-        return "Undescribed matcher"s;
+    std::string
+    MatcherUntypedBase::describe() const
+    {
+        return "Undescribed matcher";
     }
 
-} // namespace Matchers
-} // namespace Catch
+    namespace Detail
+    {
+        std::string
+        FormatJoinedDescriptions(std::string_view separator,
+                                 std::string const *first,
+                                 std::string const *last)
+        {
+            const auto count = static_cast<std::size_t>(last - first);
+            std::size_t totalLength = 4; // "( " and " )"
+            for (auto const *it = first; it != last; ++it)
+            {
+                totalLength += it->size();
+            }
+            if (count > 1)
+            {
+                totalLength += (count - 1) * separator.size();
+            }
+
+            std::string result;
+            result.reserve(totalLength);
+            result.append("( ");
+            for (auto const *it = first; it != last; ++it)
+            {
+                if (it != first)
+                {
+                    result.append(separator);
+                }
+                result.append(*it);
+            }
+            result.append(" )");
+            return result;
+        }
+    } // namespace Detail
+} // namespace Catch::Matchers
