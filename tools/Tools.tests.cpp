@@ -9,6 +9,7 @@
 #include "tools/Amalgamation.hpp"
 #include "tools/Repository.hpp"
 #include "tools/RepositoryReport.hpp"
+#include "tools/RewriteCheck.hpp"
 #include "tools/Versions.hpp"
 
 using namespace Progmasoft::Catch3::Tools;
@@ -177,4 +178,88 @@ TEST_CASE("Text helpers keep line ends", "[tools]")
     CHECK(SplitLines("").empty());
     CHECK(Trimmed("  a b\r\n") == "a b");
     CHECK(Trimmed(" \n").empty());
+}
+
+TEST_CASE("Rewrite normalization strips boilerplate and collapses spaces",
+          "[tools]")
+{
+    CHECK(NormalizeRewriteLine("   \t\n").empty());
+    CHECK(NormalizeRewriteLine("#pragma once\n").empty());
+    CHECK(NormalizeRewriteLine("#include <string>\n").empty());
+    CHECK(NormalizeRewriteLine("  namespace Catch {  \n").empty());
+    CHECK(NormalizeRewriteLine("  } // namespace Matchers\n").empty());
+    CHECK(NormalizeRewriteLine("  public:\n").empty());
+    CHECK(NormalizeRewriteLine("  };\n").empty());
+    CHECK(NormalizeRewriteLine("  int   x   =   1;\t\n") == "int x = 1;");
+}
+
+TEST_CASE("Rewrite check rejects long identical runs and Catch2 headers",
+          "[tools]")
+{
+    const std::string upstream = "// Copyright Catch2 Authors\n"
+                                 "#pragma once\n"
+                                 "#include <string>\n"
+                                 "namespace Catch {\n"
+                                 "int alpha = 1;\n"
+                                 "int beta = 2;\n"
+                                 "int gamma = 3;\n"
+                                 "int delta = 4;\n"
+                                 "int epsilon = 5;\n"
+                                 "int zeta = 6;\n"
+                                 "}\n";
+
+    // Identical logic with different indentation still fails.
+    const std::string copied = "// Copyright (c) 2026 Canonique.\n"
+                               "// SPDX-License-Identifier: LGPL-3.0-or-later\n"
+                               "namespace Catch {\n"
+                               "    int   alpha = 1;\n"
+                               "    int beta = 2;\n"
+                               "    int gamma = 3;\n"
+                               "    int delta = 4;\n"
+                               "    int epsilon = 5;\n"
+                               "    int zeta = 6;\n"
+                               "}\n";
+    Problems problems;
+    CheckRewriteSimilarity("rewritten.hpp",
+                           copied,
+                           "v3.16.1:orig.hpp",
+                           upstream,
+                           6,
+                           problems);
+    REQUIRE(problems.size() == 1);
+    CHECK_THAT(problems.front(), ContainsSubstring("shares 6 normalized lines"));
+
+    // Clean rewrite with only boilerplate and short shared declarations passes.
+    const std::string fresh = "// Copyright (c) 2026 Canonique.\n"
+                              "// SPDX-License-Identifier: LGPL-3.0-or-later\n"
+                              "#pragma once\n"
+                              "#include <string>\n"
+                              "namespace Catch {\n"
+                              "int alpha = 1;\n"
+                              "int beta = 2;\n"
+                              "int rewrittenGamma = 30;\n"
+                              "int rewrittenDelta = 40;\n"
+                              "int rewrittenEpsilon = 50;\n"
+                              "int rewrittenZeta = 60;\n"
+                              "}\n";
+    problems.clear();
+    CheckRewriteSimilarity("rewritten.hpp",
+                           fresh,
+                           "v3.16.1:orig.hpp",
+                           upstream,
+                           6,
+                           problems);
+    CHECK(problems.empty());
+
+    // Leftover Catch2 license or BSL-1.0 marker is rejected even with no run.
+    const std::string leftoverLicense
+        = "// SPDX-License-Identifier: BSL-1.0\nint ok = 1;\n";
+    CheckRewriteSimilarity("rewritten.hpp",
+                           leftoverLicense,
+                           "v3.16.1:orig.hpp",
+                           upstream,
+                           6,
+                           problems);
+    REQUIRE(problems.size() == 1);
+    CHECK_THAT(problems.front(), ContainsSubstring("BSL-1.0"));
 }

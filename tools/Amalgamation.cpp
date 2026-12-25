@@ -203,7 +203,12 @@ namespace Progmasoft::Catch3::Tools
                 , thirdParty(repository / "third_party")
                 , problems(found)
                 , upstream(UpstreamFiles(repository, found))
-            {}
+            {
+                for (const auto &entry : RewrittenFiles(repository, found))
+                {
+                    rewritten.insert(entry.Path);
+                }
+            }
 
             [[nodiscard]] std::string
             Header()
@@ -263,12 +268,24 @@ namespace Progmasoft::Catch3::Tools
                         ConcatenateRunner(out, path, true);
                     }
                 }
+                std::set<std::string> engineSources;
                 for (const auto &file : upstream)
                 {
                     if (EndsWith(file, ".cpp"))
                     {
-                        Concatenate(out, root / file, false);
+                        engineSources.insert(file);
                     }
+                }
+                for (const auto &file : rewritten)
+                {
+                    if (EndsWith(file, ".cpp"))
+                    {
+                        engineSources.insert(file);
+                    }
+                }
+                for (const auto &file : engineSources)
+                {
+                    Concatenate(out, root / file, false);
                 }
                 std::vector<std::string> files{
                     "src/Progmasoft/Death.cpp",
@@ -379,6 +396,7 @@ namespace Progmasoft::Catch3::Tools
                     return std::nullopt;
                 }
                 if (upstream.count("src/" + include->Name) != 0
+                    || rewritten.count("src/" + include->Name) != 0
                     || include->Name == kUserConfig
                     || include->Name == kComparisons
                     || include->Name == kMock || include->Name == kMockMatchers
@@ -521,6 +539,7 @@ namespace Progmasoft::Catch3::Tools
             fs::path thirdParty;
             Problems &problems;
             std::set<std::string> upstream;
+            std::set<std::string> rewritten;
             std::set<std::string> concatenatedHeaders;
             std::set<std::string> runnerHeaders;
             /// The include filter of the output being made.

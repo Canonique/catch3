@@ -1,0 +1,4 @@
+# Engine files rewritten from scratch as Catch3's own LGPL-3.0-or-later code.
+# Each entry maps a Catch3 path to the Catch2 v3.16.1 path it replaced, sorted
+# by the Catch3 path:
+#   <catch3-path> <catch2-3.16.1-path>
