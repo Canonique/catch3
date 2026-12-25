@@ -23531,7 +23531,6 @@ namespace Canonique::Catch3::Runner
 // Copyright (c) 2026 Canonique.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-
 namespace Canonique::Catch3::Runner
 {
     namespace
