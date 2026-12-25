@@ -43,8 +43,11 @@ namespace
     FindHostCppCompiler()
     {
         const IsolatedFilesystem probeDir;
-        const auto probeCpp
-            = probeDir.WriteFile("probe.cpp", "int main() { return 0; }\n");
+        const auto probeCpp = probeDir.WriteFile(
+            "probe.cpp",
+            "#include <fstream>\n"
+            "#include <string>\n"
+            "int main() { std::string s; return s.empty() ? 0 : 1; }\n");
 #if defined(_WIN32)
         const auto probeExe = probeDir.Path("probe.exe");
 #else
