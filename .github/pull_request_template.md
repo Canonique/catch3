@@ -7,12 +7,14 @@ SPDX-License-Identifier: LGPL-3.0-or-later AND BSL-1.0
 
 ## What changes
 
-Describe the test-framework behavior, compatibility surface, or build integration affected by this PR.
+Describe the test-framework behavior, compatibility surface, or build
+integration affected by this PR.
 
 ## Upstream compatibility and provenance
 
-Explain whether the change preserves Catch2 compatibility or adds a feature of Catch3's own. Identify copied
-upstream code and its original license separately from new code of Catch3's own.
+Explain whether the change preserves Catch2 compatibility or adds a feature of
+Catch3's own. Identify copied upstream code and its original license separately
+from new code of Catch3's own.
 
 ## Verification
 
