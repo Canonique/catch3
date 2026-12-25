@@ -189,20 +189,63 @@ target_compile_features(RunnerFixture PRIVATE cxx_std_17)
 add_dependencies(ProgmasoftSelfTest RunnerFixture)
 
 # Tests built with coverage instrumentation, for the integration tests of
-# --coverage: LLVM source-based coverage with Clang, gcov with GCC. MSVC has
-# neither, so its builds skip those tests.
+# --coverage: LLVM source-based coverage with Clang (including clang-cl on
+# Windows), gcov with GCC. MSVC has neither, so its builds skip those tests.
 set(_catch3_coverage_environment "")
-if(CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND NOT CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
-  set(_catch3_coverage_flags -fprofile-instr-generate -fcoverage-mapping)
+set(_catch3_coverage_compile_flags "")
+set(_catch3_coverage_link_flags "")
+set(_catch3_coverage_link_dirs "")
+set(_catch3_coverage_link_libs "")
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
+  execute_process(
+    COMMAND "${CMAKE_CXX_COMPILER}" -print-resource-dir
+    OUTPUT_VARIABLE _catch3_clang_resource_dir
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    RESULT_VARIABLE _catch3_clang_resource_result
+  )
+  if(_catch3_clang_resource_result EQUAL 0 AND _catch3_clang_resource_dir)
+    if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+      if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|aarch64|arm64)$")
+        set(_catch3_clang_arch "aarch64")
+      else()
+        set(_catch3_clang_arch "x86_64")
+      endif()
+    else()
+      set(_catch3_clang_arch "i386")
+    endif()
+    file(GLOB_RECURSE _catch3_clang_rt_candidates
+      "${_catch3_clang_resource_dir}/lib/*clang_rt.profile*.lib"
+    )
+    foreach(_catch3_rt_path IN LISTS _catch3_clang_rt_candidates)
+      if(_catch3_rt_path MATCHES "(^|[\\\\/])${_catch3_clang_arch}-[^\\\\/]*[\\\\/]clang_rt\\.profile\\.lib$"
+         OR _catch3_rt_path MATCHES "[\\\\/]clang_rt\\.profile-${_catch3_clang_arch}\\.lib$")
+        set(_catch3_coverage_link_libs "${_catch3_rt_path}")
+        get_filename_component(_catch3_coverage_link_dirs "${_catch3_rt_path}" DIRECTORY)
+        break()
+      endif()
+    endforeach()
+  endif()
+  if(_catch3_coverage_link_libs)
+    set(_catch3_coverage_compile_flags -fprofile-instr-generate -fcoverage-mapping)
+  endif()
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  set(_catch3_coverage_compile_flags -fprofile-instr-generate -fcoverage-mapping)
+  set(_catch3_coverage_link_flags -fprofile-instr-generate -fcoverage-mapping)
 elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-  set(_catch3_coverage_flags --coverage)
+  set(_catch3_coverage_compile_flags --coverage)
+  set(_catch3_coverage_link_flags --coverage)
 endif()
-if(_catch3_coverage_flags)
+if(_catch3_coverage_compile_flags)
   add_executable(CoverageFixture Progmasoft/CoverageFixture.cpp)
-  target_link_libraries(CoverageFixture PRIVATE Catch3WithMain)
+  target_link_libraries(CoverageFixture PRIVATE Catch3WithMain ${_catch3_coverage_link_libs})
   target_compile_features(CoverageFixture PRIVATE cxx_std_17)
-  target_compile_options(CoverageFixture PRIVATE ${_catch3_coverage_flags})
-  target_link_options(CoverageFixture PRIVATE ${_catch3_coverage_flags})
+  target_compile_options(CoverageFixture PRIVATE ${_catch3_coverage_compile_flags})
+  if(_catch3_coverage_link_flags)
+    target_link_options(CoverageFixture PRIVATE ${_catch3_coverage_link_flags})
+  endif()
+  if(_catch3_coverage_link_dirs)
+    target_link_directories(CoverageFixture PRIVATE "${_catch3_coverage_link_dirs}")
+  endif()
   add_dependencies(ProgmasoftSelfTest CoverageFixture)
   set(_catch3_coverage_environment "CATCH3_COVERAGE_FIXTURE=$<TARGET_FILE:CoverageFixture>")
 endif()

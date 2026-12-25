@@ -136,6 +136,23 @@ TEST_CASE("LCOV tracefiles are read and written",
     const auto again = Runner::ParseLcov(written);
     CHECK(again.at("/src/a.cpp").lines == a.lines);
     CHECK(again.at("/src/a.cpp").branches == a.branches);
+
+    // Windows llvm-cov tracefiles use drive letters, backslashes and CRLF.
+    const std::string windowsPath = R"(C:\work\src\calc.cpp)";
+    const auto windows = Runner::ParseLcov("SF:" + windowsPath
+                                           + "\r\n"
+                                             "DA:10,4\r\n"
+                                             "BRDA:10,0,0,4\r\n"
+                                             "BRDA:10,0,1,-\r\n"
+                                             "end_of_record\r\n");
+    REQUIRE(windows.size() == 1);
+    const auto &winFile = windows.at(windowsPath);
+    CHECK(winFile.lines.at(10) == 4);
+    CHECK(winFile.branches.at({ 10, 0 }) == 4);
+    CHECK(winFile.branches.at({ 10, 1 }) == 0);
+    const auto windowsAgain = Runner::ParseLcov(Runner::ToLcov(windows));
+    CHECK(windowsAgain.at(windowsPath).lines == winFile.lines);
+    CHECK(windowsAgain.at(windowsPath).branches == winFile.branches);
 }
 
 TEST_CASE("gcov JSON adds up across data files",

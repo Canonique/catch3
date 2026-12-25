@@ -49,3 +49,79 @@ jobs:
       - name: Run tests
         run: ctest --test-dir build -C ${{matrix.build_type}} -j $env:NUMBER_OF_PROCESSORS
         shell: pwsh
+
+  clang-cl-coverage:
+    name: windows-2025-vs2026, clang-cl, per-test coverage
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Restore LLVM
+        id: llvm
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/llvm
+          key: llvm-23.1.5-win64-msi
+
+      - name: Install LLVM
+        if: steps.llvm.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $msi = Join-Path $env:RUNNER_TEMP "llvm.msi"
+          Invoke-WebRequest -Uri "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.5/LLVM-23.1.5-win64.msi" -OutFile $msi
+          $sha = (Get-FileHash -Algorithm SHA256 $msi).Hash.ToLowerInvariant()
+          if ($sha -ne "288ab326377157a9e02e6fb9724914cc2b55963882d493a405f31dc66e837c12") { throw "LLVM has the SHA-256 $sha" }
+          $llvm = Join-Path $env:RUNNER_TEMP "llvm"
+          $process = Start-Process msiexec.exe -ArgumentList "/a", "`"$msi`"", "/qn", "TARGETDIR=`"$llvm`"" -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "msiexec failed with $($process.ExitCode)" }
+
+      - name: Configure MSVC and LLVM environment
+        shell: pwsh
+        run: |
+          $clang = Get-ChildItem -Path (Join-Path $env:RUNNER_TEMP "llvm") -Recurse -Filter clang-cl.exe | Select-Object -First 1
+          if ($null -eq $clang) { throw "the LLVM install has no clang-cl.exe" }
+          $llvmBin = $clang.DirectoryName
+          foreach ($tool in @("llvm-profdata.exe", "llvm-cov.exe")) {
+            if (-not (Test-Path (Join-Path $llvmBin $tool))) {
+              throw "the LLVM install has no $tool"
+            }
+          }
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vsPath) { throw "Visual Studio C++ tools not found" }
+          $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
+          cmd /c "`"$vcvars`" >nul && set" | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$') {
+              $name = $matches[1]
+              $value = $matches[2]
+              if ($name -ieq 'PATH') {
+                $value = "$llvmBin;$value"
+              }
+              "$name=$value" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            }
+          }
+          "CLANG_CL=$($clang.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Configure with clang-cl
+        shell: pwsh
+        run: |
+          cmake --preset basic-tests -G Ninja `
+                -DCMAKE_BUILD_TYPE=Debug `
+                -DCMAKE_C_COMPILER="$env:CLANG_CL" `
+                -DCMAKE_CXX_COMPILER="$env:CLANG_CL" `
+                -DCMAKE_CXX_STANDARD=17
+
+      - name: Build coverage test targets
+        shell: pwsh
+        run: cmake --build build --parallel $env:NUMBER_OF_PROCESSORS --target ProgmasoftSelfTest
+
+      - name: Test per-test coverage
+        shell: pwsh
+        env:
+          CATCH3_RUNNER_FIXTURE: build/tests/RunnerFixture.exe
+          CATCH3_COVERAGE_FIXTURE: build/tests/CoverageFixture.exe
+          CATCH3_COVERAGE_REQUIRE_MAP: 1
+        run: build/tests/ProgmasoftSelfTest.exe --no-history "[coverage]"
