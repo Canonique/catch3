@@ -560,7 +560,7 @@ TEST_CASE("Git::ReadChanges populates per-line diff hunks and untracked files "
           "[canonique][runner][change-impact]")
 {
     const IsolatedFilesystem workspace;
-    const auto repo = workspace.Root();
+    const auto &repo = workspace.Root();
     if (!RunGit(repo, { "init" }))
     {
         SKIP("git is not available on PATH");

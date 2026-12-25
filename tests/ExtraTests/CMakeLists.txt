@@ -432,6 +432,11 @@ add_executable(AmalgamatedTestCompilation
 target_include_directories(AmalgamatedTestCompilation PRIVATE ${CATCH_DIR}/extras)
 # The amalgamated files hold the runner, which needs C++17.
 target_compile_features(AmalgamatedTestCompilation PRIVATE cxx_std_17)
+if(MSVC)
+  # Debug builds of the single amalgamated translation unit exceed MSVC's
+  # default 65,535 COFF section limit.
+  target_compile_options(AmalgamatedTestCompilation PRIVATE /bigobj)
+endif()
 
 add_test(NAME AmalgamatedFileTest COMMAND AmalgamatedTestCompilation --no-history)
 set_tests_properties(AmalgamatedFileTest

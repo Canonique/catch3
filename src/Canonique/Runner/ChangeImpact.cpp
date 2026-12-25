@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Canonique.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #include <Canonique/Catch3/Detail/PathText.hpp>
+#include <Canonique/Runner/ChangeImpact.hpp>
 #include <Progmasoft/Runner/Files.hpp>
 #include <Progmasoft/Runner/Git.hpp>
 #include <Progmasoft/Runner/Json.hpp>
@@ -10,8 +11,6 @@
 #include <optional>
 #include <system_error>
 #include <utility>
-
-#include "ChangeImpact.hpp"
 
 namespace Canonique::Catch3::Runner
 {
