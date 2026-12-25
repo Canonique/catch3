@@ -9,7 +9,7 @@
 [Documentation](#documentation)<br>
 [Code of Conduct](#code-of-conduct)<br>
 
-Progmasoft maintains Catch3. Issues and pull requests are welcome on
+Canonique maintains Catch3. Issues and pull requests are welcome on
 [Canonique/catch3](https://github.com/Canonique/catch3); pull requests go
 to the `devel` branch. Report security problems privately, as described in
 [SECURITY.md](../SECURITY.md), not in a public issue.
@@ -101,7 +101,7 @@ exceptions, and are formatted with the `.clang-format` beside them.
 
 `tests/SelfTest` tests the test-writing API; `tests/ExtraTests` tests
 compile-time configurations and the runner's behaviour around them;
-`tests/Progmasoft` tests the Progmasoft code, and the runner's integration
+`tests/Progmasoft` tests Catch3's own code, and the runner's integration
 tests there start a fixture binary whose tests misbehave on purpose. A bug fix
 comes with a test that fails without it.
 

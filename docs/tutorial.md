@@ -6,7 +6,7 @@
 > [The release notes](release-notes.md#top) list every difference. Headers and
 > build names are Catch3's own (`<Progmasoft/Catch3/TestMacros.hpp>`,
 > `find_package(Catch3)`, `Catch3::Catch3WithMain`); see
-> [Catch3 additions](progmasoft-catch3.md) for Progmasoft APIs.
+> [Catch3 additions](progmasoft-catch3.md) for its own APIs.
 
 # Tutorial
 
@@ -27,7 +27,7 @@ build system. The examples in this tutorial use the Catch2-compatible API:
 its macros and the `Catch::` namespace, from headers such as
 `<Progmasoft/Catch3/TestMacros.hpp>`.
 For property tests, snapshots, and the result/XML writer, continue with the
-[Progmasoft extensions](progmasoft-catch3.md).
+[Catch3 additions](progmasoft-catch3.md).
 
 
 ## Writing tests

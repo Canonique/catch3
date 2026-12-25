@@ -6,7 +6,7 @@
 > [The release notes](release-notes.md#top) list every difference. Headers and
 > build names are Catch3's own (`<Progmasoft/Catch3/TestMacros.hpp>`,
 > `find_package(Catch3)`, `Catch3::Catch3WithMain`); see
-> [Catch3 additions](progmasoft-catch3.md) for Progmasoft APIs.
+> [Catch3 additions](progmasoft-catch3.md) for its own APIs.
 
 # Reporter events
 

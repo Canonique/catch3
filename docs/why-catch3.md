@@ -1,8 +1,8 @@
-# Why Progmasoft Catch3?
+# Why Catch3?
 
-Progmasoft Catch3 is an independently maintained continuation built on the
+Catch3 is an independently maintained continuation built on the
 Catch2 v3 codebase. It exists to preserve Catch2's practical testing model while
-giving Progmasoft room to add capabilities and APIs under a clear ownership,
+giving Canonique room to add capabilities and APIs under a clear ownership,
 namespace, build-target, and licensing boundary.
 
 The name does **not** mean that this is an official Catch2 v3 release, a new
@@ -14,7 +14,7 @@ list every difference.
 
 ## What is different today?
 
-| Area | Catch2 compatibility engine | Progmasoft Catch3 additions |
+| Area | Catch2 compatibility engine | Catch3 additions |
 | --- | --- | --- |
 | Test execution | Catch2's test registration, `RunContext` and listeners | The Catch3 runner: parallel worker processes, retries, flaky-test detection, quarantine, history, selection, sharding and its own command line and reports; `CATCH3_CHECK_FOR_ALL` and `CATCH3_CHECK_PROPERTY` report property outcomes through Catch2's assertion path |
 | Public include path | The engine's headers moved to `Progmasoft/Catch3/...` with Progmasoft names, such as `TestMacros.hpp` | `Progmasoft/Catch3.hpp` and the other `Progmasoft/Catch3/...` headers |
@@ -24,7 +24,7 @@ list every difference.
 | Mocks | None | [`CATCH3_MOCK_METHOD`, `CATCH3_EXPECT_CALL`](progmasoft-mocking.md#top) and `Sequence`, reporting through the assertion path |
 | Death tests | None | [`CATCH3_CHECK_DEATH`, `CATCH3_CHECK_DEATH_THAT`, `CATCH3_CHECK_EXIT`](progmasoft-death-tests.md#top): the statement runs in a child process, on every platform |
 | Build identity | One library: the `Catch3` CMake package with `Catch3::Catch3` and `Catch3::Catch3WithMain`, `//:catch3` in Bazel, `catch3` in Meson and pkg-config | The same library |
-| Source terms | Catch2-originated source retains its upstream BSL-1.0 terms | Progmasoft-authored additions state their own SPDX license in each file |
+| Source terms | Catch2-originated source retains its upstream BSL-1.0 terms | Catch3's own files, by Progmasoft and Canonique, state their SPDX license in each file |
 
 Properties take any number of generated values. Shrinking is deterministic and
 bounded, but local rather than globally minimal. Parallel trials do not
@@ -40,7 +40,7 @@ Catch2. [The release notes](release-notes.md#top) list every difference. The
 runner, its command line, its reports, the header paths and the build names are
 Catch3's own, and new Progmasoft features live in `Progmasoft::Catch3`.
 
-The engine, the runner and the Progmasoft additions are one compiled C++17
+The engine, the runner and Catch3's additions are one compiled C++17
 library. Template-based generators and call-site assertion macros remain in
 headers; snapshot I/O, result aggregation, and XML serialization are compiled
 implementations.
@@ -51,7 +51,7 @@ The initial additions need their own design and release cycle. Keeping them in a
 separate namespace and file tree lets the project prototype those APIs without
 presenting them as upstream Catch2 behavior. If a change is later proposed to
 Catch2 upstream, prepare it as a separate contribution under Catch2's current
-contribution and licensing requirements; do not assume Progmasoft-licensed
+contribution and licensing requirements; do not assume that Catch3's own
 files can be submitted unchanged.
 
 ## Build-system support
