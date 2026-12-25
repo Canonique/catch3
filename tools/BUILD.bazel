@@ -18,6 +18,7 @@ cc_library(
         "Checks.cpp",
         "Repository.cpp",
         "RepositoryReport.cpp",
+        "RewriteCheck.cpp",
         "Versions.cpp",
     ],
     hdrs = [
@@ -25,6 +26,7 @@ cc_library(
         "Checks.hpp",
         "Repository.hpp",
         "RepositoryReport.hpp",
+        "RewriteCheck.hpp",
         "Versions.hpp",
     ],
     copts = CPP17,
@@ -55,6 +57,13 @@ cc_binary(
 cc_binary(
     name = "repo_info",
     srcs = ["RepoInfoMain.cpp"],
+    copts = CPP17,
+    deps = [":library"],
+)
+
+cc_binary(
+    name = "rewrite_check",
+    srcs = ["RewriteCheckMain.cpp"],
     copts = CPP17,
     deps = [":library"],
 )

@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Progmasoft.
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #include <algorithm>
 #include <atomic>
@@ -71,7 +72,27 @@ namespace Progmasoft::Catch3::Runner
                 candidates.push_back({ std::move(configured) });
             }
             candidates.push_back({ name });
-#if defined(__APPLE__)
+#if defined(_WIN32)
+            if (name.rfind("llvm-", 0) == 0)
+            {
+                const std::string binary = name + ".exe";
+                if (const auto llvmRoot = ReadEnvironment("LLVM_ROOT");
+                    !llvmRoot.empty())
+                {
+                    candidates.push_back(
+                        { (std::filesystem::path{ llvmRoot } / "bin" / binary)
+                              .string() });
+                }
+                if (const auto programFiles = ReadEnvironment("ProgramFiles");
+                    !programFiles.empty())
+                {
+                    candidates.push_back(
+                        { (std::filesystem::path{ programFiles } / "LLVM"
+                           / "bin" / binary)
+                              .string() });
+                }
+            }
+#elif defined(__APPLE__)
             candidates.push_back({ "xcrun", name });
 #endif
             for (auto &candidate : candidates)
@@ -563,8 +584,8 @@ namespace Progmasoft::Catch3::Runner
         {
             reports.notes.emplace_back(
                 "--coverage: the tests wrote no coverage; build them with "
-                "-fprofile-instr-generate -fcoverage-mapping (Clang) or "
-                "--coverage (GCC)");
+                "-fprofile-instr-generate -fcoverage-mapping (Clang or "
+                "clang-cl) or --coverage (GCC)");
             return reports;
         }
         CoverageTools tools;
@@ -618,12 +639,45 @@ namespace Progmasoft::Catch3::Runner
         std::string lcovText;
         if (tools.llvm && !raw.empty())
         {
-            std::vector<std::string> arguments{ "merge", "-sparse" };
-            arguments.insert(arguments.end(), raw.begin(), raw.end());
             const std::string all = (directory / "coverage.profdata").string();
+            const bool canUseInputList = std::none_of(
+                raw.begin(),
+                raw.end(),
+                [](const std::string &path) {
+                    return path.find_first_of("\r\n") != std::string::npos;
+                });
+            const auto inputList = directory / "profiles" / "inputs.list";
+            std::vector<std::string> arguments{ "merge", "-sparse" };
+            bool wroteInputList = false;
+            if (canUseInputList)
+            {
+                std::string listText;
+                for (const auto &path : raw)
+                {
+                    // With its weight written out, a path may begin with '#'
+                    // and hold commas.
+                    listText += "1,";
+                    listText += path;
+                    listText.push_back('\n');
+                }
+                if (WriteFileAtomically(inputList, listText))
+                {
+                    arguments.push_back("--input-files=" + inputList.string());
+                    wroteInputList = true;
+                }
+            }
+            if (!wroteInputList)
+            {
+                arguments.insert(arguments.end(), raw.begin(), raw.end());
+            }
             arguments.emplace_back("-o");
             arguments.push_back(all);
             auto merged = RunTool(*tools.profdata, arguments);
+            if (wroteInputList)
+            {
+                std::error_code removeError;
+                std::filesystem::remove(inputList, removeError);
+            }
             auto exported = merged ? RunTool(*tools.cov,
                                              { "export",
                                                "-format=lcov",

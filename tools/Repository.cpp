@@ -144,6 +144,59 @@ namespace Progmasoft::Catch3::Tools
         return files;
     }
 
+    std::vector<RewrittenFile>
+    RewrittenFiles(const std::filesystem::path &root, Problems &problems)
+    {
+        std::vector<RewrittenFile> files;
+        std::set<std::string> seen;
+        const auto listing
+            = ReadOrReport(root / "tools" / "rewrittenFiles.txt", problems);
+        std::size_t lineNumber = 0;
+        for (const auto &line : SplitLines(listing))
+        {
+            ++lineNumber;
+            const auto entry = Trimmed(line);
+            if (entry.empty() || entry.front() == '#')
+            {
+                continue;
+            }
+            const auto space = entry.find_first_of(" \t");
+            if (space == std::string_view::npos)
+            {
+                problems.push_back("tools/rewrittenFiles.txt:"
+                                   + std::to_string(lineNumber)
+                                   + ": expected '<catch3-path> <upstream-path>'");
+                continue;
+            }
+            const auto path = entry.substr(0, space);
+            const auto rest = Trimmed(entry.substr(space));
+            if (rest.empty()
+                || rest.find_first_of(" \t") != std::string_view::npos)
+            {
+                problems.push_back("tools/rewrittenFiles.txt:"
+                                   + std::to_string(lineNumber)
+                                   + ": expected exactly two paths");
+                continue;
+            }
+            std::string pathString{ path };
+            if (!seen.insert(pathString).second)
+            {
+                problems.push_back("tools/rewrittenFiles.txt:"
+                                   + std::to_string(lineNumber)
+                                   + ": duplicate entry " + pathString);
+                continue;
+            }
+            if (!files.empty() && pathString < files.back().Path)
+            {
+                problems.push_back("tools/rewrittenFiles.txt:"
+                                   + std::to_string(lineNumber)
+                                   + ": entries are not sorted");
+            }
+            files.push_back({ std::move(pathString), std::string{ rest } });
+        }
+        return files;
+    }
+
     std::vector<std::string>
     FilesBelow(const std::filesystem::path &root,
                const std::filesystem::path &directory,

@@ -402,8 +402,10 @@ replay line runs the failure again as it happened.
 `--coverage=DIR` runs every test in a process of its own and keeps what each
 one reached. Build the tests with coverage instrumentation:
 
-* Clang: `-fprofile-instr-generate -fcoverage-mapping`, LLVM source-based
-  coverage;
+* Clang and `clang-cl` on Windows: `-fprofile-instr-generate` and
+  `-fcoverage-mapping`, LLVM source-based coverage (when linking through
+  `link.exe` or `lld-link` directly on Windows, link `clang_rt.profile` from
+  Clang's resource directory);
 * GCC: `--coverage`, gcov's format.
 
 ```text
@@ -444,7 +446,8 @@ repeat crashed before writing its profile, the attempt before it counts:
   which `genhtml`, Codecov and editors read.
 
 LLVM profiles are read with `llvm-profdata` and `llvm-cov`, gcov data with
-`gcov`. They are looked up on `PATH`, through `xcrun` on macOS, or named by
+`gcov`. They are looked up on `PATH`, through `xcrun` on macOS, under
+`LLVM_ROOT\bin` and `%ProgramFiles%\LLVM\bin` on Windows, or named by
 `CATCH3_LLVM_PROFDATA`, `CATCH3_LLVM_COV` and `CATCH3_GCOV`. Without them the
 profiles stay in `DIR/profiles` and the run says so, as it does when the
 tests wrote no profiles; neither fails the run. A profile the tools cannot
@@ -457,8 +460,8 @@ instrumented too and writes its profile where any instrumented program does,
 otherwise; it holds no test.
 
 `--coverage` cannot be used with `--in-process` or `--break`, which run the
-tests in one process. Per-test coverage is tested on Linux and macOS; Windows
-builds with clang-cl are next.
+tests in one process. Per-test coverage is tested on Linux, macOS and Windows
+(`clang-cl`).
 
 
 ## Formats other tools read

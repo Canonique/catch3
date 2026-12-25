@@ -1,159 +1,136 @@
-
-//              Copyright Catch2 Authors
-// Distributed under the Boost Software License, Version 1.0.
-//   (See accompanying file LICENSE.txt or copy at
-//        https://www.boost.org/LICENSE_1_0.txt)
-
-// SPDX-License-Identifier: BSL-1.0
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
 #pragma once
 
 #include <Progmasoft/Catch3/Internal/IsPermutation.hpp>
 #include <Progmasoft/Catch3/Matchers/Templated.hpp>
-
+#include <Progmasoft/Catch3/ToString.hpp>
 #include <functional>
+#include <initializer_list>
+#include <iterator>
+#include <string>
 #include <utility>
 
-namespace Catch {
-    namespace Matchers {
+namespace Catch::Matchers
+{
+    /// Matches a range with the elements of another in the same order. `Range`
+    /// is a reference when the other range outlives the matcher.
+    template<typename Range, typename Equality>
+    class RangeEqualsMatcher final: public MatcherGenericBase
+    {
+    public:
+        constexpr RangeEqualsMatcher(Range &&wanted, Equality equality)
+            : wanted_(std::forward<Range>(wanted))
+            , equality_(std::move(equality))
+        {}
 
-        /**
-         * Matcher for checking that an element contains the same
-         * elements in the same order
-         */
-        template <typename TargetRangeLike, typename Equality>
-        class RangeEqualsMatcher final : public MatcherGenericBase {
-            TargetRangeLike m_desired;
-            Equality m_predicate;
-
-        public:
-            template <typename TargetRangeLike2, typename Equality2>
-            constexpr
-            RangeEqualsMatcher( TargetRangeLike2&& range,
-                                Equality2&& predicate ):
-                m_desired( std::forward<decltype(range)>( range ) ),
-                m_predicate( std::forward<decltype(predicate)>( predicate ) ) {}
-
-            template <typename RangeLike>
-            constexpr
-            bool match( RangeLike&& rng ) const {
-                auto rng_start = begin( rng );
-                const auto rng_end = end( rng );
-                auto target_start = begin( m_desired );
-                const auto target_end = end( m_desired );
-
-                while (rng_start != rng_end && target_start != target_end) {
-                    if (!m_predicate(*rng_start, *target_start)) {
-                        return false;
-                    }
-                    ++rng_start;
-                    ++target_start;
+        template<typename Actual>
+        constexpr bool
+        match(Actual &&actual) const
+        {
+            using std::begin;
+            using std::end;
+            auto next = begin(wanted_);
+            const auto last = end(wanted_);
+            for (auto &&element : actual)
+            {
+                if (!(next != last) || !equality_(element, *next))
+                {
+                    return false;
                 }
-                return rng_start == rng_end && target_start == target_end;
+                ++next;
             }
-
-            std::string describe() const override {
-                return "elements are " + Catch::Detail::stringify( m_desired );
-            }
-        };
-
-        /**
-         * Matcher for checking that an element contains the same
-         * elements (but not necessarily in the same order)
-         */
-        template <typename TargetRangeLike, typename Equality>
-        class UnorderedRangeEqualsMatcher final : public MatcherGenericBase {
-            TargetRangeLike m_desired;
-            Equality m_predicate;
-
-        public:
-            template <typename TargetRangeLike2, typename Equality2>
-            constexpr
-            UnorderedRangeEqualsMatcher( TargetRangeLike2&& range,
-                                         Equality2&& predicate ):
-                m_desired( std::forward<decltype(range)>( range ) ),
-                m_predicate( std::forward<decltype(predicate)>( predicate ) ) {}
-
-            template <typename RangeLike>
-            constexpr
-            bool match( RangeLike&& rng ) const {
-                using std::begin;
-                using std::end;
-                return Catch::Detail::is_permutation( begin( m_desired ),
-                                                      end( m_desired ),
-                                                      begin( rng ),
-                                                      end( rng ),
-                                                      m_predicate );
-            }
-
-            std::string describe() const override {
-                return "unordered elements are " +
-                       ::Catch::Detail::stringify( m_desired );
-            }
-        };
-
-        /**
-         * Creates a matcher that checks if all elements in a range are equal
-         * to all elements in another range.
-         *
-         * Uses the provided predicate `predicate` to do the comparisons
-         * (defaulting to `std::equal_to`)
-         */
-        template <typename RangeLike,
-                  typename Equality = decltype( std::equal_to<>{} )>
-        constexpr
-        RangeEqualsMatcher<RangeLike, Equality>
-        RangeEquals( RangeLike&& range,
-                     Equality&& predicate = std::equal_to<>{} ) {
-            return { std::forward<decltype(range)>( range ), std::forward<decltype(predicate)>( predicate ) };
+            return !(next != last);
         }
 
-        /**
-         * Creates a matcher that checks if all elements in a range are equal
-         * to all elements in an initializer list.
-         *
-         * Uses the provided predicate `predicate` to do the comparisons
-         * (defaulting to `std::equal_to`)
-         */
-        template <typename T,
-                  typename Equality = decltype( std::equal_to<>{} )>
-        constexpr
-        RangeEqualsMatcher<std::initializer_list<T>, Equality>
-        RangeEquals( std::initializer_list<T> range,
-                     Equality&& predicate = std::equal_to<>{} ) {
-            return { range, std::forward<decltype(predicate)>( predicate ) };
+    private:
+        std::string
+        describe() const override
+        {
+            return "elements are " + ::Catch::Detail::stringify(wanted_);
         }
 
-        /**
-         * Creates a matcher that checks if all elements in a range are equal
-         * to all elements in another range, in some permutation.
-         *
-         * Uses the provided predicate `predicate` to do the comparisons
-         * (defaulting to `std::equal_to`)
-         */
-        template <typename RangeLike,
-                  typename Equality = decltype( std::equal_to<>{} )>
-        constexpr
-        UnorderedRangeEqualsMatcher<RangeLike, Equality>
-        UnorderedRangeEquals( RangeLike&& range,
-                              Equality&& predicate = std::equal_to<>{} ) {
-            return { std::forward<decltype(range)>( range ), std::forward<decltype(predicate)>( predicate ) };
+        Range wanted_;
+        Equality equality_;
+    };
+
+    /// Matches a range with the elements of another in any order.
+    template<typename Range, typename Equality>
+    class UnorderedRangeEqualsMatcher final: public MatcherGenericBase
+    {
+    public:
+        constexpr UnorderedRangeEqualsMatcher(Range &&wanted, Equality equality)
+            : wanted_(std::forward<Range>(wanted))
+            , equality_(std::move(equality))
+        {}
+
+        template<typename Actual>
+        constexpr bool
+        match(Actual &&actual) const
+        {
+            using std::begin;
+            using std::end;
+            return ::Catch::Detail::is_permutation(begin(actual),
+                                                   end(actual),
+                                                   begin(wanted_),
+                                                   end(wanted_),
+                                                   equality_);
         }
 
-        /**
-         * Creates a matcher that checks if all elements in a range are equal
-         * to all elements in an initializer list, in some permutation.
-         *
-         * Uses the provided predicate `predicate` to do the comparisons
-         * (defaulting to `std::equal_to`)
-         */
-        template <typename T,
-                  typename Equality = decltype( std::equal_to<>{} )>
-        constexpr
-        UnorderedRangeEqualsMatcher<std::initializer_list<T>, Equality>
-        UnorderedRangeEquals( std::initializer_list<T> range,
-                              Equality&& predicate = std::equal_to<>{} ) {
-            return { range, std::forward<decltype(predicate)>( predicate ) };
+    private:
+        std::string
+        describe() const override
+        {
+            return "unordered elements are "
+                   + ::Catch::Detail::stringify(wanted_);
         }
-    } // namespace Matchers
-} // namespace Catch
 
+        Range wanted_;
+        Equality equality_;
+    };
+
+    namespace Detail
+    {
+        template<typename Range, typename Equality>
+        inline constexpr bool
+            kBorrowsOperands<RangeEqualsMatcher<Range, Equality>>
+            = kBorrows<Range>;
+
+        template<typename Range, typename Equality>
+        inline constexpr bool
+            kBorrowsOperands<UnorderedRangeEqualsMatcher<Range, Equality>>
+            = kBorrows<Range>;
+    } // namespace Detail
+
+    template<typename Range, typename Equality = std::equal_to<>>
+    [[nodiscard]] constexpr RangeEqualsMatcher<Range, Equality>
+    RangeEquals(Range &&wanted, Equality equality = {})
+    {
+        return { std::forward<Range>(wanted), std::move(equality) };
+    }
+
+    template<typename T, typename Equality = std::equal_to<>>
+    [[nodiscard]] constexpr RangeEqualsMatcher<std::initializer_list<T>,
+                                               Equality>
+    RangeEquals(std::initializer_list<T> wanted, Equality equality = {})
+    {
+        return { std::move(wanted), std::move(equality) };
+    }
+
+    template<typename Range, typename Equality = std::equal_to<>>
+    [[nodiscard]] constexpr UnorderedRangeEqualsMatcher<Range, Equality>
+    UnorderedRangeEquals(Range &&wanted, Equality equality = {})
+    {
+        return { std::forward<Range>(wanted), std::move(equality) };
+    }
+
+    template<typename T, typename Equality = std::equal_to<>>
+    [[nodiscard]] constexpr UnorderedRangeEqualsMatcher<
+        std::initializer_list<T>,
+        Equality>
+    UnorderedRangeEquals(std::initializer_list<T> wanted,
+                         Equality equality = {})
+    {
+        return { std::move(wanted), std::move(equality) };
+    }
+} // namespace Catch::Matchers

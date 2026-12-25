@@ -106,6 +106,7 @@ project "ProgmasoftPropertyTests"
         "tests/Progmasoft/Death.tests.cpp",
         "tests/Progmasoft/Stateful.tests.cpp",
         "tests/Progmasoft/Strategy.tests.cpp",
+        "tests/Progmasoft/Matchers.tests.cpp",
         "src/Progmasoft/**.hpp",
     }
     includedirs { "src", generated_include }

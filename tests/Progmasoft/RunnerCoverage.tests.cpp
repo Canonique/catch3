@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Progmasoft.
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // Per-test coverage: `--coverage`, the formats its reports read and write,
@@ -136,6 +137,23 @@ TEST_CASE("LCOV tracefiles are read and written",
     const auto again = Runner::ParseLcov(written);
     CHECK(again.at("/src/a.cpp").lines == a.lines);
     CHECK(again.at("/src/a.cpp").branches == a.branches);
+
+    // Windows llvm-cov tracefiles use drive letters, backslashes and CRLF.
+    const std::string windowsPath = R"(C:\work\src\calc.cpp)";
+    const auto windows = Runner::ParseLcov("SF:" + windowsPath
+                                           + "\r\n"
+                                             "DA:10,4\r\n"
+                                             "BRDA:10,0,0,4\r\n"
+                                             "BRDA:10,0,1,-\r\n"
+                                             "end_of_record\r\n");
+    REQUIRE(windows.size() == 1);
+    const auto &winFile = windows.at(windowsPath);
+    CHECK(winFile.lines.at(10) == 4);
+    CHECK(winFile.branches.at({ 10, 0 }) == 4);
+    CHECK(winFile.branches.at({ 10, 1 }) == 0);
+    const auto windowsAgain = Runner::ParseLcov(Runner::ToLcov(windows));
+    CHECK(windowsAgain.at(windowsPath).lines == winFile.lines);
+    CHECK(windowsAgain.at(windowsPath).branches == winFile.branches);
 }
 
 TEST_CASE("gcov JSON adds up across data files",
@@ -218,7 +236,10 @@ TEST_CASE("Each test of a coverage run gets its own profile and map",
         SKIP("CATCH3_COVERAGE_FIXTURE names no binary built with coverage");
     }
     const Scratch scratch;
-    const auto directory = scratch.Path() / "coverage";
+    // llvm-profdata reads the profiles from a list, where '#' begins a comment
+    // and a comma ends a weight.
+    const std::string name = "#coverage, all";
+    const auto directory = scratch.Path() / name;
     // A profile of an earlier run is removed, not added to.
     std::filesystem::create_directories(directory / "profiles");
     REQUIRE(
@@ -227,7 +248,7 @@ TEST_CASE("Each test of a coverage run gets its own profile and map",
 
     Runner::ChildOptions options;
     options.arguments = { FixtureClient::FromRunfiles(fixture).string(),
-                          "--coverage=" + directory.string(),
+                          "--coverage=" + name,
                           "--no-history",
                           "--color=never" };
     options.workingDirectory = scratch.Path();
