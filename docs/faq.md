@@ -1,6 +1,12 @@
 <a id="top"></a>
 
-> **Catch3 compatibility reference:** This page describes the test-writing API Catch3 shares with Catch2: the macros, such as `TEST_CASE` and `REQUIRE`, and the `Catch::` namespace keep Catch2's names. Headers and build names are Catch3's own (`<Progmasoft/Catch3/TestMacros.hpp>`, `find_package(Catch3)`, `Catch3::Catch3WithMain`). See [Catch3 additions](progmasoft-catch3.md) for Progmasoft APIs.
+> **Catch3 API reference:** Catch3 began as a fork of Catch2 3.16.1; it keeps
+> the test macros (such as `TEST_CASE` and `REQUIRE`) and the `Catch::` names,
+> but does not guarantee compatibility with Catch2.
+> [The release notes](release-notes.md#top) list every difference. Headers and
+> build names are Catch3's own (`<Progmasoft/Catch3/TestMacros.hpp>`,
+> `find_package(Catch3)`, `Catch3::Catch3WithMain`); see
+> [Catch3 additions](progmasoft-catch3.md) for Progmasoft APIs.
 
 # Frequently Asked Questions (FAQ)
 
@@ -39,22 +45,19 @@ as needed later.
 
 ## What is Catch2's ABI stability policy?
 
-The bundled Catch2-compatible engine provides no ABI stability guarantee.
-Its C++ interfaces should be compiled with a consistent compiler and build
-configuration. The Progmasoft C++17 extension library does not currently
-promise a stable binary ABI either.
+Catch3 provides no ABI stability guarantee. Its C++ interfaces should be
+compiled with a consistent compiler and build configuration.
 
-Catch2 is not designed to be distributed as dynamic library, and you
+Catch3 is not designed to be distributed as a dynamic library, and you
 should really be able to compile everything with the same compiler binary.
 
 
 ## What is Catch2's API stability policy?
 
-The historical Catch2 compatibility API retains its upstream names and
-semantics where this fork has not explicitly documented a difference. Catch3
-does not claim that its independently developed Progmasoft extensions inherit
-Catch2's upstream release or API-stability policy. Verify the extension API
-against the Catch3 version you build.
+Catch3 began as a fork of Catch2 3.16.1; it keeps the test macros and the
+`Catch::` names, but does not guarantee compatibility with Catch2.
+[The release notes](release-notes.md#top) list every difference. Verify the
+API against the Catch3 version you build.
 
 
 ## Does Catch2 support running tests in parallel?

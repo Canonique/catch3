@@ -9,10 +9,11 @@ extensions. Start with the [tutorial](tutorial.md#top), then read
 [why Catch3 exists](why-catch3.md).
 
 Every header is under `Progmasoft/Catch3/`, and the library is
-`Catch3::Catch3` (`find_package(Catch3)`, `//:catch3` in Bazel). The pages
-marked as compatibility references describe the test-writing API Catch3
-shares with Catch2: the macros and the `Catch::` namespace. Progmasoft's own
-API lives in the `Progmasoft::Catch3` namespace. Catch3 is not an official
+`Catch3::Catch3` (`find_package(Catch3)`, `//:catch3` in Bazel). Catch3 began
+as a fork of Catch2 3.16.1; it keeps the test macros and the `Catch::` names,
+but does not guarantee compatibility with Catch2, and
+[the release notes](release-notes.md#top) list every difference. Progmasoft's
+own API lives in the `Progmasoft::Catch3` namespace. Catch3 is not an official
 Catch2 release.
 
 ## Reference

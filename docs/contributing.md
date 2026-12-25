@@ -77,24 +77,28 @@ The tools in `tools/` are C++17 and run through Bazel, with arguments after
 
 ## Two parts, two sets of rules
 
-`src/catch2` is the compatibility engine taken from Catch2. Its public API is
-what Catch3 promises to keep: code that compiles against Catch2's headers
-must keep compiling. It stays under the Boost Software License 1.0, keeps the
-`Catch2 Authors` header and follows the style of the surrounding Catch2 code.
-Code that includes its headers needs C++17 or later.
+`src/Progmasoft/Catch3` holds the engine derived from Catch2 3.16.1 alongside
+rewritten Catch3 files. Catch3 keeps the test macros and the `Catch::` names in
+practice, but does not guarantee compatibility with Catch2;
+[the release notes](release-notes.md#top) list every difference. Files
+inherited from Catch2 stay under the Boost Software License 1.0, keep the
+`Catch2 Authors` header and follow the surrounding Catch2 style; rewritten and
+new Catch3 files are under `LGPL-3.0-or-later`. Code that includes Catch3's
+headers needs C++17 or later.
 
 `src/Progmasoft` holds what Progmasoft adds: the runner, the results model,
-property testing and snapshots. It is licensed `LGPL-3.0-or-later`, follows the
-[Progmasoft Core C++ Coding Guidelines](https://github.com/Progmasoft/progmasoft-cpp), is
-C++17, reports recoverable errors with `Expected` rather than exceptions, and
-is formatted with the `.clang-format` beside it.
+property testing, snapshots, approvals and test environment helpers. It is
+licensed `LGPL-3.0-or-later`, follows the
+[Canonique CoreCXX](https://github.com/Canonique/coding-standards) coding
+standards, is C++17, reports recoverable errors with `Expected` rather than
+exceptions, and is formatted with the `.clang-format` beside it.
 
 `//tools:check` checks that every source file carries the header of its part.
 
 
 ## Tests
 
-`tests/SelfTest` tests the compatibility engine; `tests/ExtraTests` tests
+`tests/SelfTest` tests the test-writing API; `tests/ExtraTests` tests
 compile-time configurations and the runner's behaviour around them;
 `tests/Progmasoft` tests the Progmasoft code, and the runner's integration
 tests there start a fixture binary whose tests misbehave on purpose. A bug fix

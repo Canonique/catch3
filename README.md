@@ -12,15 +12,19 @@ serialization.
 The site of Catch3 is [catch3.uk](https://catch3.uk).
 
 > Catch3 is not an official Catch2 release and is not endorsed by Catch2's
-> maintainers. Its current compatibility engine is based on Catch2 3.16.1;
-> upstream-originated files keep their upstream license, the Boost Software
-> License 1.0. Progmasoft-authored additions are under LGPL-3.0-or-later. See
-> [the project scope and compatibility notes](https://catch3.uk/docs/why-catch3/).
+> maintainers. Catch3 began as a fork of Catch2 3.16.1; it keeps the test
+> macros and the `Catch::` names, but does not guarantee compatibility with
+> Catch2. [The release notes](docs/release-notes.md#top) list every difference.
+> Upstream-originated files keep their upstream license, the Boost Software
+> License 1.0; Progmasoft-authored additions are under LGPL-3.0-or-later. See
+> [Why Catch3](https://catch3.uk/docs/why-catch3/).
 
 ## What Catch3 provides
 
-- **Familiar test authoring.** Catch2's test cases, assertions, sections,
-  matchers, generators, listeners and benchmarks keep working unchanged.
+- **Familiar test authoring.** Catch3 keeps the test macros (`TEST_CASE`,
+  `SECTION`, `REQUIRE`, `CHECK`) and the `Catch::` names, while evolving
+  independently from Catch2; [the release notes](docs/release-notes.md#top)
+  list every difference.
 - **A runner of its own.** The [Catch3 runner](https://catch3.uk/docs/progmasoft-runner/)
   runs tests in parallel worker processes, survives crashes and hangs, retries
   failures to tell flaky and order-dependent tests apart, quarantines flaky

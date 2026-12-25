@@ -1,6 +1,12 @@
 <a id="top"></a>
 
-> **Catch3 compatibility reference:** This page describes the test-writing API Catch3 shares with Catch2: the macros, such as `TEST_CASE` and `REQUIRE`, and the `Catch::` namespace keep Catch2's names. Headers and build names are Catch3's own (`<Progmasoft/Catch3/TestMacros.hpp>`, `find_package(Catch3)`, `Catch3::Catch3WithMain`). See [Catch3 additions](progmasoft-catch3.md) for Progmasoft APIs.
+> **Catch3 API reference:** Catch3 began as a fork of Catch2 3.16.1; it keeps
+> the test macros (such as `TEST_CASE` and `REQUIRE`) and the `Catch::` names,
+> but does not guarantee compatibility with Catch2.
+> [The release notes](release-notes.md#top) list every difference. Headers and
+> build names are Catch3's own (`<Progmasoft/Catch3/TestMacros.hpp>`,
+> `find_package(Catch3)`, `Catch3::Catch3WithMain`); see
+> [Catch3 additions](progmasoft-catch3.md) for Progmasoft APIs.
 
 # Compile-time configuration
 

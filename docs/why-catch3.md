@@ -6,10 +6,11 @@ giving Progmasoft room to add capabilities and APIs under a clear ownership,
 namespace, build-target, and licensing boundary.
 
 The name does **not** mean that this is an official Catch2 v3 release, a new
-upstream version, or a project endorsed by Catch2's maintainers. The current
-compatibility engine is based on Catch2's 3.16.1 development line. The project
-is still early-stage. It keeps Catch2's API for writing tests and replaced
-Catch2's runner with [its own](progmasoft-runner.md#top).
+upstream version, or a project endorsed by Catch2's maintainers. Catch3 began
+as a fork of Catch2 3.16.1; it keeps the test macros and the `Catch::` names,
+does not guarantee compatibility with Catch2, and replaced Catch2's runner with
+[its own](progmasoft-runner.md#top). [The release notes](release-notes.md#top)
+list every difference.
 
 ## What is different today?
 
@@ -33,22 +34,16 @@ and test generation.
 
 ## Compatibility policy
 
-Catch2's macros and its `Catch` namespace, with matchers, generators and
-listeners, remain the compatibility surface. The runner, its command line,
-its reports, the header paths and the build names are Catch3's own; moving
-tests from Catch2 means changing their includes and their build files, not
-their bodies. Progmasoft features are added in `Progmasoft::Catch3` and must
-not require users to rewrite existing Catch2 test bodies. The first compatibility goal is source-level
-continuity with the included Catch2 3.16.1 base; this is not a promise that every
-future Catch2 upstream change will be adopted unchanged or that all downstream
-projects have already been validated.
+Catch3 began as a fork of Catch2 3.16.1; it keeps the test macros and the
+`Catch::` names in practice, but it does not guarantee compatibility with
+Catch2. [The release notes](release-notes.md#top) list every difference. The
+runner, its command line, its reports, the header paths and the build names are
+Catch3's own, and new Progmasoft features live in `Progmasoft::Catch3`.
 
 The engine, the runner and the Progmasoft additions are one compiled C++17
 library. Template-based generators and call-site assertion macros remain in
 headers; snapshot I/O, result aggregation, and XML serialization are compiled
 implementations.
-Keep tests for the two areas independently identifiable so additions do not
-silently alter the upstream compatibility baseline.
 
 ## Why a fork instead of a patch series?
 
