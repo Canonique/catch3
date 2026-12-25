@@ -11349,6 +11349,7 @@ namespace Progmasoft::Catch3::Runner
     }
 } // namespace Progmasoft::Catch3::Runner
 // Copyright (c) 2026 Progmasoft.
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #include <atomic>
 
@@ -11982,9 +11983,7 @@ namespace Progmasoft::Catch3::Runner
                 raw.begin(),
                 raw.end(),
                 [](const std::string &path) {
-                    return path.find(',') != std::string::npos
-                           || path.find('\n') != std::string::npos
-                           || path.find('\r') != std::string::npos;
+                    return path.find_first_of("\r\n") != std::string::npos;
                 });
             const auto inputList = directory / "profiles" / "inputs.list";
             std::vector<std::string> arguments{ "merge", "-sparse" };
@@ -11994,6 +11993,9 @@ namespace Progmasoft::Catch3::Runner
                 std::string listText;
                 for (const auto &path : raw)
                 {
+                    // With its weight written out, a path may begin with '#'
+                    // and hold commas.
+                    listText += "1,";
                     listText += path;
                     listText.push_back('\n');
                 }

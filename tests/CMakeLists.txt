@@ -205,7 +205,9 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND CMAKE_CXX_SIMULATE_ID STREQUAL "MSV
   )
   if(_catch3_clang_resource_result EQUAL 0 AND _catch3_clang_resource_dir)
     if(CMAKE_SIZEOF_VOID_P EQUAL 8)
-      if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|aarch64|arm64)$")
+      # What the compiler makes code for; the processor of the system is that
+      # of the host when one builds for the other without a toolchain file.
+      if(MSVC_CXX_ARCHITECTURE_ID MATCHES "^ARM64")
         set(_catch3_clang_arch "aarch64")
       else()
         set(_catch3_clang_arch "x86_64")

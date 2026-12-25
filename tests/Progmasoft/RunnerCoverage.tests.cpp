@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Progmasoft.
+// SPDX-FileCopyrightText: 2026 Canonique <contact@canonique.co>
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // Per-test coverage: `--coverage`, the formats its reports read and write,
@@ -235,7 +236,10 @@ TEST_CASE("Each test of a coverage run gets its own profile and map",
         SKIP("CATCH3_COVERAGE_FIXTURE names no binary built with coverage");
     }
     const Scratch scratch;
-    const auto directory = scratch.Path() / "coverage";
+    // llvm-profdata reads the profiles from a list, where '#' begins a comment
+    // and a comma ends a weight.
+    const std::string name = "#coverage, all";
+    const auto directory = scratch.Path() / name;
     // A profile of an earlier run is removed, not added to.
     std::filesystem::create_directories(directory / "profiles");
     REQUIRE(
@@ -244,7 +248,7 @@ TEST_CASE("Each test of a coverage run gets its own profile and map",
 
     Runner::ChildOptions options;
     options.arguments = { FixtureClient::FromRunfiles(fixture).string(),
-                          "--coverage=" + directory.string(),
+                          "--coverage=" + name,
                           "--no-history",
                           "--color=never" };
     options.workingDirectory = scratch.Path();
