@@ -38,7 +38,7 @@ namespace Catch::Matchers
         StringMatcherType inner_;
 
     public:
-        ExceptionMessageMatchesMatcher(StringMatcherType inner)
+        explicit ExceptionMessageMatchesMatcher(StringMatcherType inner)
             : inner_(std::move(inner))
         {}
 
@@ -59,6 +59,8 @@ namespace Catch::Matchers
     [[nodiscard]] ExceptionMessageMatchesMatcher<StringMatcherType>
     MessageMatches(StringMatcherType &&matcher)
     {
-        return { std::forward<StringMatcherType>(matcher) };
+        return ExceptionMessageMatchesMatcher<StringMatcherType>{
+            std::forward<StringMatcherType>(matcher)
+        };
     }
 } // namespace Catch::Matchers

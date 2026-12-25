@@ -10311,7 +10311,7 @@ namespace Catch::Matchers
         StringMatcherType inner_;
 
     public:
-        ExceptionMessageMatchesMatcher(StringMatcherType inner)
+        explicit ExceptionMessageMatchesMatcher(StringMatcherType inner)
             : inner_(std::move(inner))
         {}
 
@@ -10332,7 +10332,9 @@ namespace Catch::Matchers
     [[nodiscard]] ExceptionMessageMatchesMatcher<StringMatcherType>
     MessageMatches(StringMatcherType &&matcher)
     {
-        return { std::forward<StringMatcherType>(matcher) };
+        return ExceptionMessageMatchesMatcher<StringMatcherType>{
+            std::forward<StringMatcherType>(matcher)
+        };
     }
 } // namespace Catch::Matchers
 // Copyright (c) 2026 Canonique.
@@ -10500,7 +10502,7 @@ namespace Catch::Matchers
         Matcher inner_;
 
     public:
-        constexpr AllMatchMatcher(Matcher inner)
+        constexpr explicit AllMatchMatcher(Matcher inner)
             : inner_(std::move(inner))
         {}
 
@@ -10532,7 +10534,7 @@ namespace Catch::Matchers
         Matcher inner_;
 
     public:
-        constexpr NoneMatchMatcher(Matcher inner)
+        constexpr explicit NoneMatchMatcher(Matcher inner)
             : inner_(std::move(inner))
         {}
 
@@ -10564,7 +10566,7 @@ namespace Catch::Matchers
         Matcher inner_;
 
     public:
-        constexpr AnyMatchMatcher(Matcher inner)
+        constexpr explicit AnyMatchMatcher(Matcher inner)
             : inner_(std::move(inner))
         {}
 
@@ -10659,21 +10661,21 @@ namespace Catch::Matchers
     [[nodiscard]] constexpr AllMatchMatcher<Matcher>
     AllMatch(Matcher &&matcher)
     {
-        return { std::forward<Matcher>(matcher) };
+        return AllMatchMatcher<Matcher>{ std::forward<Matcher>(matcher) };
     }
 
     template <typename Matcher>
     [[nodiscard]] constexpr NoneMatchMatcher<Matcher>
     NoneMatch(Matcher &&matcher)
     {
-        return { std::forward<Matcher>(matcher) };
+        return NoneMatchMatcher<Matcher>{ std::forward<Matcher>(matcher) };
     }
 
     template <typename Matcher>
     [[nodiscard]] constexpr AnyMatchMatcher<Matcher>
     AnyMatch(Matcher &&matcher)
     {
-        return { std::forward<Matcher>(matcher) };
+        return AnyMatchMatcher<Matcher>{ std::forward<Matcher>(matcher) };
     }
 
     [[nodiscard]] inline CATCH_DESTRUCTOR_CONSTEXPR AllTrueMatcher
