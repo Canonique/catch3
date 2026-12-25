@@ -199,8 +199,6 @@ src/Progmasoft/Catch3/Matchers/Predicate.hpp
 src/Progmasoft/Catch3/Matchers/Quantifiers.cpp
 src/Progmasoft/Catch3/Matchers/Quantifiers.hpp
 src/Progmasoft/Catch3/Matchers/RangeEquals.hpp
-src/Progmasoft/Catch3/Matchers/String.cpp
-src/Progmasoft/Catch3/Matchers/String.hpp
 src/Progmasoft/Catch3/Matchers/Vector.hpp
 src/Progmasoft/Catch3/Message.cpp
 src/Progmasoft/Catch3/Message.hpp

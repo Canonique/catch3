@@ -6,5 +6,7 @@ src/Progmasoft/Catch3/Matchers/Internal/Impl.cpp src/catch2/matchers/internal/ca
 src/Progmasoft/Catch3/Matchers/Internal/Impl.hpp src/catch2/matchers/internal/catch_matchers_impl.hpp
 src/Progmasoft/Catch3/Matchers/Matchers.cpp src/catch2/matchers/catch_matchers.cpp
 src/Progmasoft/Catch3/Matchers/Matchers.hpp src/catch2/matchers/catch_matchers.hpp
+src/Progmasoft/Catch3/Matchers/String.cpp src/catch2/matchers/catch_matchers_string.cpp
+src/Progmasoft/Catch3/Matchers/String.hpp src/catch2/matchers/catch_matchers_string.hpp
 src/Progmasoft/Catch3/Matchers/Templated.cpp src/catch2/matchers/catch_matchers_templated.cpp
 src/Progmasoft/Catch3/Matchers/Templated.hpp src/catch2/matchers/catch_matchers_templated.hpp

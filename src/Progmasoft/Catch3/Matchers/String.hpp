@@ -1,79 +1,104 @@
-
-//              Copyright Catch2 Authors
-// Distributed under the Boost Software License, Version 1.0.
-//   (See accompanying file LICENSE.txt or copy at
-//        https://www.boost.org/LICENSE_1_0.txt)
-
-// SPDX-License-Identifier: BSL-1.0
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
 #pragma once
 
+#include <Progmasoft/Catch3/CaseSensitive.hpp>
 #include <Progmasoft/Catch3/Internal/StringRef.hpp>
 #include <Progmasoft/Catch3/Matchers/Matchers.hpp>
-#include <Progmasoft/Catch3/CaseSensitive.hpp>
 
 #include <string>
 
-namespace Catch {
-namespace Matchers {
-
-    class StringMatcherBase : public MatcherBase<std::string> {
+namespace Catch::Matchers
+{
+    /// Common base for literal string matchers with configurable case folding.
+    class StringMatcherBase: public MatcherBase<std::string>
+    {
     protected:
-        std::string m_target;
-        StringRef m_operation;
-        CaseSensitive m_caseSensitivity;
+        std::string target_;
+        StringRef operation_;
+        CaseSensitive sensitivity_;
 
-        StringMatcherBase( std::string target,
-                           StringRef operation,
-                           CaseSensitive caseSensitivity );
-    public:
-        std::string describe() const override;
-    };
-
-    class StringEqualsMatcher final : public StringMatcherBase {
-    public:
-        StringEqualsMatcher( std::string comparator, CaseSensitive caseSensitivity );
-        bool match( std::string const& source ) const override;
-    };
-    class StringContainsMatcher final : public StringMatcherBase {
-    public:
-        StringContainsMatcher( std::string comparator,
-                               CaseSensitive caseSensitivity );
-        bool match( std::string const& source ) const override;
-    };
-    class StartsWithMatcher final : public StringMatcherBase {
-    public:
-        StartsWithMatcher( std::string comparator,
-                           CaseSensitive caseSensitivity );
-        bool match( std::string const& source ) const override;
-    };
-    class EndsWithMatcher final : public StringMatcherBase {
-    public:
-        EndsWithMatcher( std::string comparator,
-                         CaseSensitive caseSensitivity );
-        bool match( std::string const& source ) const override;
-    };
-
-    class RegexMatcher final : public MatcherBase<std::string> {
-        std::string m_regex;
-        CaseSensitive m_caseSensitivity;
+        StringMatcherBase(std::string target,
+                          StringRef operation,
+                          CaseSensitive sensitivity);
 
     public:
-        RegexMatcher( std::string regex, CaseSensitive caseSensitivity );
-        bool match( std::string const& matchee ) const override;
-        std::string describe() const override;
+        [[nodiscard]] std::string
+        describe() const override;
     };
 
-    //! Creates matcher that accepts strings that are exactly equal to `str`
-    StringEqualsMatcher Equals( std::string str, CaseSensitive caseSensitivity = CaseSensitive::Yes );
-    //! Creates matcher that accepts strings that contain `str`
-    StringContainsMatcher ContainsSubstring( std::string str, CaseSensitive caseSensitivity = CaseSensitive::Yes );
-    //! Creates matcher that accepts strings that _end_ with `str`
-    EndsWithMatcher EndsWith( std::string str, CaseSensitive caseSensitivity = CaseSensitive::Yes );
-    //! Creates matcher that accepts strings that _start_ with `str`
-    StartsWithMatcher StartsWith( std::string str, CaseSensitive caseSensitivity = CaseSensitive::Yes );
-    //! Creates matcher that accepts strings matching `regex`
-    RegexMatcher Matches( std::string regex, CaseSensitive caseSensitivity = CaseSensitive::Yes );
+    class StringEqualsMatcher final: public StringMatcherBase
+    {
+    public:
+        StringEqualsMatcher(std::string expected, CaseSensitive sensitivity);
 
-} // namespace Matchers
-} // namespace Catch
+        [[nodiscard]] bool
+        match(std::string const &candidate) const override;
+    };
 
+    class StringContainsMatcher final: public StringMatcherBase
+    {
+    public:
+        StringContainsMatcher(std::string needle, CaseSensitive sensitivity);
+
+        [[nodiscard]] bool
+        match(std::string const &candidate) const override;
+    };
+
+    class StartsWithMatcher final: public StringMatcherBase
+    {
+    public:
+        StartsWithMatcher(std::string prefix, CaseSensitive sensitivity);
+
+        [[nodiscard]] bool
+        match(std::string const &candidate) const override;
+    };
+
+    class EndsWithMatcher final: public StringMatcherBase
+    {
+    public:
+        EndsWithMatcher(std::string suffix, CaseSensitive sensitivity);
+
+        [[nodiscard]] bool
+        match(std::string const &candidate) const override;
+    };
+
+    class RegexMatcher final: public MatcherBase<std::string>
+    {
+        std::string pattern_;
+        CaseSensitive sensitivity_;
+
+    public:
+        RegexMatcher(std::string pattern, CaseSensitive sensitivity);
+
+        [[nodiscard]] bool
+        match(std::string const &candidate) const override;
+
+        [[nodiscard]] std::string
+        describe() const override;
+    };
+
+    /// Matches strings equal to `str`.
+    [[nodiscard]] StringEqualsMatcher
+    Equals(std::string str, CaseSensitive caseSensitivity = CaseSensitive::Yes);
+
+    /// Matches strings containing `str` as a substring.
+    [[nodiscard]] StringContainsMatcher
+    ContainsSubstring(std::string str,
+                      CaseSensitive caseSensitivity = CaseSensitive::Yes);
+
+    /// Matches strings ending with `str`.
+    [[nodiscard]] EndsWithMatcher
+    EndsWith(std::string str,
+             CaseSensitive caseSensitivity = CaseSensitive::Yes);
+
+    /// Matches strings starting with `str`.
+    [[nodiscard]] StartsWithMatcher
+    StartsWith(std::string str,
+               CaseSensitive caseSensitivity = CaseSensitive::Yes);
+
+    /// Matches strings accepted by ECMAScript regular expression `regex`.
+    [[nodiscard]] RegexMatcher
+    Matches(std::string regex,
+            CaseSensitive caseSensitivity = CaseSensitive::Yes);
+} // namespace Catch::Matchers

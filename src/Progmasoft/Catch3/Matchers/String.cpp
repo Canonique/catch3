@@ -1,150 +1,218 @@
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
 
-//              Copyright Catch2 Authors
-// Distributed under the Boost Software License, Version 1.0.
-//   (See accompanying file LICENSE.txt or copy at
-//        https://www.boost.org/LICENSE_1_0.txt)
-
-// SPDX-License-Identifier: BSL-1.0
 #include <Progmasoft/Catch3/Matchers/String.hpp>
-#include <Progmasoft/Catch3/Internal/StringManip.hpp>
 #include <Progmasoft/Catch3/ToString.hpp>
-#include <Progmasoft/Catch3/Internal/CaseInsensitiveComparisons.hpp>
 
+#include <algorithm>
 #include <regex>
+#include <string_view>
 #include <utility>
 
-namespace Catch {
+namespace Catch::Matchers
+{
+    namespace
+    {
+        constexpr char
+        AsciiLower(char ch) noexcept
+        {
+            return (ch >= 'A' && ch <= 'Z')
+                       ? static_cast<char>(ch - 'A' + 'a')
+                       : ch;
+        }
 
-    namespace {
-        constexpr StringRef caseSensitivitySuffix( CaseSensitive caseSensitivity ) {
-            return caseSensitivity == CaseSensitive::Yes
-                       ? StringRef{}
-                       : " (case insensitive)"_sr;
+        constexpr bool
+        SameChar(char left, char right, CaseSensitive sensitivity) noexcept
+        {
+            return sensitivity == CaseSensitive::Yes
+                       ? left == right
+                       : AsciiLower(left) == AsciiLower(right);
+        }
+
+        bool
+        EqualViews(std::string_view left,
+                   std::string_view right,
+                   CaseSensitive sensitivity) noexcept
+        {
+            if (left.size() != right.size())
+            {
+                return false;
+            }
+            if (sensitivity == CaseSensitive::Yes)
+            {
+                return left == right;
+            }
+            return std::equal(left.begin(),
+                              left.end(),
+                              right.begin(),
+                              [](char a, char b) {
+                                  return AsciiLower(a) == AsciiLower(b);
+                              });
+        }
+
+        constexpr std::string_view
+        SensitivityTag(CaseSensitive sensitivity) noexcept
+        {
+            return sensitivity == CaseSensitive::Yes ? std::string_view{}
+                                                     : " (case insensitive)";
         }
     } // namespace
 
-namespace Matchers {
+    StringMatcherBase::StringMatcherBase(std::string target,
+                                         StringRef operation,
+                                         CaseSensitive sensitivity)
+        : target_(std::move(target))
+        , operation_(operation)
+        , sensitivity_(sensitivity)
+    {}
 
-    StringMatcherBase::StringMatcherBase( std::string target,
-                                          StringRef operation,
-                                          CaseSensitive caseSensitivity ):
-        m_target( std::move( target ) ),
-        m_operation( operation ),
-        m_caseSensitivity( caseSensitivity ) {}
-
-
-    std::string StringMatcherBase::describe() const {
-        std::string description;
-        description.reserve(5 + m_operation.size() + m_target.size() +
-                                    caseSensitivitySuffix(m_caseSensitivity).size());
-        description += m_operation;
-        description += ": \"";
-        description += m_target;
-        description += '"';
-        description += caseSensitivitySuffix(m_caseSensitivity);
-        return description;
+    std::string
+    StringMatcherBase::describe() const
+    {
+        const std::string_view op(operation_.data(), operation_.size());
+        const std::string_view tag = SensitivityTag(sensitivity_);
+        std::string output;
+        output.reserve(op.size() + 3 + target_.size() + 1 + tag.size());
+        output.append(op);
+        output.append(": \"");
+        output.append(target_);
+        output.push_back('"');
+        output.append(tag);
+        return output;
     }
 
+    StringEqualsMatcher::StringEqualsMatcher(std::string expected,
+                                             CaseSensitive sensitivity)
+        : StringMatcherBase(std::move(expected), "equals"_sr, sensitivity)
+    {}
 
-    StringEqualsMatcher::StringEqualsMatcher( std::string comparator, CaseSensitive caseSensitivity ):
-        StringMatcherBase( std::move( comparator ), "equals"_sr, caseSensitivity ) {}
+    bool
+    StringEqualsMatcher::match(std::string const &candidate) const
+    {
+        return EqualViews(candidate, target_, sensitivity_);
+    }
 
-    bool StringEqualsMatcher::match( std::string const& source ) const {
-        if (m_caseSensitivity == CaseSensitive::Yes) {
-            return m_target == source;
+    StringContainsMatcher::StringContainsMatcher(std::string needle,
+                                                 CaseSensitive sensitivity)
+        : StringMatcherBase(std::move(needle), "contains"_sr, sensitivity)
+    {}
+
+    bool
+    StringContainsMatcher::match(std::string const &candidate) const
+    {
+        const std::string_view haystack(candidate);
+        const std::string_view needle(target_);
+        if (sensitivity_ == CaseSensitive::Yes)
+        {
+            return haystack.find(needle) != std::string_view::npos;
         }
-        if (m_target.size() != source.size()) { return false; }
-        Catch::Detail::CaseInsensitiveEqualTo eq;
-        return eq( m_target, source );
-    }
-
-
-    StringContainsMatcher::StringContainsMatcher(
-        std::string comparator, CaseSensitive caseSensitivity ):
-        StringMatcherBase( std::move( comparator ), "contains"_sr, caseSensitivity ) {}
-
-    bool StringContainsMatcher::match( std::string const& source ) const {
-        if ( m_caseSensitivity == CaseSensitive::Yes ) {
-            return contains( source, m_target );
+        if (needle.size() > haystack.size())
+        {
+            return false;
         }
-        if ( source.size() < m_target.size() ) { return false; }
-        StringRef as_ref( source );
-        // The worst case of this is O(m*n), which is terrible, BUT:
-        //  * The average case is much better, the worst case only happens rarely
-        //  * We can implement BMH/other better searchers later if it matters
-        Catch::Detail::CaseInsensitiveEqualTo eq;
-        for (size_t i = 0; i < source.size(); ++i) {
-            const auto substr = as_ref.substr( i, m_target.size() );
-            bool found = eq( substr, m_target );
-            if ( found ) { return true; }
+        const auto pos
+            = std::search(haystack.begin(),
+                          haystack.end(),
+                          needle.begin(),
+                          needle.end(),
+                          [](char left, char right) {
+                              return SameChar(left, right, CaseSensitive::No);
+                          });
+        return pos != haystack.end() || needle.empty();
+    }
+
+    StartsWithMatcher::StartsWithMatcher(std::string prefix,
+                                         CaseSensitive sensitivity)
+        : StringMatcherBase(std::move(prefix), "starts with"_sr, sensitivity)
+    {}
+
+    bool
+    StartsWithMatcher::match(std::string const &candidate) const
+    {
+        const std::string_view view(candidate);
+        if (view.size() < target_.size())
+        {
+            return false;
         }
-        return false;
+        return EqualViews(view.substr(0, target_.size()),
+                          target_,
+                          sensitivity_);
     }
 
+    EndsWithMatcher::EndsWithMatcher(std::string suffix,
+                                     CaseSensitive sensitivity)
+        : StringMatcherBase(std::move(suffix), "ends with"_sr, sensitivity)
+    {}
 
-    StartsWithMatcher::StartsWithMatcher( std::string comparator,
-                                          CaseSensitive caseSensitivity ):
-        StringMatcherBase( std::move( comparator ), "starts with"_sr, caseSensitivity ) {}
-
-    bool StartsWithMatcher::match( std::string const& source ) const {
-        if ( m_caseSensitivity == CaseSensitive::Yes ) {
-            return startsWith( source, m_target );
+    bool
+    EndsWithMatcher::match(std::string const &candidate) const
+    {
+        const std::string_view view(candidate);
+        if (view.size() < target_.size())
+        {
+            return false;
         }
-        if (source.size() < m_target.size()) { return false; }
-        Catch::Detail::CaseInsensitiveEqualTo eq;
-        return eq(
-            StringRef( source ).substr( 0, m_target.size() ), m_target );
+        return EqualViews(view.substr(view.size() - target_.size()),
+                          target_,
+                          sensitivity_);
     }
 
+    RegexMatcher::RegexMatcher(std::string pattern, CaseSensitive sensitivity)
+        : pattern_(std::move(pattern))
+        , sensitivity_(sensitivity)
+    {}
 
-    EndsWithMatcher::EndsWithMatcher( std::string comparator,
-                                      CaseSensitive caseSensitivity ):
-        StringMatcherBase( std::move( comparator ), "ends with"_sr, caseSensitivity ) {}
-
-    bool EndsWithMatcher::match( std::string const& source ) const {
-        if ( m_caseSensitivity == CaseSensitive::Yes ) {
-            return endsWith( source, m_target );
+    bool
+    RegexMatcher::match(std::string const &candidate) const
+    {
+        auto syntax = std::regex::ECMAScript;
+        if (sensitivity_ == CaseSensitive::No)
+        {
+            syntax |= std::regex::icase;
         }
-        if ( source.size() < m_target.size() ) { return false; }
-        Catch::Detail::CaseInsensitiveEqualTo eq;
-        const size_t start_point = source.size() - m_target.size();
-        return eq( StringRef( source ).substr( start_point, m_target.size() ), m_target );
+        const std::regex compiled(pattern_, syntax);
+        return std::regex_match(candidate, compiled);
     }
 
-
-
-    RegexMatcher::RegexMatcher(std::string regex, CaseSensitive caseSensitivity): m_regex(std::move( regex )), m_caseSensitivity(caseSensitivity) {}
-
-    bool RegexMatcher::match(std::string const& matchee) const {
-        auto flags = std::regex::ECMAScript; // ECMAScript is the default syntax option anyway
-        if (m_caseSensitivity == CaseSensitive::No) {
-            flags |= std::regex::icase;
-        }
-        auto reg = std::regex(m_regex, flags);
-        return std::regex_match(matchee, reg);
+    std::string
+    RegexMatcher::describe() const
+    {
+        const std::string_view suffix
+            = sensitivity_ == CaseSensitive::Yes ? " case sensitively"
+                                                 : " case insensitively";
+        std::string output = "matches ";
+        output.append(Catch::Detail::stringify(pattern_));
+        output.append(suffix);
+        return output;
     }
 
-    std::string RegexMatcher::describe() const {
-        return "matches " + ::Catch::Detail::stringify(m_regex) + ((m_caseSensitivity == CaseSensitive::Yes)? " case sensitively" : " case insensitively");
+    StringEqualsMatcher
+    Equals(std::string str, CaseSensitive caseSensitivity)
+    {
+        return StringEqualsMatcher(std::move(str), caseSensitivity);
     }
 
-
-    StringEqualsMatcher Equals( std::string str, CaseSensitive caseSensitivity ) {
-        return StringEqualsMatcher( std::move( str ), caseSensitivity );
-    }
-    StringContainsMatcher ContainsSubstring( std::string str, CaseSensitive caseSensitivity ) {
-        return StringContainsMatcher( std::move( str ), caseSensitivity );
-    }
-    EndsWithMatcher EndsWith( std::string str, CaseSensitive caseSensitivity ) {
-        return EndsWithMatcher( std::move( str ), caseSensitivity );
-    }
-    StartsWithMatcher StartsWith( std::string str, CaseSensitive caseSensitivity ) {
-        return StartsWithMatcher( std::move( str ), caseSensitivity );
+    StringContainsMatcher
+    ContainsSubstring(std::string str, CaseSensitive caseSensitivity)
+    {
+        return StringContainsMatcher(std::move(str), caseSensitivity);
     }
 
-    RegexMatcher Matches(std::string regex, CaseSensitive caseSensitivity) {
-        return RegexMatcher( std::move( regex ), caseSensitivity );
+    EndsWithMatcher
+    EndsWith(std::string str, CaseSensitive caseSensitivity)
+    {
+        return EndsWithMatcher(std::move(str), caseSensitivity);
     }
 
-} // namespace Matchers
-} // namespace Catch
+    StartsWithMatcher
+    StartsWith(std::string str, CaseSensitive caseSensitivity)
+    {
+        return StartsWithMatcher(std::move(str), caseSensitivity);
+    }
+
+    RegexMatcher
+    Matches(std::string regex, CaseSensitive caseSensitivity)
+    {
+        return RegexMatcher(std::move(regex), caseSensitivity);
+    }
+} // namespace Catch::Matchers
