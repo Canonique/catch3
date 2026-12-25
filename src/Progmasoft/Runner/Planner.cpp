@@ -217,7 +217,8 @@ namespace Progmasoft::Catch3::Runner
             if (inputs.coverageMap != nullptr)
             {
                 if (const auto *covered =
-                        inputs.coverageMap->FindTest(entry.name))
+                        inputs.coverageMap->FindTest(entry.name);
+                    covered != nullptr && covered->HasCoveredLines())
                 {
                     impacts[index] = ChangeImpact::EvaluateTestImpact(
                         *covered, effectiveLineChanges);

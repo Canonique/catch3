@@ -515,6 +515,8 @@ namespace Canonique::Catch3::Runner
         };
 
         std::size_t start = 0;
+        std::size_t hunkOldRemaining = 0;
+        std::size_t hunkNewRemaining = 0;
         while (start < diffText.size())
         {
             auto end = diffText.find('\n', start);
@@ -528,6 +530,38 @@ namespace Canonique::Catch3::Runner
                 line.remove_suffix(1);
             }
             start = end < diffText.size() ? end + 1 : end;
+
+            // Consume hunk body lines before inspecting file headers so diff
+            // content such as Markdown `---` or embedded `diff --git` lines
+            // cannot spoof file headers.
+            if (hunkOldRemaining > 0 || hunkNewRemaining > 0)
+            {
+                if (StartsWith(line, "\\ "))
+                {
+                    continue;
+                }
+                if (!line.empty() && line.front() == '-'
+                    && hunkOldRemaining > 0)
+                {
+                    --hunkOldRemaining;
+                    continue;
+                }
+                if (!line.empty() && line.front() == '+'
+                    && hunkNewRemaining > 0)
+                {
+                    --hunkNewRemaining;
+                    continue;
+                }
+                if (!line.empty() && line.front() == ' ' && hunkOldRemaining > 0
+                    && hunkNewRemaining > 0)
+                {
+                    --hunkOldRemaining;
+                    --hunkNewRemaining;
+                    continue;
+                }
+                hunkOldRemaining = 0;
+                hunkNewRemaining = 0;
+            }
 
             if (StartsWith(line, "diff --git "))
             {
@@ -577,6 +611,8 @@ namespace Canonique::Catch3::Runner
                                     hunk->newStart,
                                     hunk->newCount,
                                     current.wholeFile);
+                    hunkOldRemaining = hunk->oldCount;
+                    hunkNewRemaining = hunk->newCount;
                 }
             }
         }

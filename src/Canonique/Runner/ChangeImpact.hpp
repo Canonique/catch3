@@ -44,6 +44,20 @@ namespace Canonique::Catch3::Runner
     {
         std::string name;
         std::vector<CoveredFileLines> files;
+
+        /// True when at least one file records one or more executed lines.
+        [[nodiscard]] bool
+        HasCoveredLines() const noexcept
+        {
+            for (const auto &file : files)
+            {
+                if (!file.lines.empty())
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
     };
 
     /// Per-test coverage map used to match Git changes to impacted tests.

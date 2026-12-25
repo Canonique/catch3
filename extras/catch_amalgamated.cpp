@@ -230,6 +230,20 @@ namespace Canonique::Catch3::Runner
     {
         std::string name;
         std::vector<CoveredFileLines> files;
+
+        /// True when at least one file records one or more executed lines.
+        [[nodiscard]] bool
+        HasCoveredLines() const noexcept
+        {
+            for (const auto &file : files)
+            {
+                if (!file.lines.empty())
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
     };
 
     /// Per-test coverage map used to match Git changes to impacted tests.
@@ -13243,14 +13257,16 @@ namespace Progmasoft::Catch3::Runner
         changes.root = std::filesystem::path{rootLines.front()};
         changes.commit = CurrentCommit(directory);
         const std::string base = revision.empty() ? "HEAD" : revision;
-        auto changed =
-            Git(changes.root, {"diff", "--name-only", "--no-renames", base});
+        auto changed = Git(
+            changes.root,
+            {"diff", "--no-color", "--name-only", "--no-renames", base});
         if (!changed)
         {
             return changed.GetError();
         }
         auto diff = Git(changes.root,
                         {"diff",
+                         "--no-color",
                          "--unified=0",
                          "--no-renames",
                          "--no-ext-diff",
@@ -13269,15 +13285,24 @@ namespace Progmasoft::Catch3::Runner
                 Canonique::Catch3::Runner::ParseUnifiedDiff(*diff,
                                                             changes.root);
         }
-        else
-        {
-            for (const auto &file : changes.files)
+        const auto ensureWholeFile = [&](const std::filesystem::path &path) {
+            const bool present = std::any_of(
+                changes.lineChanges.begin(),
+                changes.lineChanges.end(),
+                [&](const Canonique::Catch3::Runner::ChangedFileLines &entry) {
+                    return SameSourceFile(entry.file, path);
+                });
+            if (!present)
             {
                 Canonique::Catch3::Runner::ChangedFileLines entry;
-                entry.file = file;
+                entry.file = path;
                 entry.wholeFile = true;
                 changes.lineChanges.push_back(std::move(entry));
             }
+        };
+        for (const auto &file : changes.files)
+        {
+            ensureWholeFile(file);
         }
         if (untracked)
         {
@@ -13285,10 +13310,7 @@ namespace Progmasoft::Catch3::Runner
             {
                 const auto path = changes.root / line;
                 changes.files.push_back(path);
-                Canonique::Catch3::Runner::ChangedFileLines entry;
-                entry.file = path;
-                entry.wholeFile = true;
-                changes.lineChanges.push_back(std::move(entry));
+                ensureWholeFile(path);
             }
         }
         return changes;
@@ -16136,7 +16158,8 @@ namespace Progmasoft::Catch3::Runner
             if (inputs.coverageMap != nullptr)
             {
                 if (const auto *covered =
-                        inputs.coverageMap->FindTest(entry.name))
+                        inputs.coverageMap->FindTest(entry.name);
+                    covered != nullptr && covered->HasCoveredLines())
                 {
                     impacts[index] = ChangeImpact::EvaluateTestImpact(
                         *covered, effectiveLineChanges);
@@ -21330,6 +21353,118 @@ namespace Progmasoft::Catch3
             return result.Succeeded() ? 0 : Catch::UnspecifiedErrorExitCode;
         }
 
+        bool
+        LoadCoverageMapIfRequested(
+            const Runner::Options &options,
+            std::optional<Canonique::Catch3::Runner::CoverageImpactMap> &out)
+        {
+            if (options.coverageMap.empty())
+            {
+                return true;
+            }
+            auto loaded = Canonique::Catch3::Runner::LoadCoverageImpactMap(
+                options.coverageMap);
+            if (!loaded.Succeeded())
+            {
+                PrintError(loaded.error);
+                return false;
+            }
+            out = std::move(loaded.map);
+            return true;
+        }
+
+        void
+        ReadChangesOnce(const Runner::Options &options,
+                        const Runner::Catalog &catalog,
+                        std::optional<Runner::Changes> &changes,
+                        std::vector<std::string> &notes)
+        {
+            if (changes)
+            {
+                return;
+            }
+            auto read = Runner::ReadChanges(SourceDirectory(catalog),
+                                            options.changesSince);
+            if (read)
+            {
+                changes = std::move(*read);
+            }
+            else if (options.selection == Runner::Selection::kChanged
+                     || options.selection == Runner::Selection::kSmart)
+            {
+                notes.push_back(read.GetError().Message());
+            }
+        }
+
+        bool
+        ResolveListSelection(
+            const Runner::Options &options,
+            const Runner::Catalog &catalog,
+            const std::filesystem::path &historyFile,
+            const Canonique::Catch3::Runner::CoverageImpactMap *coverageMap,
+            std::optional<Runner::Changes> &changes,
+            std::vector<std::size_t> &matched,
+            std::vector<std::string> &notes)
+        {
+            if (options.shard.count <= 1
+                && options.selection == Runner::Selection::kAll)
+            {
+                return true;
+            }
+            // A shard or selection lists the tests it would run, dependencies
+            // included, in registration order.
+            Runner::History listHistory;
+            const bool needsHistory
+                = options.historyEnabled
+                  && (options.selection == Runner::Selection::kFailed
+                      || options.selection == Runner::Selection::kNew
+                      || options.selection == Runner::Selection::kSmart);
+            if (needsHistory)
+            {
+                if (auto loaded = Runner::History::Load(historyFile))
+                {
+                    listHistory = std::move(*loaded);
+                }
+            }
+            if (options.selection == Runner::Selection::kChanged
+                || options.selection == Runner::Selection::kSmart)
+            {
+                ReadChangesOnce(options, catalog, changes, notes);
+            }
+            Runner::PlanInputs inputs;
+            inputs.catalog = &catalog;
+            inputs.matched = matched;
+            inputs.history = needsHistory ? &listHistory : nullptr;
+            inputs.changes = changes ? &*changes : nullptr;
+            inputs.coverageMap = coverageMap;
+            Runner::Options listing = options;
+            listing.order = Runner::Order::kDeclared;
+            auto plan = Runner::MakePlan(listing, inputs);
+            if (!plan)
+            {
+                PrintError(plan.GetError().Message());
+                return false;
+            }
+            // Write Git errors and selection summaries to stderr so stdout
+            // stays machine-readable for --list=names and --list=json while
+            // never hiding a narrowed or failed selection.
+            for (const auto &note : notes)
+            {
+                std::fprintf(stderr, "note: %s\n", note.c_str());
+            }
+            for (const auto &note : plan->notes)
+            {
+                std::fprintf(stderr, "note: %s\n", note.c_str());
+            }
+            matched.clear();
+            for (const auto &test : plan->tests)
+            {
+                matched.push_back(test.entry->index);
+            }
+            std::sort(matched.begin(), matched.end());
+            return true;
+        }
+
         int
         Run(const std::vector<std::string> &arguments)
         {
@@ -21425,17 +21560,9 @@ namespace Progmasoft::Catch3
             }
             std::optional<Canonique::Catch3::Runner::CoverageImpactMap>
                 coverageMap;
-            if (!options.coverageMap.empty())
+            if (!LoadCoverageMapIfRequested(options, coverageMap))
             {
-                auto loaded
-                    = Canonique::Catch3::Runner::LoadCoverageImpactMap(
-                        options.coverageMap);
-                if (!loaded.Succeeded())
-                {
-                    PrintError(loaded.error);
-                    return Catch::UnspecifiedErrorExitCode;
-                }
-                coverageMap = std::move(loaded.map);
+                return Catch::UnspecifiedErrorExitCode;
             }
 
             std::vector<std::string> unmatched;
@@ -21443,70 +21570,19 @@ namespace Progmasoft::Catch3
             const std::filesystem::path historyFile
                 = HistoryFileOf(options, program, programName);
             std::optional<Runner::Changes> changes;
-            const auto readChanges = [&] {
-                if (changes)
-                {
-                    return;
-                }
-                auto read = Runner::ReadChanges(SourceDirectory(*catalog),
-                                                options.changesSince);
-                if (read)
-                {
-                    changes = std::move(*read);
-                }
-                else if (options.selection == Runner::Selection::kChanged
-                         || options.selection == Runner::Selection::kSmart)
-                {
-                    notes.push_back(read.GetError().Message());
-                }
-            };
             if (options.mode == Runner::Mode::kListTests
                 || options.mode == Runner::Mode::kListTags)
             {
-                if (options.shard.count > 1
-                    || options.selection != Runner::Selection::kAll)
+                if (!ResolveListSelection(
+                        options,
+                        *catalog,
+                        historyFile,
+                        coverageMap ? &*coverageMap : nullptr,
+                        changes,
+                        matched,
+                        notes))
                 {
-                    // A shard or selection lists the tests it would run,
-                    // dependencies included, in registration order.
-                    Runner::History listHistory;
-                    const bool needsHistory
-                        = options.historyEnabled
-                          && (options.selection == Runner::Selection::kFailed
-                              || options.selection == Runner::Selection::kNew
-                              || options.selection == Runner::Selection::kSmart);
-                    if (needsHistory)
-                    {
-                        if (auto loaded = Runner::History::Load(historyFile))
-                        {
-                            listHistory = std::move(*loaded);
-                        }
-                    }
-                    if (options.selection == Runner::Selection::kChanged
-                        || options.selection == Runner::Selection::kSmart)
-                    {
-                        readChanges();
-                    }
-                    Runner::PlanInputs inputs;
-                    inputs.catalog = &*catalog;
-                    inputs.matched = matched;
-                    inputs.history = needsHistory ? &listHistory : nullptr;
-                    inputs.changes = changes ? &*changes : nullptr;
-                    inputs.coverageMap
-                        = coverageMap ? &*coverageMap : nullptr;
-                    Runner::Options listing = options;
-                    listing.order = Runner::Order::kDeclared;
-                    auto plan = Runner::MakePlan(listing, inputs);
-                    if (!plan)
-                    {
-                        PrintError(plan.GetError().Message());
-                        return Catch::UnspecifiedErrorExitCode;
-                    }
-                    matched.clear();
-                    for (const auto &test : plan->tests)
-                    {
-                        matched.push_back(test.entry->index);
-                    }
-                    std::sort(matched.begin(), matched.end());
+                    return Catch::UnspecifiedErrorExitCode;
                 }
                 return List(options, *catalog, matched, programName);
             }
@@ -21542,7 +21618,7 @@ namespace Progmasoft::Catch3
                 || options.selection == Runner::Selection::kSmart
                 || coverageMap.has_value())
             {
-                readChanges();
+                ReadChangesOnce(options, *catalog, changes, notes);
             }
 
             Runner::PlanInputs inputs;
@@ -21677,7 +21753,7 @@ namespace Progmasoft::Catch3
                               });
             if (anyFailure)
             {
-                readChanges();
+                ReadChangesOnce(options, *catalog, changes, notes);
             }
             Runner::AnalysisInputs analysis;
             analysis.history = options.historyEnabled ? &history : nullptr;
@@ -24047,6 +24123,8 @@ namespace Canonique::Catch3::Runner
         };
 
         std::size_t start = 0;
+        std::size_t hunkOldRemaining = 0;
+        std::size_t hunkNewRemaining = 0;
         while (start < diffText.size())
         {
             auto end = diffText.find('\n', start);
@@ -24060,6 +24138,38 @@ namespace Canonique::Catch3::Runner
                 line.remove_suffix(1);
             }
             start = end < diffText.size() ? end + 1 : end;
+
+            // Consume hunk body lines before inspecting file headers so diff
+            // content such as Markdown `---` or embedded `diff --git` lines
+            // cannot spoof file headers.
+            if (hunkOldRemaining > 0 || hunkNewRemaining > 0)
+            {
+                if (StartsWith(line, "\\ "))
+                {
+                    continue;
+                }
+                if (!line.empty() && line.front() == '-'
+                    && hunkOldRemaining > 0)
+                {
+                    --hunkOldRemaining;
+                    continue;
+                }
+                if (!line.empty() && line.front() == '+'
+                    && hunkNewRemaining > 0)
+                {
+                    --hunkNewRemaining;
+                    continue;
+                }
+                if (!line.empty() && line.front() == ' ' && hunkOldRemaining > 0
+                    && hunkNewRemaining > 0)
+                {
+                    --hunkOldRemaining;
+                    --hunkNewRemaining;
+                    continue;
+                }
+                hunkOldRemaining = 0;
+                hunkNewRemaining = 0;
+            }
 
             if (StartsWith(line, "diff --git "))
             {
@@ -24109,6 +24219,8 @@ namespace Canonique::Catch3::Runner
                                     hunk->newStart,
                                     hunk->newCount,
                                     current.wholeFile);
+                    hunkOldRemaining = hunk->oldCount;
+                    hunkNewRemaining = hunk->newCount;
                 }
             }
         }

@@ -228,6 +228,27 @@ TEST_CASE("Unified diff parsing extracts changed, inserted, deleted and binary "
     CHECK(parsed[3].file == root / "dir/my file.cpp");
     CHECK(parsed[3].oldLines == std::vector<std::size_t>{ 7, 8 });
     CHECK(parsed[3].newLines == std::vector<std::size_t>{ 7, 8 });
+
+    SECTION("hunk body lines resembling file headers do not corrupt parsing")
+    {
+        const std::string tricky
+            = "diff --git a/docs/guide.md b/docs/guide.md\n"
+              "--- a/docs/guide.md\n"
+              "+++ b/docs/guide.md\n"
+              "@@ -3,2 +3,3 @@\n"
+              "--- old-separator\n"
+              "-diff --git a/spoof.cpp b/spoof.cpp\n"
+              "+++ new-separator\n"
+              "+--- another-rule\n"
+              "+diff --git a/fake.cpp b/fake.cpp\n";
+        const auto trickyParsed = ChangeImpact::ParseUnifiedDiff(tricky, root);
+        REQUIRE(trickyParsed.size() == 1);
+        CHECK(trickyParsed.front().file == root / "docs/guide.md");
+        CHECK(trickyParsed.front().oldLines
+              == std::vector<std::size_t>{ 3, 4 });
+        CHECK(trickyParsed.front().newLines
+              == std::vector<std::size_t>{ 3, 4, 5 });
+    }
 }
 
 TEST_CASE("CoverageImpactMap loads coverage.json from file or directory and "
@@ -486,6 +507,50 @@ TEST_CASE("Planner selects tests by per-test coverage of Git changes and "
         CHECK_THAT(plan->notes.front(),
                    ContainsSubstring("prioritized 2 of 5"));
     }
+
+    SECTION("coverage entries without covered lines fall back to source-file "
+            "matching")
+    {
+        ChangeImpact::CoverageImpactMap emptyEntryMap = coverageMap;
+        emptyEntryMap.AddTest({ "Brand new", {} });
+        inputs.coverageMap = &emptyEntryMap;
+
+        Runner::Options options;
+        options.selection = Runner::Selection::kChanged;
+        options.order = Runner::Order::kDeclared;
+
+        auto plan = Runner::MakePlan(options, inputs);
+        REQUIRE(plan);
+        CHECK(PlannedNames(*plan)
+              == std::vector<std::string>{ "Adds one", "Brand new" });
+        CHECK(FindPlanned(*plan, "Brand new").selectionReason
+              == "its source file changed");
+    }
+
+    SECTION("without a coverage map selection uses source-file matching as "
+            "before")
+    {
+        inputs.coverageMap = nullptr;
+
+        Runner::Options options;
+        options.selection = Runner::Selection::kChanged;
+        options.order = Runner::Order::kDeclared;
+
+        auto plan = Runner::MakePlan(options, inputs);
+        REQUIRE(plan);
+        CHECK(PlannedNames(*plan)
+              == std::vector<std::string>{ "Adds one",
+                                           "Subtracts one",
+                                           "Setup",
+                                           "Uses helper",
+                                           "Brand new" });
+        CHECK(FindPlanned(*plan, "Adds one").selectionReason
+              == "its source file changed");
+        REQUIRE(plan->notes.size() == 1);
+        CHECK_THAT(plan->notes.front(),
+                   ContainsSubstring("4 in changed source file(s)"));
+        CHECK_THAT(plan->notes.front(), ContainsSubstring("--select=all"));
+    }
 }
 
 TEST_CASE("Priority order combines failure history, duration and coverage of "
@@ -611,6 +676,21 @@ TEST_CASE("Git::ReadChanges populates per-line diff hunks and untracked files "
                        });
     REQUIRE(notes != changes->lineChanges.end());
     CHECK(notes->wholeFile);
+
+    // Stage calc.cpp (staged-only change) and verify line hunks stay visible.
+    REQUIRE(RunGit(repo, { "add", "calc.cpp" }));
+    auto stagedChanges = Runner::ReadChanges(repo, "HEAD");
+    REQUIRE(stagedChanges);
+    const auto stagedCalc
+        = std::find_if(stagedChanges->lineChanges.begin(),
+                       stagedChanges->lineChanges.end(),
+                       [](const ChangeImpact::ChangedFileLines &entry) {
+                           return entry.file.filename() == "calc.cpp";
+                       });
+    REQUIRE(stagedCalc != stagedChanges->lineChanges.end());
+    CHECK_FALSE(stagedCalc->wholeFile);
+    CHECK(stagedCalc->oldLines == std::vector<std::size_t>{ 2 });
+    CHECK(stagedCalc->newLines == std::vector<std::size_t>{ 2 });
 }
 
 TEST_CASE("Change-impact selection works end-to-end with a real per-test "

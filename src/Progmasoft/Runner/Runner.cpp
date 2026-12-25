@@ -776,6 +776,118 @@ namespace Progmasoft::Catch3
             return result.Succeeded() ? 0 : Catch::UnspecifiedErrorExitCode;
         }
 
+        bool
+        LoadCoverageMapIfRequested(
+            const Runner::Options &options,
+            std::optional<Canonique::Catch3::Runner::CoverageImpactMap> &out)
+        {
+            if (options.coverageMap.empty())
+            {
+                return true;
+            }
+            auto loaded = Canonique::Catch3::Runner::LoadCoverageImpactMap(
+                options.coverageMap);
+            if (!loaded.Succeeded())
+            {
+                PrintError(loaded.error);
+                return false;
+            }
+            out = std::move(loaded.map);
+            return true;
+        }
+
+        void
+        ReadChangesOnce(const Runner::Options &options,
+                        const Runner::Catalog &catalog,
+                        std::optional<Runner::Changes> &changes,
+                        std::vector<std::string> &notes)
+        {
+            if (changes)
+            {
+                return;
+            }
+            auto read = Runner::ReadChanges(SourceDirectory(catalog),
+                                            options.changesSince);
+            if (read)
+            {
+                changes = std::move(*read);
+            }
+            else if (options.selection == Runner::Selection::kChanged
+                     || options.selection == Runner::Selection::kSmart)
+            {
+                notes.push_back(read.GetError().Message());
+            }
+        }
+
+        bool
+        ResolveListSelection(
+            const Runner::Options &options,
+            const Runner::Catalog &catalog,
+            const std::filesystem::path &historyFile,
+            const Canonique::Catch3::Runner::CoverageImpactMap *coverageMap,
+            std::optional<Runner::Changes> &changes,
+            std::vector<std::size_t> &matched,
+            std::vector<std::string> &notes)
+        {
+            if (options.shard.count <= 1
+                && options.selection == Runner::Selection::kAll)
+            {
+                return true;
+            }
+            // A shard or selection lists the tests it would run, dependencies
+            // included, in registration order.
+            Runner::History listHistory;
+            const bool needsHistory
+                = options.historyEnabled
+                  && (options.selection == Runner::Selection::kFailed
+                      || options.selection == Runner::Selection::kNew
+                      || options.selection == Runner::Selection::kSmart);
+            if (needsHistory)
+            {
+                if (auto loaded = Runner::History::Load(historyFile))
+                {
+                    listHistory = std::move(*loaded);
+                }
+            }
+            if (options.selection == Runner::Selection::kChanged
+                || options.selection == Runner::Selection::kSmart)
+            {
+                ReadChangesOnce(options, catalog, changes, notes);
+            }
+            Runner::PlanInputs inputs;
+            inputs.catalog = &catalog;
+            inputs.matched = matched;
+            inputs.history = needsHistory ? &listHistory : nullptr;
+            inputs.changes = changes ? &*changes : nullptr;
+            inputs.coverageMap = coverageMap;
+            Runner::Options listing = options;
+            listing.order = Runner::Order::kDeclared;
+            auto plan = Runner::MakePlan(listing, inputs);
+            if (!plan)
+            {
+                PrintError(plan.GetError().Message());
+                return false;
+            }
+            // Write Git errors and selection summaries to stderr so stdout
+            // stays machine-readable for --list=names and --list=json while
+            // never hiding a narrowed or failed selection.
+            for (const auto &note : notes)
+            {
+                std::fprintf(stderr, "note: %s\n", note.c_str());
+            }
+            for (const auto &note : plan->notes)
+            {
+                std::fprintf(stderr, "note: %s\n", note.c_str());
+            }
+            matched.clear();
+            for (const auto &test : plan->tests)
+            {
+                matched.push_back(test.entry->index);
+            }
+            std::sort(matched.begin(), matched.end());
+            return true;
+        }
+
         int
         Run(const std::vector<std::string> &arguments)
         {
@@ -871,17 +983,9 @@ namespace Progmasoft::Catch3
             }
             std::optional<Canonique::Catch3::Runner::CoverageImpactMap>
                 coverageMap;
-            if (!options.coverageMap.empty())
+            if (!LoadCoverageMapIfRequested(options, coverageMap))
             {
-                auto loaded
-                    = Canonique::Catch3::Runner::LoadCoverageImpactMap(
-                        options.coverageMap);
-                if (!loaded.Succeeded())
-                {
-                    PrintError(loaded.error);
-                    return Catch::UnspecifiedErrorExitCode;
-                }
-                coverageMap = std::move(loaded.map);
+                return Catch::UnspecifiedErrorExitCode;
             }
 
             std::vector<std::string> unmatched;
@@ -889,70 +993,19 @@ namespace Progmasoft::Catch3
             const std::filesystem::path historyFile
                 = HistoryFileOf(options, program, programName);
             std::optional<Runner::Changes> changes;
-            const auto readChanges = [&] {
-                if (changes)
-                {
-                    return;
-                }
-                auto read = Runner::ReadChanges(SourceDirectory(*catalog),
-                                                options.changesSince);
-                if (read)
-                {
-                    changes = std::move(*read);
-                }
-                else if (options.selection == Runner::Selection::kChanged
-                         || options.selection == Runner::Selection::kSmart)
-                {
-                    notes.push_back(read.GetError().Message());
-                }
-            };
             if (options.mode == Runner::Mode::kListTests
                 || options.mode == Runner::Mode::kListTags)
             {
-                if (options.shard.count > 1
-                    || options.selection != Runner::Selection::kAll)
+                if (!ResolveListSelection(
+                        options,
+                        *catalog,
+                        historyFile,
+                        coverageMap ? &*coverageMap : nullptr,
+                        changes,
+                        matched,
+                        notes))
                 {
-                    // A shard or selection lists the tests it would run,
-                    // dependencies included, in registration order.
-                    Runner::History listHistory;
-                    const bool needsHistory
-                        = options.historyEnabled
-                          && (options.selection == Runner::Selection::kFailed
-                              || options.selection == Runner::Selection::kNew
-                              || options.selection == Runner::Selection::kSmart);
-                    if (needsHistory)
-                    {
-                        if (auto loaded = Runner::History::Load(historyFile))
-                        {
-                            listHistory = std::move(*loaded);
-                        }
-                    }
-                    if (options.selection == Runner::Selection::kChanged
-                        || options.selection == Runner::Selection::kSmart)
-                    {
-                        readChanges();
-                    }
-                    Runner::PlanInputs inputs;
-                    inputs.catalog = &*catalog;
-                    inputs.matched = matched;
-                    inputs.history = needsHistory ? &listHistory : nullptr;
-                    inputs.changes = changes ? &*changes : nullptr;
-                    inputs.coverageMap
-                        = coverageMap ? &*coverageMap : nullptr;
-                    Runner::Options listing = options;
-                    listing.order = Runner::Order::kDeclared;
-                    auto plan = Runner::MakePlan(listing, inputs);
-                    if (!plan)
-                    {
-                        PrintError(plan.GetError().Message());
-                        return Catch::UnspecifiedErrorExitCode;
-                    }
-                    matched.clear();
-                    for (const auto &test : plan->tests)
-                    {
-                        matched.push_back(test.entry->index);
-                    }
-                    std::sort(matched.begin(), matched.end());
+                    return Catch::UnspecifiedErrorExitCode;
                 }
                 return List(options, *catalog, matched, programName);
             }
@@ -988,7 +1041,7 @@ namespace Progmasoft::Catch3
                 || options.selection == Runner::Selection::kSmart
                 || coverageMap.has_value())
             {
-                readChanges();
+                ReadChangesOnce(options, *catalog, changes, notes);
             }
 
             Runner::PlanInputs inputs;
@@ -1123,7 +1176,7 @@ namespace Progmasoft::Catch3
                               });
             if (anyFailure)
             {
-                readChanges();
+                ReadChangesOnce(options, *catalog, changes, notes);
             }
             Runner::AnalysisInputs analysis;
             analysis.history = options.historyEnabled ? &history : nullptr;

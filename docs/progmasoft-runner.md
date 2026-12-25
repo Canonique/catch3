@@ -299,7 +299,8 @@ With `--coverage-map`, the runner parses Git's line-level unified diff
 (`--changes-since`, default `HEAD`), matches changed lines (and adjacent anchor
 lines around pure insertions or deletions) against each test's covered lines,
 and falls back to source-file matching for tests absent from the map (such as
-newly added tests).
+newly added tests or entries with no covered lines). Regenerate `--coverage`
+periodically after large rebases or refactors to keep line coordinates current.
 
 `--order=priority` (default) combines failure history, test duration and
 coverage of the change so that tests touching changed lines and likely to fail

@@ -100,14 +100,16 @@ namespace Progmasoft::Catch3::Runner
         changes.root = std::filesystem::path{rootLines.front()};
         changes.commit = CurrentCommit(directory);
         const std::string base = revision.empty() ? "HEAD" : revision;
-        auto changed =
-            Git(changes.root, {"diff", "--name-only", "--no-renames", base});
+        auto changed = Git(
+            changes.root,
+            {"diff", "--no-color", "--name-only", "--no-renames", base});
         if (!changed)
         {
             return changed.GetError();
         }
         auto diff = Git(changes.root,
                         {"diff",
+                         "--no-color",
                          "--unified=0",
                          "--no-renames",
                          "--no-ext-diff",
@@ -126,15 +128,24 @@ namespace Progmasoft::Catch3::Runner
                 Canonique::Catch3::Runner::ParseUnifiedDiff(*diff,
                                                             changes.root);
         }
-        else
-        {
-            for (const auto &file : changes.files)
+        const auto ensureWholeFile = [&](const std::filesystem::path &path) {
+            const bool present = std::any_of(
+                changes.lineChanges.begin(),
+                changes.lineChanges.end(),
+                [&](const Canonique::Catch3::Runner::ChangedFileLines &entry) {
+                    return SameSourceFile(entry.file, path);
+                });
+            if (!present)
             {
                 Canonique::Catch3::Runner::ChangedFileLines entry;
-                entry.file = file;
+                entry.file = path;
                 entry.wholeFile = true;
                 changes.lineChanges.push_back(std::move(entry));
             }
+        };
+        for (const auto &file : changes.files)
+        {
+            ensureWholeFile(file);
         }
         if (untracked)
         {
@@ -142,10 +153,7 @@ namespace Progmasoft::Catch3::Runner
             {
                 const auto path = changes.root / line;
                 changes.files.push_back(path);
-                Canonique::Catch3::Runner::ChangedFileLines entry;
-                entry.file = path;
-                entry.wholeFile = true;
-                changes.lineChanges.push_back(std::move(entry));
+                ensureWholeFile(path);
             }
         }
         return changes;
