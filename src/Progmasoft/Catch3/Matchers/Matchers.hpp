@@ -57,10 +57,18 @@ namespace Catch::Matchers
             = std::is_base_of_v<MatcherUntypedBase,
                                 std::remove_cv_t<std::remove_reference_t<T>>>;
 
-        /// Whether a matcher only refers to the matchers it is made of, as
-        /// what &&, || and ! make does.
+        /// Whether a matcher only refers to what it is made of, as what &&, ||
+        /// and ! make does, and any that was given something with a name.
         template<typename Matcher>
         inline constexpr bool kBorrowsOperands = false;
+
+        /// The same for a part of a matcher, which may itself be a reference.
+        /// One to a function is safe, since functions are never gone.
+        template<typename Part>
+        inline constexpr bool kBorrows
+            = (std::is_lvalue_reference_v<Part>
+               && !std::is_function_v<std::remove_reference_t<Part>>)
+              || kBorrowsOperands<std::remove_cv_t<Part>>;
 
         /// For `&&`: the word between the parts, and the answer of one part
         /// that settles the answer of all.

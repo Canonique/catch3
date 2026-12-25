@@ -9,7 +9,8 @@
 
 namespace Catch::Matchers
 {
-    /// Matches the values a callable accepts.
+    /// Matches the values a callable accepts. `Test` is a reference when the
+    /// callable has a name, so that its state stays its own.
     template<typename T, typename Test>
     class PredicateMatcher final: public MatcherBase<T>
     {
@@ -18,8 +19,8 @@ namespace Catch::Matchers
             "A predicate takes a T and returns exactly bool.");
 
     public:
-        PredicateMatcher(Test test, std::string description)
-            : test_(std::move(test))
+        PredicateMatcher(Test &&test, std::string description)
+            : test_(std::forward<Test>(test))
             , description_(std::move(description))
         {}
 
@@ -44,8 +45,15 @@ namespace Catch::Matchers
         std::string description_;
     };
 
+    namespace Detail
+    {
+        template<typename T, typename Test>
+        inline constexpr bool kBorrowsOperands<PredicateMatcher<T, Test>>
+            = kBorrows<Test>;
+    } // namespace Detail
+
     template<typename T, typename Test>
-    [[nodiscard]] PredicateMatcher<T, std::decay_t<Test>>
+    [[nodiscard]] PredicateMatcher<T, Test>
     Predicate(Test &&test, std::string description = "")
     {
         return { std::forward<Test>(test), std::move(description) };

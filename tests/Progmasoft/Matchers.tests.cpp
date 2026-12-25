@@ -26,6 +26,12 @@ namespace
     {
     };
 
+    [[maybe_unused]] bool
+    IsPositive(int number)
+    {
+        return number > 0;
+    }
+
     template<typename T>
     constexpr bool kBorrows
         = Matchers::Detail::kBorrowsOperands<std::remove_reference_t<T>>;
@@ -131,6 +137,50 @@ TEST_CASE("Matchers say whether they only refer to their operands",
     STATIC_REQUIRE(kBorrows<decltype(!generic)>);
     STATIC_REQUIRE_FALSE(kBorrows<decltype(typed)>);
     STATIC_REQUIRE_FALSE(kBorrows<decltype(generic)>);
+
+    const std::vector<int> numbers{ 1 };
+    const auto isOne = [](int number) { return number == 1; };
+    STATIC_REQUIRE(kBorrows<decltype(Matchers::AllMatch(typed))>);
+    STATIC_REQUIRE(kBorrows<decltype(Matchers::AnyMatch(typed && typed))>);
+    STATIC_REQUIRE(kBorrows<decltype(Matchers::Contains(typed))>);
+    STATIC_REQUIRE(kBorrows<decltype(Matchers::SizeIs(generic))>);
+    STATIC_REQUIRE(kBorrows<decltype(Matchers::MessageMatches(typed))>);
+    STATIC_REQUIRE(kBorrows<decltype(Matchers::RangeEquals(numbers))>);
+    STATIC_REQUIRE(kBorrows<decltype(Matchers::Predicate<int>(isOne))>);
+    STATIC_REQUIRE_FALSE(
+        kBorrows<decltype(Matchers::AllMatch(Matchers::StartsWith("a")))>);
+    STATIC_REQUIRE_FALSE(kBorrows<decltype(Matchers::Contains(1))>);
+    STATIC_REQUIRE_FALSE(
+        kBorrows<decltype(Matchers::Predicate<int>(IsPositive))>);
+    STATIC_REQUIRE_FALSE(kBorrows<decltype(Matchers::RangeEquals({ 1, 2 }))>);
+}
+
+TEST_CASE("A predicate with a name keeps its state", "[progmasoft][matchers]")
+{
+    struct Below
+    {
+        int Limit;
+        bool
+        operator()(int number) const
+        {
+            return number < Limit;
+        }
+    };
+    Below below{ 1 };
+    const auto matcher = Matchers::Predicate<int>(below);
+    CHECK_THAT(1, !matcher);
+    below.Limit = 2;
+    CHECK_THAT(1, matcher);
+}
+
+TEST_CASE("Approximate vectors are judged by the size of the actual elements",
+          "[progmasoft][matchers]")
+{
+    // They differ by 9.5: less than a tenth of 100, more than one of 90.5.
+    const std::vector<double> actual{ 100.0 };
+    const std::vector<double> wanted{ 90.5 };
+    CHECK_THAT(actual, Matchers::Approx(wanted).epsilon(0.1));
+    CHECK_THAT(wanted, !Matchers::Approx(actual).epsilon(0.1));
 }
 
 TEST_CASE("Text is compared at both ends and in the middle",

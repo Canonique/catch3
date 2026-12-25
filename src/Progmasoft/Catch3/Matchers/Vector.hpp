@@ -136,7 +136,7 @@ namespace Catch::Matchers
                               this->Wanted().begin(),
                               this->Wanted().end(),
                               [this](const auto &element, const auto &wanted) {
-                                  return element == approx_(wanted);
+                                  return wanted == approx_(element);
                               });
         }
 

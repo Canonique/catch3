@@ -89,6 +89,17 @@ namespace Catch::Matchers
         Matcher matcher_;
     };
 
+    namespace Detail
+    {
+        template<typename T, typename Equality>
+        inline constexpr bool
+            kBorrowsOperands<ContainsElementMatcher<T, Equality>> = kBorrows<T>;
+
+        template<typename Matcher>
+        inline constexpr bool kBorrowsOperands<ContainsMatcherMatcher<Matcher>>
+            = kBorrows<Matcher>;
+    } // namespace Detail
+
     template<typename T,
              typename Equality = std::equal_to<>,
              std::enable_if_t<!Detail::is_matcher_v<T>, int> = 0>

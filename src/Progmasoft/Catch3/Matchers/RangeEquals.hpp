@@ -89,6 +89,19 @@ namespace Catch::Matchers
         Equality equality_;
     };
 
+    namespace Detail
+    {
+        template<typename Range, typename Equality>
+        inline constexpr bool
+            kBorrowsOperands<RangeEqualsMatcher<Range, Equality>>
+            = kBorrows<Range>;
+
+        template<typename Range, typename Equality>
+        inline constexpr bool
+            kBorrowsOperands<UnorderedRangeEqualsMatcher<Range, Equality>>
+            = kBorrows<Range>;
+    } // namespace Detail
+
     template<typename Range, typename Equality = std::equal_to<>>
     [[nodiscard]] constexpr RangeEqualsMatcher<Range, Equality>
     RangeEquals(Range &&wanted, Equality equality = {})

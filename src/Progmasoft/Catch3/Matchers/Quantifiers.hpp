@@ -77,6 +77,11 @@ namespace Catch::Matchers
             Matcher matcher_;
         };
 
+        template<typename Quantity, typename Matcher>
+        inline constexpr bool
+            kBorrowsOperands<ElementwiseMatcher<Quantity, Matcher>>
+            = kBorrows<Matcher>;
+
         /// Reads the elements of a range as truth values.
         template<typename Quantity>
         class TruthMatcher final: public MatcherGenericBase

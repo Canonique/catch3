@@ -78,6 +78,13 @@ namespace Catch::Matchers
         Matcher matcher_;
     };
 
+    namespace Detail
+    {
+        template<typename Matcher>
+        inline constexpr bool kBorrowsOperands<SizeMatchesMatcher<Matcher>>
+            = kBorrows<Matcher>;
+    } // namespace Detail
+
     [[nodiscard]] inline CATCH_DESTRUCTOR_CONSTEXPR IsEmptyMatcher
     IsEmpty()
     {

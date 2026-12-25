@@ -51,6 +51,14 @@ namespace Catch::Matchers
         Matcher matcher_;
     };
 
+    namespace Detail
+    {
+        template<typename Matcher>
+        inline constexpr bool
+            kBorrowsOperands<ExceptionMessageMatchesMatcher<Matcher>>
+            = kBorrows<Matcher>;
+    } // namespace Detail
+
     [[nodiscard]] ExceptionMessageMatcher
     Message(std::string message);
 

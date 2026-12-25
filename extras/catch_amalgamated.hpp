@@ -9288,10 +9288,18 @@ namespace Catch::Matchers
             = std::is_base_of_v<MatcherUntypedBase,
                                 std::remove_cv_t<std::remove_reference_t<T>>>;
 
-        /// Whether a matcher only refers to the matchers it is made of, as
-        /// what &&, || and ! make does.
+        /// Whether a matcher only refers to what it is made of, as what &&, ||
+        /// and ! make does, and any that was given something with a name.
         template<typename Matcher>
         inline constexpr bool kBorrowsOperands = false;
+
+        /// The same for a part of a matcher, which may itself be a reference.
+        /// One to a function is safe, since functions are never gone.
+        template<typename Part>
+        inline constexpr bool kBorrows
+            = (std::is_lvalue_reference_v<Part>
+               && !std::is_function_v<std::remove_reference_t<Part>>)
+              || kBorrowsOperands<std::remove_cv_t<Part>>;
 
         /// For `&&`: the word between the parts, and the answer of one part
         /// that settles the answer of all.
@@ -9970,6 +9978,13 @@ namespace Catch::Matchers
         Matcher matcher_;
     };
 
+    namespace Detail
+    {
+        template<typename Matcher>
+        inline constexpr bool kBorrowsOperands<SizeMatchesMatcher<Matcher>>
+            = kBorrows<Matcher>;
+    } // namespace Detail
+
     [[nodiscard]] inline CATCH_DESTRUCTOR_CONSTEXPR IsEmptyMatcher
     IsEmpty()
     {
@@ -10074,6 +10089,17 @@ namespace Catch::Matchers
         Matcher matcher_;
     };
 
+    namespace Detail
+    {
+        template<typename T, typename Equality>
+        inline constexpr bool
+            kBorrowsOperands<ContainsElementMatcher<T, Equality>> = kBorrows<T>;
+
+        template<typename Matcher>
+        inline constexpr bool kBorrowsOperands<ContainsMatcherMatcher<Matcher>>
+            = kBorrows<Matcher>;
+    } // namespace Detail
+
     template<typename T,
              typename Equality = std::equal_to<>,
              std::enable_if_t<!Detail::is_matcher_v<T>, int> = 0>
@@ -10139,6 +10165,14 @@ namespace Catch::Matchers
 
         Matcher matcher_;
     };
+
+    namespace Detail
+    {
+        template<typename Matcher>
+        inline constexpr bool
+            kBorrowsOperands<ExceptionMessageMatchesMatcher<Matcher>>
+            = kBorrows<Matcher>;
+    } // namespace Detail
 
     [[nodiscard]] ExceptionMessageMatcher
     Message(std::string message);
@@ -10246,7 +10280,8 @@ namespace Catch::Matchers
 
 namespace Catch::Matchers
 {
-    /// Matches the values a callable accepts.
+    /// Matches the values a callable accepts. `Test` is a reference when the
+    /// callable has a name, so that its state stays its own.
     template<typename T, typename Test>
     class PredicateMatcher final: public MatcherBase<T>
     {
@@ -10255,8 +10290,8 @@ namespace Catch::Matchers
             "A predicate takes a T and returns exactly bool.");
 
     public:
-        PredicateMatcher(Test test, std::string description)
-            : test_(std::move(test))
+        PredicateMatcher(Test &&test, std::string description)
+            : test_(std::forward<Test>(test))
             , description_(std::move(description))
         {}
 
@@ -10281,8 +10316,15 @@ namespace Catch::Matchers
         std::string description_;
     };
 
+    namespace Detail
+    {
+        template<typename T, typename Test>
+        inline constexpr bool kBorrowsOperands<PredicateMatcher<T, Test>>
+            = kBorrows<Test>;
+    } // namespace Detail
+
     template<typename T, typename Test>
-    [[nodiscard]] PredicateMatcher<T, std::decay_t<Test>>
+    [[nodiscard]] PredicateMatcher<T, Test>
     Predicate(Test &&test, std::string description = "")
     {
         return { std::forward<Test>(test), std::move(description) };
@@ -10361,6 +10403,11 @@ namespace Catch::Matchers
 
             Matcher matcher_;
         };
+
+        template<typename Quantity, typename Matcher>
+        inline constexpr bool
+            kBorrowsOperands<ElementwiseMatcher<Quantity, Matcher>>
+            = kBorrows<Matcher>;
 
         /// Reads the elements of a range as truth values.
         template<typename Quantity>
@@ -10519,6 +10566,19 @@ namespace Catch::Matchers
         Range wanted_;
         Equality equality_;
     };
+
+    namespace Detail
+    {
+        template<typename Range, typename Equality>
+        inline constexpr bool
+            kBorrowsOperands<RangeEqualsMatcher<Range, Equality>>
+            = kBorrows<Range>;
+
+        template<typename Range, typename Equality>
+        inline constexpr bool
+            kBorrowsOperands<UnorderedRangeEqualsMatcher<Range, Equality>>
+            = kBorrows<Range>;
+    } // namespace Detail
 
     template<typename Range, typename Equality = std::equal_to<>>
     [[nodiscard]] constexpr RangeEqualsMatcher<Range, Equality>
@@ -10783,7 +10843,7 @@ namespace Catch::Matchers
                               this->Wanted().begin(),
                               this->Wanted().end(),
                               [this](const auto &element, const auto &wanted) {
-                                  return element == approx_(wanted);
+                                  return wanted == approx_(element);
                               });
         }
 
@@ -12249,9 +12309,9 @@ namespace Canonique::Catch3
             {
                 static_assert(
                     !Catch::Matchers::Detail::kBorrowsOperands<Stored>,
-                    "A composed matcher refers to temporaries that "
-                    "are gone when the mock is called; use AllOf, "
-                    "AnyOf, Not or Where.");
+                    "This matcher refers to what it is made of, which can "
+                    "be gone when the mock is called; use AllOf, AnyOf, "
+                    "Not or Where, or give it temporaries.");
                 static_assert(!HoldsReference<Stored>::value,
                               "A vector matcher refers to its vector, which "
                               "can be gone when the mock is called; use "
