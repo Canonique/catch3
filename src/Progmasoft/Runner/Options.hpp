@@ -25,6 +25,8 @@ namespace Progmasoft::Catch3::Runner
         kImport,
         /// Promote pending `*.received.*` approval files to `*.approved.*`.
         kApprove,
+        /// Mutate target sources, rebuild, and run covering tests.
+        kMutate,
         kHelp,
         kVersion,
         /// Internal: run tests on behalf of a runner, over the protocol.
@@ -198,6 +200,14 @@ namespace Progmasoft::Catch3::Runner
         // Approvals.
         std::string approveDirectory;
         bool approveDryRun = false;
+
+        // Mutation testing.
+        std::vector<std::string> mutateTargets;
+        std::string mutateBuildCommand;
+        unsigned mutateLimit = 0;
+        std::chrono::milliseconds mutateTimeout{10000};
+        bool mutateDryRun = false;
+        std::string mutateJsonPath;
 
         // Output.
         Verbosity verbosity = Verbosity::kNormal;

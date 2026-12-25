@@ -106,6 +106,11 @@ namespace Progmasoft::Catch3::Runner
                 { "json", ValueKind::kPath },
                 { "trace", ValueKind::kPath },
                 { "slowest", ValueKind::kCount },
+                // Mutation testing.
+                { "mutate-build", ValueKind::kWord },
+                { "mutate-limit", ValueKind::kCount },
+                { "mutate-timeout", ValueKind::kNumber },
+                { "mutate-json", ValueKind::kPath },
             };
             return *keys;
         }
@@ -132,6 +137,8 @@ namespace Progmasoft::Catch3::Runner
             "help",
             "config",
             "no-config",
+            "mutate",
+            "mutate-dry-run",
             "catch3-worker",
         };
 

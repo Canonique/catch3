@@ -25,7 +25,7 @@ The steps are ordered by what each one builds on.
 | 3 | Mocking | done; see [Mocking](progmasoft-mocking.md#top) |
 | 4 | Per-test code coverage | done; see [Per-test coverage](progmasoft-runner.md#per-test-coverage) |
 | 5 | Change-impact test selection and test prioritization | done; see [Choosing and ordering tests](progmasoft-runner.md#choosing-and-ordering-tests) |
-| 6 | Mutation testing | planned |
+| 6 | Mutation testing | done; see [Mutation testing](progmasoft-runner.md#mutation-testing) |
 | 7 | Coverage-, mutation- and history-guided test generation | planned |
 | 8 | Micro-benchmarking | planned, after steps 4 to 7 |
 | 9 | [Test environment](#9-test-environment) | done; see [Virtual clock](progmasoft-catch3.md#virtual-clock), [Isolated filesystem](progmasoft-catch3.md#isolated-filesystem) and [Fixture lifecycle extensions](progmasoft-catch3.md#fixture-lifecycle-extensions) |

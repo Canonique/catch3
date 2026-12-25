@@ -832,6 +832,93 @@ namespace Progmasoft::Catch3::Runner
                      options.approveDryRun = true;
                      return Status::Ok();
                  }},
+                // Mutation testing.
+                {"mutate",
+                 '\0',
+                 Takes::kValue,
+                 "PATH",
+                 "Mutation testing",
+                 "mutate C/C++ source file or directory PATH, rebuild, and "
+                 "run covering tests (repeatable)",
+                 [](Options &options, const std::optional<std::string> &value) {
+                     if (value->empty())
+                     {
+                         return Status{
+                             Error{"--mutate target path cannot be empty"}};
+                     }
+                     options.mode = Mode::kMutate;
+                     options.mutateTargets.push_back(*value);
+                     return Status::Ok();
+                 }},
+                {"mutate-build",
+                 '\0',
+                 Takes::kValue,
+                 "COMMAND",
+                 "Mutation testing",
+                 "build command run after each mutation to rebuild the test "
+                 "binary",
+                 [](Options &options, const std::optional<std::string> &value) {
+                     if (value->empty())
+                     {
+                         return Status{
+                             Error{"--mutate-build command cannot be empty"}};
+                     }
+                     options.mutateBuildCommand = *value;
+                     return Status::Ok();
+                 }},
+                {"mutate-limit",
+                 '\0',
+                 Takes::kValue,
+                 "N",
+                 "Mutation testing",
+                 "maximum number of mutants to evaluate (0 for unlimited)",
+                 [](Options &options, const std::optional<std::string> &value) {
+                     return ReadCount(value, "mutate-limit", options.mutateLimit);
+                 }},
+                {"mutate-timeout",
+                 '\0',
+                 Takes::kValue,
+                 "SECONDS",
+                 "Mutation testing",
+                 "per-mutant test timeout in seconds; 0 for none (default 10)",
+                 [](Options &options, const std::optional<std::string> &value) {
+                     const auto seconds = ParseDecimal(*value);
+                     if (!seconds || *seconds > 1e7)
+                     {
+                         return Status{Error{"--mutate-timeout takes seconds, "
+                                             "such as 10 or 2.5, not '" +
+                                             *value + "'"}};
+                     }
+                     options.mutateTimeout = std::chrono::milliseconds{
+                         std::llround(*seconds * 1000)};
+                     return Status::Ok();
+                 }},
+                {"mutate-dry-run",
+                 '\0',
+                 Takes::kNothing,
+                 "",
+                 "Mutation testing",
+                 "with --mutate, list candidate mutants without editing files "
+                 "or rebuilding",
+                 [](Options &options, const std::optional<std::string> &) {
+                     options.mutateDryRun = true;
+                     return Status::Ok();
+                 }},
+                {"mutate-json",
+                 '\0',
+                 Takes::kValue,
+                 "FILE",
+                 "Mutation testing",
+                 "write a version 1 JSON mutation testing report to FILE",
+                 [](Options &options, const std::optional<std::string> &value) {
+                     if (value->empty())
+                     {
+                         return Status{
+                             Error{"--mutate-json needs a file path"}};
+                     }
+                     options.mutateJsonPath = *value;
+                     return Status::Ok();
+                 }},
                 // Output.
                 {"verbose",
                  'v',
@@ -1207,6 +1294,16 @@ namespace Progmasoft::Catch3::Runner
         {
             return Error{
                 "--approve-dry-run can only be used with --approve" };
+        }
+        if (options.mutateDryRun && options.mode != Mode::kMutate)
+        {
+            return Error{ "--mutate-dry-run can only be used with --mutate" };
+        }
+        if (options.mode == Mode::kMutate && !options.mutateDryRun &&
+            options.mutateBuildCommand.empty())
+        {
+            return Error{ "--mutate needs --mutate-build=COMMAND to rebuild "
+                          "each mutant (or --mutate-dry-run)" };
         }
         return options;
     }

@@ -14,6 +14,7 @@
 [What a failure report says](#what-a-failure-report-says)<br>
 [Reports and traces](#reports-and-traces)<br>
 [Per-test coverage](#per-test-coverage)<br>
+[Mutation testing](#mutation-testing)<br>
 [Formats other tools read](#formats-other-tools-read)<br>
 [Project configuration](#project-configuration)<br>
 [Bazel and CTest](#bazel-and-ctest)<br>
@@ -486,6 +487,47 @@ tests in one process. Per-test coverage is tested on Linux, macOS and Windows
 (`clang-cl`).
 
 
+## Mutation testing
+
+`--mutate=PATH` applies small source-level mutations to C/C++ files under
+`PATH` (a file or directory; repeatable), rebuilds with
+`--mutate-build=COMMAND`, and runs the test suite to see whether assertions
+detect each change:
+
+```sh
+./tests --coverage=coverage
+./tests --mutate=src/calc.cpp --coverage-map=coverage --mutate-dry-run
+./tests --mutate=src/calc.cpp --coverage-map=coverage \
+        --mutate-build="cmake --build build --target tests" \
+        --mutate-json=build/mutation.json
+```
+
+The scanner skips comments, string and character literals, preprocessor
+directives, and template angle brackets, and generates five mutant categories:
+
+* **comparison:** `==` ↔ `!=`, `<` → `<=`/`>=`, `<=` → `<`/`>`, `>` → `>=`/`<=`,
+  `>=` → `>`/`<`;
+* **logical:** `&&` ↔ `||`;
+* **arithmetic:** binary `+` ↔ `-`, `*` ↔ `/`;
+* **constant:** `true` ↔ `false`, `0` → `1`, `1` → `0`, other decimal integer
+  literals → `0`;
+* **removed-call:** standalone call statements replaced with `(void)0;`.
+
+With `--coverage-map=PATH`, uncovered lines are skipped without rebuilding and
+each mutant runs only the tests covering its mutated line (with `--fail-fast=1`,
+`--retries=off`, and `--no-history`). Combining `--select=changed` restricts
+mutations further to Git-changed lines since `--changes-since`. Every mutated
+file is restored atomically to its exact original contents before moving on or
+exiting, and a final rebuild leaves the test binary unmutated.
+
+Surviving mutants are reported with their exact `file:line:column` location and
+cause a non-zero exit code (`42`). `--mutate-limit=N` caps evaluated mutants,
+`--mutate-timeout=SECONDS` (default `10`) kills infinite loops caused by
+mutations (counted as detected), `--mutate-dry-run` lists candidates without
+editing disk, and `--mutate-json=FILE` writes version 1 `"format":
+"catch3-mutation"` JSON.
+
+
 ## Formats other tools read
 
 These formats carry a `format` and a `version`. Within a version they only
@@ -536,11 +578,11 @@ as on the command line, with the key named in the message:
 | --- | --- |
 | `true` turns the switch on | `incremental`, `filenames-as-tags`, `in-process`, `isolate`, `success`, `no-throw`, `allow-no-tests`, `skip-benchmarks`, `benchmark-no-analysis` |
 | `false` turns it off | `adaptive-timeout`, `bisect` |
-| a string | `select`, `changes-since`, `order`, `quarantine`, `color` |
-| a whole number | `jobs`, `repeat`, `fail-fast`, `slowest`, `benchmark-samples`, `benchmark-resamples`, `benchmark-warmup-time` |
+| a string | `select`, `changes-since`, `order`, `quarantine`, `color`, `mutate-build` |
+| a whole number | `jobs`, `repeat`, `fail-fast`, `slowest`, `benchmark-samples`, `benchmark-resamples`, `benchmark-warmup-time`, `mutate-limit` |
 | a whole number or a string | `retries` (`"auto"`, `"off"`), `seed` (`"random"`) |
-| a number | `timeout` (seconds), `benchmark-confidence-interval` |
-| a path, relative to the file | `coverage-map`, `junit`, `json`, `trace`, `shard-durations`; `history`, or `false` for none |
+| a number | `timeout` (seconds), `benchmark-confidence-interval`, `mutate-timeout` |
+| a path, relative to the file | `coverage-map`, `junit`, `json`, `trace`, `shard-durations`, `mutate-json`; `history`, or `false` for none |
 | an array of paths, each relative to the file | `incremental-input` |
 | an array of strings | `tests` (test specs), `warn`, `pass-env`, `incremental-env` |
 | `"quiet"`, `"normal"` or `"verbose"` | `verbosity` |

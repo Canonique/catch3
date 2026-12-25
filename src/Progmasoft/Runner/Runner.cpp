@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Progmasoft.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #include <Canonique/Runner/ApprovalPromotion.hpp>
+#include <Canonique/Runner/Mutation.hpp>
 #include <Progmasoft/Catch3/Runner.hpp>
 #include <Progmasoft/Catch3/Version.hpp>
 #include <Progmasoft/Catch3/XmlWriter.hpp>
@@ -889,6 +890,94 @@ namespace Progmasoft::Catch3
         }
 
         int
+        Mutate(const Runner::Options &options,
+               const std::filesystem::path &program)
+        {
+            namespace Mutation = ::Canonique::Catch3::Runner;
+            std::optional<Mutation::CoverageImpactMap> coverageMap;
+            if (!LoadCoverageMapIfRequested(options, coverageMap))
+            {
+                return Catch::UnspecifiedErrorExitCode;
+            }
+            std::optional<Runner::Changes> changes;
+            if (options.selection == Runner::Selection::kChanged)
+            {
+                std::error_code cwdError;
+                std::filesystem::path searchDir
+                    = std::filesystem::current_path(cwdError);
+                if (!options.mutateTargets.empty())
+                {
+                    const std::filesystem::path first{
+                        options.mutateTargets.front()
+                    };
+                    std::error_code statusError;
+                    if (std::filesystem::is_directory(first, statusError)
+                        && !statusError)
+                    {
+                        searchDir = first;
+                    }
+                    else if (first.has_parent_path())
+                    {
+                        searchDir = first.parent_path();
+                    }
+                }
+                auto read = Runner::ReadChanges(searchDir,
+                                                options.changesSince);
+                if (!read)
+                {
+                    PrintError(read.GetError().Message());
+                    return Catch::UnspecifiedErrorExitCode;
+                }
+                changes = std::move(*read);
+            }
+
+            Mutation::MutationOptions mutationOptions;
+            for (const auto &target : options.mutateTargets)
+            {
+                mutationOptions.targets.emplace_back(target);
+            }
+            std::error_code here;
+            mutationOptions.workingDirectory
+                = std::filesystem::current_path(here);
+            mutationOptions.buildCommand = options.mutateBuildCommand;
+            mutationOptions.testBinary = program;
+            mutationOptions.coverageMap
+                = coverageMap ? &*coverageMap : nullptr;
+            mutationOptions.changedLines
+                = changes ? &changes->lineChanges : nullptr;
+            mutationOptions.limit = options.mutateLimit;
+            mutationOptions.timeout = options.mutateTimeout;
+            mutationOptions.dryRun = options.mutateDryRun;
+
+            const auto report = Mutation::RunMutationTesting(mutationOptions);
+            for (const auto &error : report.errors)
+            {
+                PrintError(error);
+            }
+            std::fputs(Mutation::FormatMutationSummary(report).c_str(), stdout);
+            if (!options.mutateJsonPath.empty())
+            {
+                if (auto status = Runner::WriteFileAtomically(
+                        options.mutateJsonPath,
+                        Mutation::FormatMutationJson(report));
+                    !status)
+                {
+                    PrintError(status.GetError().Message());
+                    return Catch::UnspecifiedErrorExitCode;
+                }
+            }
+            if (!report.Succeeded())
+            {
+                return Catch::UnspecifiedErrorExitCode;
+            }
+            if (!report.dryRun && report.survived > 0)
+            {
+                return Catch::TestFailureExitCode;
+            }
+            return 0;
+        }
+
+        int
         Run(const std::vector<std::string> &arguments)
         {
             const std::filesystem::path program = Runner::CurrentExecutable(
@@ -930,6 +1019,12 @@ namespace Progmasoft::Catch3
             if (options.mode == Runner::Mode::kApprove)
             {
                 return Approve(options);
+            }
+            // Mutation testing mutates target sources, rebuilds, and runs
+            // covering tests via subprocesses.
+            if (options.mode == Runner::Mode::kMutate)
+            {
+                return Mutate(options, program);
             }
             // Always false only without exceptions, where nothing is recorded.
             // cppcheck-suppress knownConditionTrueFalse
