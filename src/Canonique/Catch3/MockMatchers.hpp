@@ -395,10 +395,11 @@ namespace Canonique::Catch3
                                    Catch::Matchers::MatcherUntypedBase,
                                    Stored>)
             {
-                static_assert(!Catch::Matchers::Detail::kBorrowsOperands<Stored>,
-                              "A composed matcher refers to temporaries that "
-                              "are gone when the mock is called; use AllOf, "
-                              "AnyOf, Not or Where.");
+                static_assert(
+                    !Catch::Matchers::Detail::kBorrowsOperands<Stored>,
+                    "A composed matcher refers to temporaries that "
+                    "are gone when the mock is called; use AllOf, "
+                    "AnyOf, Not or Where.");
                 static_assert(!HoldsReference<Stored>::value,
                               "A vector matcher refers to its vector, which "
                               "can be gone when the mock is called; use "

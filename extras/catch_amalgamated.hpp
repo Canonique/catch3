@@ -9241,506 +9241,6 @@ namespace Catch
     handleExceptionMatchExpr(AssertionHandler &handler,
                              const StringMatcher &matcher);
 } // namespace Catch
-
-
-
-
-
-// All of our user-facing macros support configuration toggle, that
-// forces them to be defined prefixed with CATCH_. We also like to
-// support another toggle that can minimize (disable) their implementation.
-// Given this, we have 4 different configuration options below
-
-#if defined(CATCH_CONFIG_PREFIX_ALL) && !defined(CATCH_CONFIG_DISABLE)
-
-  #define CATCH_REQUIRE( ... ) INTERNAL_CATCH_TEST( "CATCH_REQUIRE", Catch::ResultDisposition::Normal, __VA_ARGS__ )
-  #define CATCH_REQUIRE_FALSE( ... ) INTERNAL_CATCH_TEST( "CATCH_REQUIRE_FALSE", Catch::ResultDisposition::Normal | Catch::ResultDisposition::FalseTest, __VA_ARGS__ )
-
-  #define CATCH_REQUIRE_THROWS( ... ) INTERNAL_CATCH_THROWS( "CATCH_REQUIRE_THROWS", Catch::ResultDisposition::Normal, __VA_ARGS__ )
-  #define CATCH_REQUIRE_THROWS_AS( expr, exceptionType ) INTERNAL_CATCH_THROWS_AS( "CATCH_REQUIRE_THROWS_AS", exceptionType, Catch::ResultDisposition::Normal, expr )
-  #define CATCH_REQUIRE_NOTHROW( ... ) INTERNAL_CATCH_NO_THROW( "CATCH_REQUIRE_NOTHROW", Catch::ResultDisposition::Normal, __VA_ARGS__ )
-
-  #define CATCH_CHECK( ... ) INTERNAL_CATCH_TEST( "CATCH_CHECK", Catch::ResultDisposition::ContinueOnFailure, __VA_ARGS__ )
-  #define CATCH_CHECK_FALSE( ... ) INTERNAL_CATCH_TEST( "CATCH_CHECK_FALSE", Catch::ResultDisposition::ContinueOnFailure | Catch::ResultDisposition::FalseTest, __VA_ARGS__ )
-  #define CATCH_CHECKED_IF( ... ) INTERNAL_CATCH_IF( "CATCH_CHECKED_IF", Catch::ResultDisposition::ContinueOnFailure | Catch::ResultDisposition::SuppressFail, __VA_ARGS__ )
-  #define CATCH_CHECKED_ELSE( ... ) INTERNAL_CATCH_ELSE( "CATCH_CHECKED_ELSE", Catch::ResultDisposition::ContinueOnFailure | Catch::ResultDisposition::SuppressFail, __VA_ARGS__ )
-  #define CATCH_CHECK_NOFAIL( ... ) INTERNAL_CATCH_TEST( "CATCH_CHECK_NOFAIL", Catch::ResultDisposition::ContinueOnFailure | Catch::ResultDisposition::SuppressFail, __VA_ARGS__ )
-
-  #define CATCH_CHECK_THROWS( ... )  INTERNAL_CATCH_THROWS( "CATCH_CHECK_THROWS", Catch::ResultDisposition::ContinueOnFailure, __VA_ARGS__ )
-  #define CATCH_CHECK_THROWS_AS( expr, exceptionType ) INTERNAL_CATCH_THROWS_AS( "CATCH_CHECK_THROWS_AS", exceptionType, Catch::ResultDisposition::ContinueOnFailure, expr )
-  #define CATCH_CHECK_NOTHROW( ... ) INTERNAL_CATCH_NO_THROW( "CATCH_CHECK_NOTHROW", Catch::ResultDisposition::ContinueOnFailure, __VA_ARGS__ )
-
-  #define CATCH_TEST_CASE( ... ) INTERNAL_CATCH_TESTCASE( __VA_ARGS__ )
-  #define CATCH_TEST_CASE_METHOD( className, ... ) INTERNAL_CATCH_TEST_CASE_METHOD( className, __VA_ARGS__ )
-  #define CATCH_METHOD_AS_TEST_CASE( method, ... ) INTERNAL_CATCH_METHOD_AS_TEST_CASE( method, __VA_ARGS__ )
-  #define CATCH_TEST_CASE_PERSISTENT_FIXTURE( className, ... ) INTERNAL_CATCH_TEST_CASE_PERSISTENT_FIXTURE( className, __VA_ARGS__ )
-  #define CATCH_REGISTER_TEST_CASE( Function, ... ) INTERNAL_CATCH_REGISTER_TESTCASE( Function, __VA_ARGS__ )
-  #define CATCH_SECTION( ... ) INTERNAL_CATCH_SECTION( __VA_ARGS__ )
-  #define CATCH_DYNAMIC_SECTION( ... ) INTERNAL_CATCH_DYNAMIC_SECTION( __VA_ARGS__ )
-  #define CATCH_FAIL( ... ) do { \
-           INTERNAL_CATCH_MSG("CATCH_FAIL", Catch::ResultWas::ExplicitFailure, Catch::ResultDisposition::Normal, __VA_ARGS__ );  \
-           Catch::Detail::Unreachable(); \
-         } while ( false )
-  #define CATCH_FAIL_CHECK( ... ) INTERNAL_CATCH_MSG( "CATCH_FAIL_CHECK", Catch::ResultWas::ExplicitFailure, Catch::ResultDisposition::ContinueOnFailure, __VA_ARGS__ )
-  #define CATCH_SUCCEED( ... ) INTERNAL_CATCH_MSG( "CATCH_SUCCEED", Catch::ResultWas::Ok, Catch::ResultDisposition::ContinueOnFailure, __VA_ARGS__ )
-  #define CATCH_SKIP( ... ) do { \
-           INTERNAL_CATCH_MSG( "CATCH_SKIP", Catch::ResultWas::ExplicitSkip, Catch::ResultDisposition::Normal, __VA_ARGS__ ); \
-           Catch::Detail::Unreachable(); \
-         } while (false)
-
-
-  #if !defined(CATCH_CONFIG_RUNTIME_STATIC_REQUIRE)
-    #define CATCH_STATIC_REQUIRE( ... )       static_assert(   __VA_ARGS__ ,      #__VA_ARGS__ );     CATCH_SUCCEED( #__VA_ARGS__ )
-    #define CATCH_STATIC_REQUIRE_FALSE( ... ) static_assert( !(__VA_ARGS__), "!(" #__VA_ARGS__ ")" ); CATCH_SUCCEED( #__VA_ARGS__ )
-    #define CATCH_STATIC_CHECK( ... )       static_assert(   __VA_ARGS__ ,      #__VA_ARGS__ );     CATCH_SUCCEED( #__VA_ARGS__ )
-    #define CATCH_STATIC_CHECK_FALSE( ... ) static_assert( !(__VA_ARGS__), "!(" #__VA_ARGS__ ")" ); CATCH_SUCCEED( #__VA_ARGS__ )
-  #else
-    #define CATCH_STATIC_REQUIRE( ... )       CATCH_REQUIRE( __VA_ARGS__ )
-    #define CATCH_STATIC_REQUIRE_FALSE( ... ) CATCH_REQUIRE_FALSE( __VA_ARGS__ )
-    #define CATCH_STATIC_CHECK( ... )       CATCH_CHECK( __VA_ARGS__ )
-    #define CATCH_STATIC_CHECK_FALSE( ... ) CATCH_CHECK_FALSE( __VA_ARGS__ )
-  #endif
-
-
-  // "BDD-style" convenience wrappers
-  #define CATCH_SCENARIO( ... ) CATCH_TEST_CASE( "Scenario: " __VA_ARGS__ )
-  #define CATCH_SCENARIO_METHOD( className, ... ) INTERNAL_CATCH_TEST_CASE_METHOD( className, "Scenario: " __VA_ARGS__ )
-  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
-  #define CATCH_GIVEN( desc )     INTERNAL_CATCH_DYNAMIC_SECTION( "    Given: " << desc )
-  // NOLINTEND(bugprone-macro-parentheses)
-  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
-  #define CATCH_AND_GIVEN( desc ) INTERNAL_CATCH_DYNAMIC_SECTION( "And given: " << desc )
-  // NOLINTEND(bugprone-macro-parentheses)
-  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
-  #define CATCH_WHEN( desc )      INTERNAL_CATCH_DYNAMIC_SECTION( "     When: " << desc )
-  // NOLINTEND(bugprone-macro-parentheses)
-  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
-  #define CATCH_AND_WHEN( desc )  INTERNAL_CATCH_DYNAMIC_SECTION( " And when: " << desc )
-  // NOLINTEND(bugprone-macro-parentheses)
-  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
-  #define CATCH_THEN( desc )      INTERNAL_CATCH_DYNAMIC_SECTION( "     Then: " << desc )
-  // NOLINTEND(bugprone-macro-parentheses)
-  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
-  #define CATCH_AND_THEN( desc )  INTERNAL_CATCH_DYNAMIC_SECTION( "      And: " << desc )
-  // NOLINTEND(bugprone-macro-parentheses)
-
-#elif defined(CATCH_CONFIG_PREFIX_ALL) && defined(CATCH_CONFIG_DISABLE) // ^^ prefixed, implemented | vv prefixed, disabled
-
-  #define CATCH_REQUIRE( ... )        (void)(0)
-  #define CATCH_REQUIRE_FALSE( ... )  (void)(0)
-
-  #define CATCH_REQUIRE_THROWS( ... ) (void)(0)
-  #define CATCH_REQUIRE_THROWS_AS( expr, exceptionType ) (void)(0)
-  #define CATCH_REQUIRE_NOTHROW( ... ) (void)(0)
-
-  #define CATCH_CHECK( ... )         (void)(0)
-  #define CATCH_CHECK_FALSE( ... )   (void)(0)
-  #define CATCH_CHECKED_IF( ... )    if (__VA_ARGS__)
-  #define CATCH_CHECKED_ELSE( ... )  if (!(__VA_ARGS__))
-  #define CATCH_CHECK_NOFAIL( ... )  (void)(0)
-
-  #define CATCH_CHECK_THROWS( ... )  (void)(0)
-  #define CATCH_CHECK_THROWS_AS( expr, exceptionType ) (void)(0)
-  #define CATCH_CHECK_NOTHROW( ... ) (void)(0)
-
-  #define CATCH_TEST_CASE( ... ) INTERNAL_CATCH_TESTCASE_NO_REGISTRATION(INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEST_ ))
-  #define CATCH_TEST_CASE_METHOD( className, ... ) INTERNAL_CATCH_TESTCASE_NO_REGISTRATION(INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEST_ ))
-  #define CATCH_METHOD_AS_TEST_CASE( method, ... )
-  #define CATCH_TEST_CASE_PERSISTENT_FIXTURE( className, ... ) INTERNAL_CATCH_TESTCASE_NO_REGISTRATION(INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEST_ ))
-  #define CATCH_REGISTER_TEST_CASE( Function, ... ) (void)(0)
-  #define CATCH_SECTION( ... )
-  #define CATCH_DYNAMIC_SECTION( ... )
-  #define CATCH_FAIL( ... ) (void)(0)
-  #define CATCH_FAIL_CHECK( ... ) (void)(0)
-  #define CATCH_SUCCEED( ... ) (void)(0)
-  #define CATCH_SKIP( ... ) (void)(0)
-
-  #define CATCH_STATIC_REQUIRE( ... )       (void)(0)
-  #define CATCH_STATIC_REQUIRE_FALSE( ... ) (void)(0)
-  #define CATCH_STATIC_CHECK( ... )       (void)(0)
-  #define CATCH_STATIC_CHECK_FALSE( ... ) (void)(0)
-
-  // "BDD-style" convenience wrappers
-  #define CATCH_SCENARIO( ... ) INTERNAL_CATCH_TESTCASE_NO_REGISTRATION(INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEST_ ))
-  #define CATCH_SCENARIO_METHOD( className, ... ) INTERNAL_CATCH_TESTCASE_METHOD_NO_REGISTRATION(INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEST_ ), className )
-  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
-  #define CATCH_GIVEN( desc )
-  // NOLINTEND(bugprone-macro-parentheses)
-  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
-  #define CATCH_AND_GIVEN( desc )
-  // NOLINTEND(bugprone-macro-parentheses)
-  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
-  #define CATCH_WHEN( desc )
-  // NOLINTEND(bugprone-macro-parentheses)
-  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
-  #define CATCH_AND_WHEN( desc )
-  // NOLINTEND(bugprone-macro-parentheses)
-  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
-  #define CATCH_THEN( desc )
-  // NOLINTEND(bugprone-macro-parentheses)
-  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
-  #define CATCH_AND_THEN( desc )
-  // NOLINTEND(bugprone-macro-parentheses)
-
-#elif !defined(CATCH_CONFIG_PREFIX_ALL) && !defined(CATCH_CONFIG_DISABLE) // ^^ prefixed, disabled | vv unprefixed, implemented
-
-  #define REQUIRE( ... ) INTERNAL_CATCH_TEST( "REQUIRE", Catch::ResultDisposition::Normal, __VA_ARGS__  )
-  #define REQUIRE_FALSE( ... ) INTERNAL_CATCH_TEST( "REQUIRE_FALSE", Catch::ResultDisposition::Normal | Catch::ResultDisposition::FalseTest, __VA_ARGS__ )
-
-  #define REQUIRE_THROWS( ... ) INTERNAL_CATCH_THROWS( "REQUIRE_THROWS", Catch::ResultDisposition::Normal, __VA_ARGS__ )
-  #define REQUIRE_THROWS_AS( expr, exceptionType ) INTERNAL_CATCH_THROWS_AS( "REQUIRE_THROWS_AS", exceptionType, Catch::ResultDisposition::Normal, expr )
-  #define REQUIRE_NOTHROW( ... ) INTERNAL_CATCH_NO_THROW( "REQUIRE_NOTHROW", Catch::ResultDisposition::Normal, __VA_ARGS__ )
-
-  #define CHECK( ... ) INTERNAL_CATCH_TEST( "CHECK", Catch::ResultDisposition::ContinueOnFailure, __VA_ARGS__ )
-  #define CHECK_FALSE( ... ) INTERNAL_CATCH_TEST( "CHECK_FALSE", Catch::ResultDisposition::ContinueOnFailure | Catch::ResultDisposition::FalseTest, __VA_ARGS__ )
-  #define CHECKED_IF( ... ) INTERNAL_CATCH_IF( "CHECKED_IF", Catch::ResultDisposition::ContinueOnFailure | Catch::ResultDisposition::SuppressFail, __VA_ARGS__ )
-  #define CHECKED_ELSE( ... ) INTERNAL_CATCH_ELSE( "CHECKED_ELSE", Catch::ResultDisposition::ContinueOnFailure | Catch::ResultDisposition::SuppressFail, __VA_ARGS__ )
-  #define CHECK_NOFAIL( ... ) INTERNAL_CATCH_TEST( "CHECK_NOFAIL", Catch::ResultDisposition::ContinueOnFailure | Catch::ResultDisposition::SuppressFail, __VA_ARGS__ )
-
-  #define CHECK_THROWS( ... )  INTERNAL_CATCH_THROWS( "CHECK_THROWS", Catch::ResultDisposition::ContinueOnFailure, __VA_ARGS__ )
-  #define CHECK_THROWS_AS( expr, exceptionType ) INTERNAL_CATCH_THROWS_AS( "CHECK_THROWS_AS", exceptionType, Catch::ResultDisposition::ContinueOnFailure, expr )
-  #define CHECK_NOTHROW( ... ) INTERNAL_CATCH_NO_THROW( "CHECK_NOTHROW", Catch::ResultDisposition::ContinueOnFailure, __VA_ARGS__ )
-
-  #define TEST_CASE( ... ) INTERNAL_CATCH_TESTCASE( __VA_ARGS__ )
-  #define TEST_CASE_METHOD( className, ... ) INTERNAL_CATCH_TEST_CASE_METHOD( className, __VA_ARGS__ )
-  #define METHOD_AS_TEST_CASE( method, ... ) INTERNAL_CATCH_METHOD_AS_TEST_CASE( method, __VA_ARGS__ )
-  #define TEST_CASE_PERSISTENT_FIXTURE( className, ... ) INTERNAL_CATCH_TEST_CASE_PERSISTENT_FIXTURE( className, __VA_ARGS__ )
-  #define REGISTER_TEST_CASE( Function, ... ) INTERNAL_CATCH_REGISTER_TESTCASE( Function, __VA_ARGS__ )
-  #define SECTION( ... ) INTERNAL_CATCH_SECTION( __VA_ARGS__ )
-  #define DYNAMIC_SECTION( ... ) INTERNAL_CATCH_DYNAMIC_SECTION( __VA_ARGS__ )
-  #define FAIL( ... ) do { \
-           INTERNAL_CATCH_MSG( "FAIL", Catch::ResultWas::ExplicitFailure, Catch::ResultDisposition::Normal, __VA_ARGS__ ); \
-           Catch::Detail::Unreachable(); \
-         } while (false)
-  #define FAIL_CHECK( ... ) INTERNAL_CATCH_MSG( "FAIL_CHECK", Catch::ResultWas::ExplicitFailure, Catch::ResultDisposition::ContinueOnFailure, __VA_ARGS__ )
-  #define SUCCEED( ... ) INTERNAL_CATCH_MSG( "SUCCEED", Catch::ResultWas::Ok, Catch::ResultDisposition::ContinueOnFailure, __VA_ARGS__ )
-  #define SKIP( ... ) do { \
-           INTERNAL_CATCH_MSG( "SKIP", Catch::ResultWas::ExplicitSkip, Catch::ResultDisposition::Normal, __VA_ARGS__ ); \
-           Catch::Detail::Unreachable(); \
-         } while (false)
-
-
-  #if !defined(CATCH_CONFIG_RUNTIME_STATIC_REQUIRE)
-    #define STATIC_REQUIRE( ... )       static_assert(   __VA_ARGS__,  #__VA_ARGS__ ); SUCCEED( #__VA_ARGS__ )
-    #define STATIC_REQUIRE_FALSE( ... ) static_assert( !(__VA_ARGS__), "!(" #__VA_ARGS__ ")" ); SUCCEED( "!(" #__VA_ARGS__ ")" )
-    #define STATIC_CHECK( ... )       static_assert(   __VA_ARGS__,  #__VA_ARGS__ ); SUCCEED( #__VA_ARGS__ )
-    #define STATIC_CHECK_FALSE( ... ) static_assert( !(__VA_ARGS__), "!(" #__VA_ARGS__ ")" ); SUCCEED( "!(" #__VA_ARGS__ ")" )
-  #else
-    #define STATIC_REQUIRE( ... )       REQUIRE( __VA_ARGS__ )
-    #define STATIC_REQUIRE_FALSE( ... ) REQUIRE_FALSE( __VA_ARGS__ )
-    #define STATIC_CHECK( ... )       CHECK( __VA_ARGS__ )
-    #define STATIC_CHECK_FALSE( ... ) CHECK_FALSE( __VA_ARGS__ )
-  #endif
-
-  // "BDD-style" convenience wrappers
-  #define SCENARIO( ... ) TEST_CASE( "Scenario: " __VA_ARGS__ )
-  #define SCENARIO_METHOD( className, ... ) INTERNAL_CATCH_TEST_CASE_METHOD( className, "Scenario: " __VA_ARGS__ )
-  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
-  #define GIVEN( desc )     INTERNAL_CATCH_DYNAMIC_SECTION( "    Given: " << desc )
-  // NOLINTEND(bugprone-macro-parentheses)
-  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
-  #define AND_GIVEN( desc ) INTERNAL_CATCH_DYNAMIC_SECTION( "And given: " << desc )
-  // NOLINTEND(bugprone-macro-parentheses)
-  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
-  #define WHEN( desc )      INTERNAL_CATCH_DYNAMIC_SECTION( "     When: " << desc )
-  // NOLINTEND(bugprone-macro-parentheses)
-  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
-  #define AND_WHEN( desc )  INTERNAL_CATCH_DYNAMIC_SECTION( " And when: " << desc )
-  // NOLINTEND(bugprone-macro-parentheses)
-  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
-  #define THEN( desc )      INTERNAL_CATCH_DYNAMIC_SECTION( "     Then: " << desc )
-  // NOLINTEND(bugprone-macro-parentheses)
-  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
-  #define AND_THEN( desc )  INTERNAL_CATCH_DYNAMIC_SECTION( "      And: " << desc )
-  // NOLINTEND(bugprone-macro-parentheses)
-
-#elif !defined(CATCH_CONFIG_PREFIX_ALL) && defined(CATCH_CONFIG_DISABLE) // ^^ unprefixed, implemented | vv unprefixed, disabled
-
-  #define REQUIRE( ... )       (void)(0)
-  #define REQUIRE_FALSE( ... ) (void)(0)
-
-  #define REQUIRE_THROWS( ... ) (void)(0)
-  #define REQUIRE_THROWS_AS( expr, exceptionType ) (void)(0)
-  #define REQUIRE_NOTHROW( ... ) (void)(0)
-
-  #define CHECK( ... ) (void)(0)
-  #define CHECK_FALSE( ... ) (void)(0)
-  #define CHECKED_IF( ... ) if (__VA_ARGS__)
-  #define CHECKED_ELSE( ... ) if (!(__VA_ARGS__))
-  #define CHECK_NOFAIL( ... ) (void)(0)
-
-  #define CHECK_THROWS( ... )  (void)(0)
-  #define CHECK_THROWS_AS( expr, exceptionType ) (void)(0)
-  #define CHECK_NOTHROW( ... ) (void)(0)
-
-  #define TEST_CASE( ... )  INTERNAL_CATCH_TESTCASE_NO_REGISTRATION(INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEST_ ), __VA_ARGS__)
-  #define TEST_CASE_METHOD( className, ... ) INTERNAL_CATCH_TESTCASE_NO_REGISTRATION(INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEST_ ))
-  #define METHOD_AS_TEST_CASE( method, ... )
-  #define TEST_CASE_PERSISTENT_FIXTURE( className, ... ) INTERNAL_CATCH_TESTCASE_NO_REGISTRATION(INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEST_ ), __VA_ARGS__)
-  #define REGISTER_TEST_CASE( Function, ... ) (void)(0)
-  #define SECTION( ... )
-  #define DYNAMIC_SECTION( ... )
-  #define FAIL( ... ) (void)(0)
-  #define FAIL_CHECK( ... ) (void)(0)
-  #define SUCCEED( ... ) (void)(0)
-  #define SKIP( ... ) (void)(0)
-
-  #define STATIC_REQUIRE( ... )       (void)(0)
-  #define STATIC_REQUIRE_FALSE( ... ) (void)(0)
-  #define STATIC_CHECK( ... )       (void)(0)
-  #define STATIC_CHECK_FALSE( ... ) (void)(0)
-
-  // "BDD-style" convenience wrappers
-  #define SCENARIO( ... ) INTERNAL_CATCH_TESTCASE_NO_REGISTRATION(INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEST_ ) )
-  #define SCENARIO_METHOD( className, ... ) INTERNAL_CATCH_TESTCASE_METHOD_NO_REGISTRATION(INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEST_ ), className )
-
-  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
-  #define GIVEN( desc )
-  // NOLINTEND(bugprone-macro-parentheses)
-  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
-  #define AND_GIVEN( desc )
-  // NOLINTEND(bugprone-macro-parentheses)
-  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
-  #define WHEN( desc )
-  // NOLINTEND(bugprone-macro-parentheses)
-  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
-  #define AND_WHEN( desc )
-  // NOLINTEND(bugprone-macro-parentheses)
-  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
-  #define THEN( desc )
-  // NOLINTEND(bugprone-macro-parentheses)
-  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
-  #define AND_THEN( desc )
-  // NOLINTEND(bugprone-macro-parentheses)
-
-#endif // ^^ unprefixed, disabled
-
-// end of user facing macros
-
-// Progmasoft Catch3: CHECK_EQ, REQUIRE_EQ and the other assertions that
-// compare two values.
-// Copyright (c) 2026 Progmasoft.
-// SPDX-License-Identifier: LGPL-3.0-or-later
-
-/// @file
-/// Assertions that compare two values: `CHECK_EQ( a, b )` and `REQUIRE_EQ( a, b
-/// )` with `NE`, `LT`, `LE`, `GT` and `GE` beside `EQ`. Each one is `CHECK( a
-/// == b )` or `REQUIRE( a == b )` with the operator named by the macro: both
-/// values are shown when it fails, and the assertion is reported as written,
-/// `REQUIRE_EQ( a, b )`. An argument that holds a comma outside parentheses,
-/// such as `std::pair<int, int>{ 1, 2 }`, goes in parentheses.
-///
-/// They follow the configuration of `CHECK` and `REQUIRE`: with
-/// `CATCH_CONFIG_PREFIX_ALL` they are `CATCH_CHECK_EQ` and the like, and with
-/// `CATCH_CONFIG_DISABLE` they do nothing.
-
-
-/// The assertion `macroName( lhs, rhs )`: decomposes `(lhs) op (rhs)` as
-/// `REQUIRE` decomposes its expression, so that both values are captured, and
-/// reports the text the user wrote.
-#define CATCH3_INTERNAL_COMPARE(macroName, resultDisposition, op, lhs, rhs)    \
-    do                                                                         \
-    { /* NOLINT(bugprone-infinite-loop) */                                     \
-        CATCH_INTERNAL_IGNORE_BUT_WARN((lhs)op(rhs));                          \
-        Catch::AssertionHandler catchAssertionHandler(                         \
-            macroName##_catch_sr,                                              \
-            CATCH_INTERNAL_LINEINFO,                                           \
-            CATCH_INTERNAL_STRINGIFY(lhs) ", " CATCH_INTERNAL_STRINGIFY(rhs),  \
-            resultDisposition);                                                \
-        INTERNAL_CATCH_TRY                                                     \
-        {                                                                      \
-            CATCH_INTERNAL_START_WARNINGS_SUPPRESSION                          \
-            CATCH_INTERNAL_SUPPRESS_PARENTHESES_WARNINGS                       \
-            catchAssertionHandler.handleExpr(                                  \
-                Catch::Decomposer()                                            \
-                <= (lhs)op(rhs)); /* NOLINT(bugprone-chained-comparison) */    \
-            CATCH_INTERNAL_STOP_WARNINGS_SUPPRESSION                           \
-        }                                                                      \
-        INTERNAL_CATCH_CATCH(catchAssertionHandler)                            \
-        catchAssertionHandler.complete();                                      \
-    } while (INTERNAL_CATCH_TEST_LOOP_CONDITION((lhs)op(rhs)))
-
-#if defined(CATCH_CONFIG_PREFIX_ALL) && !defined(CATCH_CONFIG_DISABLE)
-
-#    define CATCH_CHECK_EQ(lhs, rhs)                                           \
-        CATCH3_INTERNAL_COMPARE("CATCH_CHECK_EQ",                              \
-                                Catch::ResultDisposition::ContinueOnFailure,   \
-                                ==,                                            \
-                                lhs,                                           \
-                                rhs)
-#    define CATCH_CHECK_NE(lhs, rhs)                                           \
-        CATCH3_INTERNAL_COMPARE("CATCH_CHECK_NE",                              \
-                                Catch::ResultDisposition::ContinueOnFailure,   \
-                                !=,                                            \
-                                lhs,                                           \
-                                rhs)
-#    define CATCH_CHECK_LT(lhs, rhs)                                           \
-        CATCH3_INTERNAL_COMPARE("CATCH_CHECK_LT",                              \
-                                Catch::ResultDisposition::ContinueOnFailure,   \
-                                <,                                             \
-                                lhs,                                           \
-                                rhs)
-#    define CATCH_CHECK_LE(lhs, rhs)                                           \
-        CATCH3_INTERNAL_COMPARE("CATCH_CHECK_LE",                              \
-                                Catch::ResultDisposition::ContinueOnFailure,   \
-                                <=,                                            \
-                                lhs,                                           \
-                                rhs)
-#    define CATCH_CHECK_GT(lhs, rhs)                                           \
-        CATCH3_INTERNAL_COMPARE("CATCH_CHECK_GT",                              \
-                                Catch::ResultDisposition::ContinueOnFailure,   \
-                                >,                                             \
-                                lhs,                                           \
-                                rhs)
-#    define CATCH_CHECK_GE(lhs, rhs)                                           \
-        CATCH3_INTERNAL_COMPARE("CATCH_CHECK_GE",                              \
-                                Catch::ResultDisposition::ContinueOnFailure,   \
-                                >=,                                            \
-                                lhs,                                           \
-                                rhs)
-#    define CATCH_REQUIRE_EQ(lhs, rhs)                                         \
-        CATCH3_INTERNAL_COMPARE("CATCH_REQUIRE_EQ",                            \
-                                Catch::ResultDisposition::Normal,              \
-                                ==,                                            \
-                                lhs,                                           \
-                                rhs)
-#    define CATCH_REQUIRE_NE(lhs, rhs)                                         \
-        CATCH3_INTERNAL_COMPARE("CATCH_REQUIRE_NE",                            \
-                                Catch::ResultDisposition::Normal,              \
-                                !=,                                            \
-                                lhs,                                           \
-                                rhs)
-#    define CATCH_REQUIRE_LT(lhs, rhs)                                         \
-        CATCH3_INTERNAL_COMPARE("CATCH_REQUIRE_LT",                            \
-                                Catch::ResultDisposition::Normal,              \
-                                <,                                             \
-                                lhs,                                           \
-                                rhs)
-#    define CATCH_REQUIRE_LE(lhs, rhs)                                         \
-        CATCH3_INTERNAL_COMPARE("CATCH_REQUIRE_LE",                            \
-                                Catch::ResultDisposition::Normal,              \
-                                <=,                                            \
-                                lhs,                                           \
-                                rhs)
-#    define CATCH_REQUIRE_GT(lhs, rhs)                                         \
-        CATCH3_INTERNAL_COMPARE("CATCH_REQUIRE_GT",                            \
-                                Catch::ResultDisposition::Normal,              \
-                                >,                                             \
-                                lhs,                                           \
-                                rhs)
-#    define CATCH_REQUIRE_GE(lhs, rhs)                                         \
-        CATCH3_INTERNAL_COMPARE("CATCH_REQUIRE_GE",                            \
-                                Catch::ResultDisposition::Normal,              \
-                                >=,                                            \
-                                lhs,                                           \
-                                rhs)
-
-#elif defined(CATCH_CONFIG_PREFIX_ALL) && defined(CATCH_CONFIG_DISABLE)
-
-#    define CATCH_CHECK_EQ(lhs, rhs) (void)(0)
-#    define CATCH_CHECK_NE(lhs, rhs) (void)(0)
-#    define CATCH_CHECK_LT(lhs, rhs) (void)(0)
-#    define CATCH_CHECK_LE(lhs, rhs) (void)(0)
-#    define CATCH_CHECK_GT(lhs, rhs) (void)(0)
-#    define CATCH_CHECK_GE(lhs, rhs) (void)(0)
-#    define CATCH_REQUIRE_EQ(lhs, rhs) (void)(0)
-#    define CATCH_REQUIRE_NE(lhs, rhs) (void)(0)
-#    define CATCH_REQUIRE_LT(lhs, rhs) (void)(0)
-#    define CATCH_REQUIRE_LE(lhs, rhs) (void)(0)
-#    define CATCH_REQUIRE_GT(lhs, rhs) (void)(0)
-#    define CATCH_REQUIRE_GE(lhs, rhs) (void)(0)
-
-#elif !defined(CATCH_CONFIG_PREFIX_ALL) && !defined(CATCH_CONFIG_DISABLE)
-
-#    define CHECK_EQ(lhs, rhs)                                                 \
-        CATCH3_INTERNAL_COMPARE("CHECK_EQ",                                    \
-                                Catch::ResultDisposition::ContinueOnFailure,   \
-                                ==,                                            \
-                                lhs,                                           \
-                                rhs)
-#    define CHECK_NE(lhs, rhs)                                                 \
-        CATCH3_INTERNAL_COMPARE("CHECK_NE",                                    \
-                                Catch::ResultDisposition::ContinueOnFailure,   \
-                                !=,                                            \
-                                lhs,                                           \
-                                rhs)
-#    define CHECK_LT(lhs, rhs)                                                 \
-        CATCH3_INTERNAL_COMPARE("CHECK_LT",                                    \
-                                Catch::ResultDisposition::ContinueOnFailure,   \
-                                <,                                             \
-                                lhs,                                           \
-                                rhs)
-#    define CHECK_LE(lhs, rhs)                                                 \
-        CATCH3_INTERNAL_COMPARE("CHECK_LE",                                    \
-                                Catch::ResultDisposition::ContinueOnFailure,   \
-                                <=,                                            \
-                                lhs,                                           \
-                                rhs)
-#    define CHECK_GT(lhs, rhs)                                                 \
-        CATCH3_INTERNAL_COMPARE("CHECK_GT",                                    \
-                                Catch::ResultDisposition::ContinueOnFailure,   \
-                                >,                                             \
-                                lhs,                                           \
-                                rhs)
-#    define CHECK_GE(lhs, rhs)                                                 \
-        CATCH3_INTERNAL_COMPARE("CHECK_GE",                                    \
-                                Catch::ResultDisposition::ContinueOnFailure,   \
-                                >=,                                            \
-                                lhs,                                           \
-                                rhs)
-#    define REQUIRE_EQ(lhs, rhs)                                               \
-        CATCH3_INTERNAL_COMPARE("REQUIRE_EQ",                                  \
-                                Catch::ResultDisposition::Normal,              \
-                                ==,                                            \
-                                lhs,                                           \
-                                rhs)
-#    define REQUIRE_NE(lhs, rhs)                                               \
-        CATCH3_INTERNAL_COMPARE("REQUIRE_NE",                                  \
-                                Catch::ResultDisposition::Normal,              \
-                                !=,                                            \
-                                lhs,                                           \
-                                rhs)
-#    define REQUIRE_LT(lhs, rhs)                                               \
-        CATCH3_INTERNAL_COMPARE("REQUIRE_LT",                                  \
-                                Catch::ResultDisposition::Normal,              \
-                                <,                                             \
-                                lhs,                                           \
-                                rhs)
-#    define REQUIRE_LE(lhs, rhs)                                               \
-        CATCH3_INTERNAL_COMPARE("REQUIRE_LE",                                  \
-                                Catch::ResultDisposition::Normal,              \
-                                <=,                                            \
-                                lhs,                                           \
-                                rhs)
-#    define REQUIRE_GT(lhs, rhs)                                               \
-        CATCH3_INTERNAL_COMPARE("REQUIRE_GT",                                  \
-                                Catch::ResultDisposition::Normal,              \
-                                >,                                             \
-                                lhs,                                           \
-                                rhs)
-#    define REQUIRE_GE(lhs, rhs)                                               \
-        CATCH3_INTERNAL_COMPARE("REQUIRE_GE",                                  \
-                                Catch::ResultDisposition::Normal,              \
-                                >=,                                            \
-                                lhs,                                           \
-                                rhs)
-
-#elif !defined(CATCH_CONFIG_PREFIX_ALL) && defined(CATCH_CONFIG_DISABLE)
-
-#    define CHECK_EQ(lhs, rhs) (void)(0)
-#    define CHECK_NE(lhs, rhs) (void)(0)
-#    define CHECK_LT(lhs, rhs) (void)(0)
-#    define CHECK_LE(lhs, rhs) (void)(0)
-#    define CHECK_GT(lhs, rhs) (void)(0)
-#    define CHECK_GE(lhs, rhs) (void)(0)
-#    define REQUIRE_EQ(lhs, rhs) (void)(0)
-#    define REQUIRE_NE(lhs, rhs) (void)(0)
-#    define REQUIRE_LT(lhs, rhs) (void)(0)
-#    define REQUIRE_LE(lhs, rhs) (void)(0)
-#    define REQUIRE_GT(lhs, rhs) (void)(0)
-#    define REQUIRE_GE(lhs, rhs) (void)(0)
-
-#endif
 #include <functional>
 #include <string_view>
 
@@ -10515,13 +10015,14 @@ namespace Catch::Matchers
         }
     } // namespace Detail
 
-    /// Matches a range with an element equal to a given one.
+    /// Matches a range with an element equal to a given one. `T` is a
+    /// reference when the given one outlives the matcher.
     template<typename T, typename Equality>
     class ContainsElementMatcher final: public MatcherGenericBase
     {
     public:
-        constexpr ContainsElementMatcher(T wanted, Equality equality)
-            : wanted_(std::move(wanted))
+        constexpr ContainsElementMatcher(T &&wanted, Equality equality)
+            : wanted_(std::forward<T>(wanted))
             , equality_(std::move(equality))
         {}
 
@@ -10576,7 +10077,7 @@ namespace Catch::Matchers
     template<typename T,
              typename Equality = std::equal_to<>,
              std::enable_if_t<!Detail::is_matcher_v<T>, int> = 0>
-    [[nodiscard]] constexpr ContainsElementMatcher<std::decay_t<T>, Equality>
+    [[nodiscard]] constexpr ContainsElementMatcher<T, Equality>
     Contains(T &&wanted, Equality equality = {})
     {
         return { std::forward<T>(wanted), std::move(equality) };
@@ -10960,20 +10461,17 @@ namespace Catch::Matchers
         {
             using std::begin;
             using std::end;
-            auto element = begin(actual);
-            const auto elementsEnd = end(actual);
-            auto wanted = begin(wanted_);
-            const auto wantedEnd = end(wanted_);
-            // std::equal of C++17 takes no sentinel of another type.
-            for (; element != elementsEnd && wanted != wantedEnd;
-                 ++element, ++wanted)
+            auto next = begin(wanted_);
+            const auto last = end(wanted_);
+            for (auto &&element : actual)
             {
-                if (!equality_(*element, *wanted))
+                if (!(next != last) || !equality_(element, *next))
                 {
                     return false;
                 }
+                ++next;
             }
-            return !(element != elementsEnd) && !(wanted != wantedEnd);
+            return !(next != last);
         }
 
     private:
@@ -11385,6 +10883,7 @@ namespace Catch::Matchers
 } // namespace Catch::Matchers
 
 
+// From Catch2: BSL-1.0, as said at the top.
 /** \file
  * This is a convenience header for Catch2's event listener support. It
  * includes the headers a listener is written with.
@@ -11676,6 +11175,506 @@ namespace Catch {
 #endif
 
 
+
+
+
+
+
+// All of our user-facing macros support configuration toggle, that
+// forces them to be defined prefixed with CATCH_. We also like to
+// support another toggle that can minimize (disable) their implementation.
+// Given this, we have 4 different configuration options below
+
+#if defined(CATCH_CONFIG_PREFIX_ALL) && !defined(CATCH_CONFIG_DISABLE)
+
+  #define CATCH_REQUIRE( ... ) INTERNAL_CATCH_TEST( "CATCH_REQUIRE", Catch::ResultDisposition::Normal, __VA_ARGS__ )
+  #define CATCH_REQUIRE_FALSE( ... ) INTERNAL_CATCH_TEST( "CATCH_REQUIRE_FALSE", Catch::ResultDisposition::Normal | Catch::ResultDisposition::FalseTest, __VA_ARGS__ )
+
+  #define CATCH_REQUIRE_THROWS( ... ) INTERNAL_CATCH_THROWS( "CATCH_REQUIRE_THROWS", Catch::ResultDisposition::Normal, __VA_ARGS__ )
+  #define CATCH_REQUIRE_THROWS_AS( expr, exceptionType ) INTERNAL_CATCH_THROWS_AS( "CATCH_REQUIRE_THROWS_AS", exceptionType, Catch::ResultDisposition::Normal, expr )
+  #define CATCH_REQUIRE_NOTHROW( ... ) INTERNAL_CATCH_NO_THROW( "CATCH_REQUIRE_NOTHROW", Catch::ResultDisposition::Normal, __VA_ARGS__ )
+
+  #define CATCH_CHECK( ... ) INTERNAL_CATCH_TEST( "CATCH_CHECK", Catch::ResultDisposition::ContinueOnFailure, __VA_ARGS__ )
+  #define CATCH_CHECK_FALSE( ... ) INTERNAL_CATCH_TEST( "CATCH_CHECK_FALSE", Catch::ResultDisposition::ContinueOnFailure | Catch::ResultDisposition::FalseTest, __VA_ARGS__ )
+  #define CATCH_CHECKED_IF( ... ) INTERNAL_CATCH_IF( "CATCH_CHECKED_IF", Catch::ResultDisposition::ContinueOnFailure | Catch::ResultDisposition::SuppressFail, __VA_ARGS__ )
+  #define CATCH_CHECKED_ELSE( ... ) INTERNAL_CATCH_ELSE( "CATCH_CHECKED_ELSE", Catch::ResultDisposition::ContinueOnFailure | Catch::ResultDisposition::SuppressFail, __VA_ARGS__ )
+  #define CATCH_CHECK_NOFAIL( ... ) INTERNAL_CATCH_TEST( "CATCH_CHECK_NOFAIL", Catch::ResultDisposition::ContinueOnFailure | Catch::ResultDisposition::SuppressFail, __VA_ARGS__ )
+
+  #define CATCH_CHECK_THROWS( ... )  INTERNAL_CATCH_THROWS( "CATCH_CHECK_THROWS", Catch::ResultDisposition::ContinueOnFailure, __VA_ARGS__ )
+  #define CATCH_CHECK_THROWS_AS( expr, exceptionType ) INTERNAL_CATCH_THROWS_AS( "CATCH_CHECK_THROWS_AS", exceptionType, Catch::ResultDisposition::ContinueOnFailure, expr )
+  #define CATCH_CHECK_NOTHROW( ... ) INTERNAL_CATCH_NO_THROW( "CATCH_CHECK_NOTHROW", Catch::ResultDisposition::ContinueOnFailure, __VA_ARGS__ )
+
+  #define CATCH_TEST_CASE( ... ) INTERNAL_CATCH_TESTCASE( __VA_ARGS__ )
+  #define CATCH_TEST_CASE_METHOD( className, ... ) INTERNAL_CATCH_TEST_CASE_METHOD( className, __VA_ARGS__ )
+  #define CATCH_METHOD_AS_TEST_CASE( method, ... ) INTERNAL_CATCH_METHOD_AS_TEST_CASE( method, __VA_ARGS__ )
+  #define CATCH_TEST_CASE_PERSISTENT_FIXTURE( className, ... ) INTERNAL_CATCH_TEST_CASE_PERSISTENT_FIXTURE( className, __VA_ARGS__ )
+  #define CATCH_REGISTER_TEST_CASE( Function, ... ) INTERNAL_CATCH_REGISTER_TESTCASE( Function, __VA_ARGS__ )
+  #define CATCH_SECTION( ... ) INTERNAL_CATCH_SECTION( __VA_ARGS__ )
+  #define CATCH_DYNAMIC_SECTION( ... ) INTERNAL_CATCH_DYNAMIC_SECTION( __VA_ARGS__ )
+  #define CATCH_FAIL( ... ) do { \
+           INTERNAL_CATCH_MSG("CATCH_FAIL", Catch::ResultWas::ExplicitFailure, Catch::ResultDisposition::Normal, __VA_ARGS__ );  \
+           Catch::Detail::Unreachable(); \
+         } while ( false )
+  #define CATCH_FAIL_CHECK( ... ) INTERNAL_CATCH_MSG( "CATCH_FAIL_CHECK", Catch::ResultWas::ExplicitFailure, Catch::ResultDisposition::ContinueOnFailure, __VA_ARGS__ )
+  #define CATCH_SUCCEED( ... ) INTERNAL_CATCH_MSG( "CATCH_SUCCEED", Catch::ResultWas::Ok, Catch::ResultDisposition::ContinueOnFailure, __VA_ARGS__ )
+  #define CATCH_SKIP( ... ) do { \
+           INTERNAL_CATCH_MSG( "CATCH_SKIP", Catch::ResultWas::ExplicitSkip, Catch::ResultDisposition::Normal, __VA_ARGS__ ); \
+           Catch::Detail::Unreachable(); \
+         } while (false)
+
+
+  #if !defined(CATCH_CONFIG_RUNTIME_STATIC_REQUIRE)
+    #define CATCH_STATIC_REQUIRE( ... )       static_assert(   __VA_ARGS__ ,      #__VA_ARGS__ );     CATCH_SUCCEED( #__VA_ARGS__ )
+    #define CATCH_STATIC_REQUIRE_FALSE( ... ) static_assert( !(__VA_ARGS__), "!(" #__VA_ARGS__ ")" ); CATCH_SUCCEED( #__VA_ARGS__ )
+    #define CATCH_STATIC_CHECK( ... )       static_assert(   __VA_ARGS__ ,      #__VA_ARGS__ );     CATCH_SUCCEED( #__VA_ARGS__ )
+    #define CATCH_STATIC_CHECK_FALSE( ... ) static_assert( !(__VA_ARGS__), "!(" #__VA_ARGS__ ")" ); CATCH_SUCCEED( #__VA_ARGS__ )
+  #else
+    #define CATCH_STATIC_REQUIRE( ... )       CATCH_REQUIRE( __VA_ARGS__ )
+    #define CATCH_STATIC_REQUIRE_FALSE( ... ) CATCH_REQUIRE_FALSE( __VA_ARGS__ )
+    #define CATCH_STATIC_CHECK( ... )       CATCH_CHECK( __VA_ARGS__ )
+    #define CATCH_STATIC_CHECK_FALSE( ... ) CATCH_CHECK_FALSE( __VA_ARGS__ )
+  #endif
+
+
+  // "BDD-style" convenience wrappers
+  #define CATCH_SCENARIO( ... ) CATCH_TEST_CASE( "Scenario: " __VA_ARGS__ )
+  #define CATCH_SCENARIO_METHOD( className, ... ) INTERNAL_CATCH_TEST_CASE_METHOD( className, "Scenario: " __VA_ARGS__ )
+  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
+  #define CATCH_GIVEN( desc )     INTERNAL_CATCH_DYNAMIC_SECTION( "    Given: " << desc )
+  // NOLINTEND(bugprone-macro-parentheses)
+  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
+  #define CATCH_AND_GIVEN( desc ) INTERNAL_CATCH_DYNAMIC_SECTION( "And given: " << desc )
+  // NOLINTEND(bugprone-macro-parentheses)
+  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
+  #define CATCH_WHEN( desc )      INTERNAL_CATCH_DYNAMIC_SECTION( "     When: " << desc )
+  // NOLINTEND(bugprone-macro-parentheses)
+  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
+  #define CATCH_AND_WHEN( desc )  INTERNAL_CATCH_DYNAMIC_SECTION( " And when: " << desc )
+  // NOLINTEND(bugprone-macro-parentheses)
+  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
+  #define CATCH_THEN( desc )      INTERNAL_CATCH_DYNAMIC_SECTION( "     Then: " << desc )
+  // NOLINTEND(bugprone-macro-parentheses)
+  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
+  #define CATCH_AND_THEN( desc )  INTERNAL_CATCH_DYNAMIC_SECTION( "      And: " << desc )
+  // NOLINTEND(bugprone-macro-parentheses)
+
+#elif defined(CATCH_CONFIG_PREFIX_ALL) && defined(CATCH_CONFIG_DISABLE) // ^^ prefixed, implemented | vv prefixed, disabled
+
+  #define CATCH_REQUIRE( ... )        (void)(0)
+  #define CATCH_REQUIRE_FALSE( ... )  (void)(0)
+
+  #define CATCH_REQUIRE_THROWS( ... ) (void)(0)
+  #define CATCH_REQUIRE_THROWS_AS( expr, exceptionType ) (void)(0)
+  #define CATCH_REQUIRE_NOTHROW( ... ) (void)(0)
+
+  #define CATCH_CHECK( ... )         (void)(0)
+  #define CATCH_CHECK_FALSE( ... )   (void)(0)
+  #define CATCH_CHECKED_IF( ... )    if (__VA_ARGS__)
+  #define CATCH_CHECKED_ELSE( ... )  if (!(__VA_ARGS__))
+  #define CATCH_CHECK_NOFAIL( ... )  (void)(0)
+
+  #define CATCH_CHECK_THROWS( ... )  (void)(0)
+  #define CATCH_CHECK_THROWS_AS( expr, exceptionType ) (void)(0)
+  #define CATCH_CHECK_NOTHROW( ... ) (void)(0)
+
+  #define CATCH_TEST_CASE( ... ) INTERNAL_CATCH_TESTCASE_NO_REGISTRATION(INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEST_ ))
+  #define CATCH_TEST_CASE_METHOD( className, ... ) INTERNAL_CATCH_TESTCASE_NO_REGISTRATION(INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEST_ ))
+  #define CATCH_METHOD_AS_TEST_CASE( method, ... )
+  #define CATCH_TEST_CASE_PERSISTENT_FIXTURE( className, ... ) INTERNAL_CATCH_TESTCASE_NO_REGISTRATION(INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEST_ ))
+  #define CATCH_REGISTER_TEST_CASE( Function, ... ) (void)(0)
+  #define CATCH_SECTION( ... )
+  #define CATCH_DYNAMIC_SECTION( ... )
+  #define CATCH_FAIL( ... ) (void)(0)
+  #define CATCH_FAIL_CHECK( ... ) (void)(0)
+  #define CATCH_SUCCEED( ... ) (void)(0)
+  #define CATCH_SKIP( ... ) (void)(0)
+
+  #define CATCH_STATIC_REQUIRE( ... )       (void)(0)
+  #define CATCH_STATIC_REQUIRE_FALSE( ... ) (void)(0)
+  #define CATCH_STATIC_CHECK( ... )       (void)(0)
+  #define CATCH_STATIC_CHECK_FALSE( ... ) (void)(0)
+
+  // "BDD-style" convenience wrappers
+  #define CATCH_SCENARIO( ... ) INTERNAL_CATCH_TESTCASE_NO_REGISTRATION(INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEST_ ))
+  #define CATCH_SCENARIO_METHOD( className, ... ) INTERNAL_CATCH_TESTCASE_METHOD_NO_REGISTRATION(INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEST_ ), className )
+  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
+  #define CATCH_GIVEN( desc )
+  // NOLINTEND(bugprone-macro-parentheses)
+  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
+  #define CATCH_AND_GIVEN( desc )
+  // NOLINTEND(bugprone-macro-parentheses)
+  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
+  #define CATCH_WHEN( desc )
+  // NOLINTEND(bugprone-macro-parentheses)
+  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
+  #define CATCH_AND_WHEN( desc )
+  // NOLINTEND(bugprone-macro-parentheses)
+  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
+  #define CATCH_THEN( desc )
+  // NOLINTEND(bugprone-macro-parentheses)
+  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
+  #define CATCH_AND_THEN( desc )
+  // NOLINTEND(bugprone-macro-parentheses)
+
+#elif !defined(CATCH_CONFIG_PREFIX_ALL) && !defined(CATCH_CONFIG_DISABLE) // ^^ prefixed, disabled | vv unprefixed, implemented
+
+  #define REQUIRE( ... ) INTERNAL_CATCH_TEST( "REQUIRE", Catch::ResultDisposition::Normal, __VA_ARGS__  )
+  #define REQUIRE_FALSE( ... ) INTERNAL_CATCH_TEST( "REQUIRE_FALSE", Catch::ResultDisposition::Normal | Catch::ResultDisposition::FalseTest, __VA_ARGS__ )
+
+  #define REQUIRE_THROWS( ... ) INTERNAL_CATCH_THROWS( "REQUIRE_THROWS", Catch::ResultDisposition::Normal, __VA_ARGS__ )
+  #define REQUIRE_THROWS_AS( expr, exceptionType ) INTERNAL_CATCH_THROWS_AS( "REQUIRE_THROWS_AS", exceptionType, Catch::ResultDisposition::Normal, expr )
+  #define REQUIRE_NOTHROW( ... ) INTERNAL_CATCH_NO_THROW( "REQUIRE_NOTHROW", Catch::ResultDisposition::Normal, __VA_ARGS__ )
+
+  #define CHECK( ... ) INTERNAL_CATCH_TEST( "CHECK", Catch::ResultDisposition::ContinueOnFailure, __VA_ARGS__ )
+  #define CHECK_FALSE( ... ) INTERNAL_CATCH_TEST( "CHECK_FALSE", Catch::ResultDisposition::ContinueOnFailure | Catch::ResultDisposition::FalseTest, __VA_ARGS__ )
+  #define CHECKED_IF( ... ) INTERNAL_CATCH_IF( "CHECKED_IF", Catch::ResultDisposition::ContinueOnFailure | Catch::ResultDisposition::SuppressFail, __VA_ARGS__ )
+  #define CHECKED_ELSE( ... ) INTERNAL_CATCH_ELSE( "CHECKED_ELSE", Catch::ResultDisposition::ContinueOnFailure | Catch::ResultDisposition::SuppressFail, __VA_ARGS__ )
+  #define CHECK_NOFAIL( ... ) INTERNAL_CATCH_TEST( "CHECK_NOFAIL", Catch::ResultDisposition::ContinueOnFailure | Catch::ResultDisposition::SuppressFail, __VA_ARGS__ )
+
+  #define CHECK_THROWS( ... )  INTERNAL_CATCH_THROWS( "CHECK_THROWS", Catch::ResultDisposition::ContinueOnFailure, __VA_ARGS__ )
+  #define CHECK_THROWS_AS( expr, exceptionType ) INTERNAL_CATCH_THROWS_AS( "CHECK_THROWS_AS", exceptionType, Catch::ResultDisposition::ContinueOnFailure, expr )
+  #define CHECK_NOTHROW( ... ) INTERNAL_CATCH_NO_THROW( "CHECK_NOTHROW", Catch::ResultDisposition::ContinueOnFailure, __VA_ARGS__ )
+
+  #define TEST_CASE( ... ) INTERNAL_CATCH_TESTCASE( __VA_ARGS__ )
+  #define TEST_CASE_METHOD( className, ... ) INTERNAL_CATCH_TEST_CASE_METHOD( className, __VA_ARGS__ )
+  #define METHOD_AS_TEST_CASE( method, ... ) INTERNAL_CATCH_METHOD_AS_TEST_CASE( method, __VA_ARGS__ )
+  #define TEST_CASE_PERSISTENT_FIXTURE( className, ... ) INTERNAL_CATCH_TEST_CASE_PERSISTENT_FIXTURE( className, __VA_ARGS__ )
+  #define REGISTER_TEST_CASE( Function, ... ) INTERNAL_CATCH_REGISTER_TESTCASE( Function, __VA_ARGS__ )
+  #define SECTION( ... ) INTERNAL_CATCH_SECTION( __VA_ARGS__ )
+  #define DYNAMIC_SECTION( ... ) INTERNAL_CATCH_DYNAMIC_SECTION( __VA_ARGS__ )
+  #define FAIL( ... ) do { \
+           INTERNAL_CATCH_MSG( "FAIL", Catch::ResultWas::ExplicitFailure, Catch::ResultDisposition::Normal, __VA_ARGS__ ); \
+           Catch::Detail::Unreachable(); \
+         } while (false)
+  #define FAIL_CHECK( ... ) INTERNAL_CATCH_MSG( "FAIL_CHECK", Catch::ResultWas::ExplicitFailure, Catch::ResultDisposition::ContinueOnFailure, __VA_ARGS__ )
+  #define SUCCEED( ... ) INTERNAL_CATCH_MSG( "SUCCEED", Catch::ResultWas::Ok, Catch::ResultDisposition::ContinueOnFailure, __VA_ARGS__ )
+  #define SKIP( ... ) do { \
+           INTERNAL_CATCH_MSG( "SKIP", Catch::ResultWas::ExplicitSkip, Catch::ResultDisposition::Normal, __VA_ARGS__ ); \
+           Catch::Detail::Unreachable(); \
+         } while (false)
+
+
+  #if !defined(CATCH_CONFIG_RUNTIME_STATIC_REQUIRE)
+    #define STATIC_REQUIRE( ... )       static_assert(   __VA_ARGS__,  #__VA_ARGS__ ); SUCCEED( #__VA_ARGS__ )
+    #define STATIC_REQUIRE_FALSE( ... ) static_assert( !(__VA_ARGS__), "!(" #__VA_ARGS__ ")" ); SUCCEED( "!(" #__VA_ARGS__ ")" )
+    #define STATIC_CHECK( ... )       static_assert(   __VA_ARGS__,  #__VA_ARGS__ ); SUCCEED( #__VA_ARGS__ )
+    #define STATIC_CHECK_FALSE( ... ) static_assert( !(__VA_ARGS__), "!(" #__VA_ARGS__ ")" ); SUCCEED( "!(" #__VA_ARGS__ ")" )
+  #else
+    #define STATIC_REQUIRE( ... )       REQUIRE( __VA_ARGS__ )
+    #define STATIC_REQUIRE_FALSE( ... ) REQUIRE_FALSE( __VA_ARGS__ )
+    #define STATIC_CHECK( ... )       CHECK( __VA_ARGS__ )
+    #define STATIC_CHECK_FALSE( ... ) CHECK_FALSE( __VA_ARGS__ )
+  #endif
+
+  // "BDD-style" convenience wrappers
+  #define SCENARIO( ... ) TEST_CASE( "Scenario: " __VA_ARGS__ )
+  #define SCENARIO_METHOD( className, ... ) INTERNAL_CATCH_TEST_CASE_METHOD( className, "Scenario: " __VA_ARGS__ )
+  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
+  #define GIVEN( desc )     INTERNAL_CATCH_DYNAMIC_SECTION( "    Given: " << desc )
+  // NOLINTEND(bugprone-macro-parentheses)
+  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
+  #define AND_GIVEN( desc ) INTERNAL_CATCH_DYNAMIC_SECTION( "And given: " << desc )
+  // NOLINTEND(bugprone-macro-parentheses)
+  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
+  #define WHEN( desc )      INTERNAL_CATCH_DYNAMIC_SECTION( "     When: " << desc )
+  // NOLINTEND(bugprone-macro-parentheses)
+  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
+  #define AND_WHEN( desc )  INTERNAL_CATCH_DYNAMIC_SECTION( " And when: " << desc )
+  // NOLINTEND(bugprone-macro-parentheses)
+  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
+  #define THEN( desc )      INTERNAL_CATCH_DYNAMIC_SECTION( "     Then: " << desc )
+  // NOLINTEND(bugprone-macro-parentheses)
+  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
+  #define AND_THEN( desc )  INTERNAL_CATCH_DYNAMIC_SECTION( "      And: " << desc )
+  // NOLINTEND(bugprone-macro-parentheses)
+
+#elif !defined(CATCH_CONFIG_PREFIX_ALL) && defined(CATCH_CONFIG_DISABLE) // ^^ unprefixed, implemented | vv unprefixed, disabled
+
+  #define REQUIRE( ... )       (void)(0)
+  #define REQUIRE_FALSE( ... ) (void)(0)
+
+  #define REQUIRE_THROWS( ... ) (void)(0)
+  #define REQUIRE_THROWS_AS( expr, exceptionType ) (void)(0)
+  #define REQUIRE_NOTHROW( ... ) (void)(0)
+
+  #define CHECK( ... ) (void)(0)
+  #define CHECK_FALSE( ... ) (void)(0)
+  #define CHECKED_IF( ... ) if (__VA_ARGS__)
+  #define CHECKED_ELSE( ... ) if (!(__VA_ARGS__))
+  #define CHECK_NOFAIL( ... ) (void)(0)
+
+  #define CHECK_THROWS( ... )  (void)(0)
+  #define CHECK_THROWS_AS( expr, exceptionType ) (void)(0)
+  #define CHECK_NOTHROW( ... ) (void)(0)
+
+  #define TEST_CASE( ... )  INTERNAL_CATCH_TESTCASE_NO_REGISTRATION(INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEST_ ), __VA_ARGS__)
+  #define TEST_CASE_METHOD( className, ... ) INTERNAL_CATCH_TESTCASE_NO_REGISTRATION(INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEST_ ))
+  #define METHOD_AS_TEST_CASE( method, ... )
+  #define TEST_CASE_PERSISTENT_FIXTURE( className, ... ) INTERNAL_CATCH_TESTCASE_NO_REGISTRATION(INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEST_ ), __VA_ARGS__)
+  #define REGISTER_TEST_CASE( Function, ... ) (void)(0)
+  #define SECTION( ... )
+  #define DYNAMIC_SECTION( ... )
+  #define FAIL( ... ) (void)(0)
+  #define FAIL_CHECK( ... ) (void)(0)
+  #define SUCCEED( ... ) (void)(0)
+  #define SKIP( ... ) (void)(0)
+
+  #define STATIC_REQUIRE( ... )       (void)(0)
+  #define STATIC_REQUIRE_FALSE( ... ) (void)(0)
+  #define STATIC_CHECK( ... )       (void)(0)
+  #define STATIC_CHECK_FALSE( ... ) (void)(0)
+
+  // "BDD-style" convenience wrappers
+  #define SCENARIO( ... ) INTERNAL_CATCH_TESTCASE_NO_REGISTRATION(INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEST_ ) )
+  #define SCENARIO_METHOD( className, ... ) INTERNAL_CATCH_TESTCASE_METHOD_NO_REGISTRATION(INTERNAL_CATCH_UNIQUE_NAME( CATCH2_INTERNAL_TEST_ ), className )
+
+  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
+  #define GIVEN( desc )
+  // NOLINTEND(bugprone-macro-parentheses)
+  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
+  #define AND_GIVEN( desc )
+  // NOLINTEND(bugprone-macro-parentheses)
+  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
+  #define WHEN( desc )
+  // NOLINTEND(bugprone-macro-parentheses)
+  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
+  #define AND_WHEN( desc )
+  // NOLINTEND(bugprone-macro-parentheses)
+  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
+  #define THEN( desc )
+  // NOLINTEND(bugprone-macro-parentheses)
+  // NOLINTBEGIN(bugprone-macro-parentheses): desc may be a stream expression, "x" << y, that the macro continues
+  #define AND_THEN( desc )
+  // NOLINTEND(bugprone-macro-parentheses)
+
+#endif // ^^ unprefixed, disabled
+
+// end of user facing macros
+
+// Progmasoft Catch3: CHECK_EQ, REQUIRE_EQ and the other assertions that
+// compare two values.
+// Copyright (c) 2026 Progmasoft.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+/// @file
+/// Assertions that compare two values: `CHECK_EQ( a, b )` and `REQUIRE_EQ( a, b
+/// )` with `NE`, `LT`, `LE`, `GT` and `GE` beside `EQ`. Each one is `CHECK( a
+/// == b )` or `REQUIRE( a == b )` with the operator named by the macro: both
+/// values are shown when it fails, and the assertion is reported as written,
+/// `REQUIRE_EQ( a, b )`. An argument that holds a comma outside parentheses,
+/// such as `std::pair<int, int>{ 1, 2 }`, goes in parentheses.
+///
+/// They follow the configuration of `CHECK` and `REQUIRE`: with
+/// `CATCH_CONFIG_PREFIX_ALL` they are `CATCH_CHECK_EQ` and the like, and with
+/// `CATCH_CONFIG_DISABLE` they do nothing.
+
+
+/// The assertion `macroName( lhs, rhs )`: decomposes `(lhs) op (rhs)` as
+/// `REQUIRE` decomposes its expression, so that both values are captured, and
+/// reports the text the user wrote.
+#define CATCH3_INTERNAL_COMPARE(macroName, resultDisposition, op, lhs, rhs)    \
+    do                                                                         \
+    { /* NOLINT(bugprone-infinite-loop) */                                     \
+        CATCH_INTERNAL_IGNORE_BUT_WARN((lhs)op(rhs));                          \
+        Catch::AssertionHandler catchAssertionHandler(                         \
+            macroName##_catch_sr,                                              \
+            CATCH_INTERNAL_LINEINFO,                                           \
+            CATCH_INTERNAL_STRINGIFY(lhs) ", " CATCH_INTERNAL_STRINGIFY(rhs),  \
+            resultDisposition);                                                \
+        INTERNAL_CATCH_TRY                                                     \
+        {                                                                      \
+            CATCH_INTERNAL_START_WARNINGS_SUPPRESSION                          \
+            CATCH_INTERNAL_SUPPRESS_PARENTHESES_WARNINGS                       \
+            catchAssertionHandler.handleExpr(                                  \
+                Catch::Decomposer()                                            \
+                <= (lhs)op(rhs)); /* NOLINT(bugprone-chained-comparison) */    \
+            CATCH_INTERNAL_STOP_WARNINGS_SUPPRESSION                           \
+        }                                                                      \
+        INTERNAL_CATCH_CATCH(catchAssertionHandler)                            \
+        catchAssertionHandler.complete();                                      \
+    } while (INTERNAL_CATCH_TEST_LOOP_CONDITION((lhs)op(rhs)))
+
+#if defined(CATCH_CONFIG_PREFIX_ALL) && !defined(CATCH_CONFIG_DISABLE)
+
+#    define CATCH_CHECK_EQ(lhs, rhs)                                           \
+        CATCH3_INTERNAL_COMPARE("CATCH_CHECK_EQ",                              \
+                                Catch::ResultDisposition::ContinueOnFailure,   \
+                                ==,                                            \
+                                lhs,                                           \
+                                rhs)
+#    define CATCH_CHECK_NE(lhs, rhs)                                           \
+        CATCH3_INTERNAL_COMPARE("CATCH_CHECK_NE",                              \
+                                Catch::ResultDisposition::ContinueOnFailure,   \
+                                !=,                                            \
+                                lhs,                                           \
+                                rhs)
+#    define CATCH_CHECK_LT(lhs, rhs)                                           \
+        CATCH3_INTERNAL_COMPARE("CATCH_CHECK_LT",                              \
+                                Catch::ResultDisposition::ContinueOnFailure,   \
+                                <,                                             \
+                                lhs,                                           \
+                                rhs)
+#    define CATCH_CHECK_LE(lhs, rhs)                                           \
+        CATCH3_INTERNAL_COMPARE("CATCH_CHECK_LE",                              \
+                                Catch::ResultDisposition::ContinueOnFailure,   \
+                                <=,                                            \
+                                lhs,                                           \
+                                rhs)
+#    define CATCH_CHECK_GT(lhs, rhs)                                           \
+        CATCH3_INTERNAL_COMPARE("CATCH_CHECK_GT",                              \
+                                Catch::ResultDisposition::ContinueOnFailure,   \
+                                >,                                             \
+                                lhs,                                           \
+                                rhs)
+#    define CATCH_CHECK_GE(lhs, rhs)                                           \
+        CATCH3_INTERNAL_COMPARE("CATCH_CHECK_GE",                              \
+                                Catch::ResultDisposition::ContinueOnFailure,   \
+                                >=,                                            \
+                                lhs,                                           \
+                                rhs)
+#    define CATCH_REQUIRE_EQ(lhs, rhs)                                         \
+        CATCH3_INTERNAL_COMPARE("CATCH_REQUIRE_EQ",                            \
+                                Catch::ResultDisposition::Normal,              \
+                                ==,                                            \
+                                lhs,                                           \
+                                rhs)
+#    define CATCH_REQUIRE_NE(lhs, rhs)                                         \
+        CATCH3_INTERNAL_COMPARE("CATCH_REQUIRE_NE",                            \
+                                Catch::ResultDisposition::Normal,              \
+                                !=,                                            \
+                                lhs,                                           \
+                                rhs)
+#    define CATCH_REQUIRE_LT(lhs, rhs)                                         \
+        CATCH3_INTERNAL_COMPARE("CATCH_REQUIRE_LT",                            \
+                                Catch::ResultDisposition::Normal,              \
+                                <,                                             \
+                                lhs,                                           \
+                                rhs)
+#    define CATCH_REQUIRE_LE(lhs, rhs)                                         \
+        CATCH3_INTERNAL_COMPARE("CATCH_REQUIRE_LE",                            \
+                                Catch::ResultDisposition::Normal,              \
+                                <=,                                            \
+                                lhs,                                           \
+                                rhs)
+#    define CATCH_REQUIRE_GT(lhs, rhs)                                         \
+        CATCH3_INTERNAL_COMPARE("CATCH_REQUIRE_GT",                            \
+                                Catch::ResultDisposition::Normal,              \
+                                >,                                             \
+                                lhs,                                           \
+                                rhs)
+#    define CATCH_REQUIRE_GE(lhs, rhs)                                         \
+        CATCH3_INTERNAL_COMPARE("CATCH_REQUIRE_GE",                            \
+                                Catch::ResultDisposition::Normal,              \
+                                >=,                                            \
+                                lhs,                                           \
+                                rhs)
+
+#elif defined(CATCH_CONFIG_PREFIX_ALL) && defined(CATCH_CONFIG_DISABLE)
+
+#    define CATCH_CHECK_EQ(lhs, rhs) (void)(0)
+#    define CATCH_CHECK_NE(lhs, rhs) (void)(0)
+#    define CATCH_CHECK_LT(lhs, rhs) (void)(0)
+#    define CATCH_CHECK_LE(lhs, rhs) (void)(0)
+#    define CATCH_CHECK_GT(lhs, rhs) (void)(0)
+#    define CATCH_CHECK_GE(lhs, rhs) (void)(0)
+#    define CATCH_REQUIRE_EQ(lhs, rhs) (void)(0)
+#    define CATCH_REQUIRE_NE(lhs, rhs) (void)(0)
+#    define CATCH_REQUIRE_LT(lhs, rhs) (void)(0)
+#    define CATCH_REQUIRE_LE(lhs, rhs) (void)(0)
+#    define CATCH_REQUIRE_GT(lhs, rhs) (void)(0)
+#    define CATCH_REQUIRE_GE(lhs, rhs) (void)(0)
+
+#elif !defined(CATCH_CONFIG_PREFIX_ALL) && !defined(CATCH_CONFIG_DISABLE)
+
+#    define CHECK_EQ(lhs, rhs)                                                 \
+        CATCH3_INTERNAL_COMPARE("CHECK_EQ",                                    \
+                                Catch::ResultDisposition::ContinueOnFailure,   \
+                                ==,                                            \
+                                lhs,                                           \
+                                rhs)
+#    define CHECK_NE(lhs, rhs)                                                 \
+        CATCH3_INTERNAL_COMPARE("CHECK_NE",                                    \
+                                Catch::ResultDisposition::ContinueOnFailure,   \
+                                !=,                                            \
+                                lhs,                                           \
+                                rhs)
+#    define CHECK_LT(lhs, rhs)                                                 \
+        CATCH3_INTERNAL_COMPARE("CHECK_LT",                                    \
+                                Catch::ResultDisposition::ContinueOnFailure,   \
+                                <,                                             \
+                                lhs,                                           \
+                                rhs)
+#    define CHECK_LE(lhs, rhs)                                                 \
+        CATCH3_INTERNAL_COMPARE("CHECK_LE",                                    \
+                                Catch::ResultDisposition::ContinueOnFailure,   \
+                                <=,                                            \
+                                lhs,                                           \
+                                rhs)
+#    define CHECK_GT(lhs, rhs)                                                 \
+        CATCH3_INTERNAL_COMPARE("CHECK_GT",                                    \
+                                Catch::ResultDisposition::ContinueOnFailure,   \
+                                >,                                             \
+                                lhs,                                           \
+                                rhs)
+#    define CHECK_GE(lhs, rhs)                                                 \
+        CATCH3_INTERNAL_COMPARE("CHECK_GE",                                    \
+                                Catch::ResultDisposition::ContinueOnFailure,   \
+                                >=,                                            \
+                                lhs,                                           \
+                                rhs)
+#    define REQUIRE_EQ(lhs, rhs)                                               \
+        CATCH3_INTERNAL_COMPARE("REQUIRE_EQ",                                  \
+                                Catch::ResultDisposition::Normal,              \
+                                ==,                                            \
+                                lhs,                                           \
+                                rhs)
+#    define REQUIRE_NE(lhs, rhs)                                               \
+        CATCH3_INTERNAL_COMPARE("REQUIRE_NE",                                  \
+                                Catch::ResultDisposition::Normal,              \
+                                !=,                                            \
+                                lhs,                                           \
+                                rhs)
+#    define REQUIRE_LT(lhs, rhs)                                               \
+        CATCH3_INTERNAL_COMPARE("REQUIRE_LT",                                  \
+                                Catch::ResultDisposition::Normal,              \
+                                <,                                             \
+                                lhs,                                           \
+                                rhs)
+#    define REQUIRE_LE(lhs, rhs)                                               \
+        CATCH3_INTERNAL_COMPARE("REQUIRE_LE",                                  \
+                                Catch::ResultDisposition::Normal,              \
+                                <=,                                            \
+                                lhs,                                           \
+                                rhs)
+#    define REQUIRE_GT(lhs, rhs)                                               \
+        CATCH3_INTERNAL_COMPARE("REQUIRE_GT",                                  \
+                                Catch::ResultDisposition::Normal,              \
+                                >,                                             \
+                                lhs,                                           \
+                                rhs)
+#    define REQUIRE_GE(lhs, rhs)                                               \
+        CATCH3_INTERNAL_COMPARE("REQUIRE_GE",                                  \
+                                Catch::ResultDisposition::Normal,              \
+                                >=,                                            \
+                                lhs,                                           \
+                                rhs)
+
+#elif !defined(CATCH_CONFIG_PREFIX_ALL) && defined(CATCH_CONFIG_DISABLE)
+
+#    define CHECK_EQ(lhs, rhs) (void)(0)
+#    define CHECK_NE(lhs, rhs) (void)(0)
+#    define CHECK_LT(lhs, rhs) (void)(0)
+#    define CHECK_LE(lhs, rhs) (void)(0)
+#    define CHECK_GT(lhs, rhs) (void)(0)
+#    define CHECK_GE(lhs, rhs) (void)(0)
+#    define REQUIRE_EQ(lhs, rhs) (void)(0)
+#    define REQUIRE_NE(lhs, rhs) (void)(0)
+#    define REQUIRE_LT(lhs, rhs) (void)(0)
+#    define REQUIRE_LE(lhs, rhs) (void)(0)
+#    define REQUIRE_GT(lhs, rhs) (void)(0)
+#    define REQUIRE_GE(lhs, rhs) (void)(0)
+
+#endif
 
 
 // From Catch2: BSL-1.0, as said at the top.
@@ -12248,10 +12247,11 @@ namespace Canonique::Catch3
                                    Catch::Matchers::MatcherUntypedBase,
                                    Stored>)
             {
-                static_assert(!Catch::Matchers::Detail::kBorrowsOperands<Stored>,
-                              "A composed matcher refers to temporaries that "
-                              "are gone when the mock is called; use AllOf, "
-                              "AnyOf, Not or Where.");
+                static_assert(
+                    !Catch::Matchers::Detail::kBorrowsOperands<Stored>,
+                    "A composed matcher refers to temporaries that "
+                    "are gone when the mock is called; use AllOf, "
+                    "AnyOf, Not or Where.");
                 static_assert(!HoldsReference<Stored>::value,
                               "A vector matcher refers to its vector, which "
                               "can be gone when the mock is called; use "

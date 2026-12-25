@@ -7625,6 +7625,7 @@ namespace Catch::Matchers
 
 
 
+// From Catch2: BSL-1.0, as said at the top.
 #include <stack>
 
 namespace Catch {
