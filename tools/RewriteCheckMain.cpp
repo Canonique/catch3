@@ -52,7 +52,7 @@ main(int argc, char **argv)
 {
     using namespace Progmasoft::Catch3::Tools;
 
-    std::string baseRef = "v3.16.1";
+    std::string baseRef{ kDefaultRewriteBaseRef };
     std::size_t maxRun = kDefaultMaxIdenticalRun;
     for (int i = 1; i < argc; ++i)
     {

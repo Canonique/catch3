@@ -11,6 +11,11 @@
 
 namespace Progmasoft::Catch3::Tools
 {
+    /// Catch2 3.16.1 fork-point commit on `devel` used as the default rewrite
+    /// verification baseline.
+    constexpr std::string_view kDefaultRewriteBaseRef
+        = "02f8b5593a15cdec8558256e6f40a0c7fb5862d6";
+
     /// Longest run of identical normalized non-boilerplate lines allowed
     /// between a rewritten Catch3 file and its Catch2 3.16.1 counterpart.
     constexpr std::size_t kDefaultMaxIdenticalRun = 6;
