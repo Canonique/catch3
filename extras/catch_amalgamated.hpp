@@ -4,16 +4,16 @@
 //   (See accompanying file LICENSE.txt or copy at
 //        https://www.boost.org/LICENSE_1_0.txt)
 
-// SPDX-License-Identifier: BSL-1.0
+// SPDX-License-Identifier: BSL-1.0 AND LGPL-3.0-or-later
 
 //  Catch3 v0.6.0, on the Catch2 v3.16.1 engine
 //  ----------------------------------------------------------
 //  This file is an amalgamation of multiple different files.
 //  You probably shouldn't edit it directly.
 //
-//  The parts that come from src/Progmasoft, the Catch3 runner, and
-//  from src/Canonique keep their own copyright and license lines
-//  (LGPL-3.0-or-later). The runner needs C++17.
+//  The parts that come from Catch2 are under the Boost Software License,
+//  as said above. Catch3's own parts begin with their own copyright and
+//  license lines (LGPL-3.0-or-later), and a line says where Catch2's go on.
 //  ----------------------------------------------------------
 #ifndef CATCH_AMALGAMATED_HPP_INCLUDED
 #define CATCH_AMALGAMATED_HPP_INCLUDED
@@ -11678,6 +11678,7 @@ namespace Catch {
 
 
 
+// From Catch2: BSL-1.0, as said at the top.
 #if defined(CATCH_CONFIG_PREFIX_ALL) && !defined(CATCH_CONFIG_DISABLE)
 
   #ifndef CATCH_CONFIG_TRADITIONAL_MSVC_PREPROCESSOR

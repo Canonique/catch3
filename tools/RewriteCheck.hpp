@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "tools/Repository.hpp"
 
@@ -16,31 +17,37 @@ namespace Progmasoft::Catch3::Tools
     constexpr std::string_view kDefaultRewriteBaseRef
         = "02f8b5593a15cdec8558256e6f40a0c7fb5862d6";
 
-    /// Longest run of identical normalized non-boilerplate lines allowed
-    /// between a rewritten Catch3 file and its Catch2 3.16.1 counterpart.
-    constexpr std::size_t kDefaultMaxIdenticalRun = 6;
+    /// How much of a rewritten file may also be in the Catch2 files that were
+    /// replaced. Some always is: the public names, the messages, and idioms.
+    struct RewriteLimits final
+    {
+        /// Percent of the tokens in sequences Catch2 has too.
+        std::size_t Share = 50;
+        /// The same with every name taken for the same one, in longer
+        /// sequences, so that renaming hides nothing.
+        std::size_t Shape = 70;
+    };
 
-    /// Normalizes a source line for rewrite comparison, returning empty text
-    /// for blank lines, includes, `#pragma once`, and structural boilerplate.
-    [[nodiscard]] std::string
-    NormalizeRewriteLine(std::string_view line);
+    /// The tokens of C++ source. Comments, includes and `#pragma once` are
+    /// left out, and so are the line breaks, so that formatting makes no
+    /// difference.
+    [[nodiscard]] std::vector<std::string>
+    RewriteTokens(std::string_view text);
 
-    /// Reports any leftover Catch2 license text or runs of at least
-    /// `maxIdenticalRun` identical normalized lines shared with the upstream
-    /// file.
+    /// Reports leftover Catch2 license text in a rewritten file, and a file
+    /// that has more in common with `upstreamTexts` than `limits` allow.
     void
     CheckRewriteSimilarity(std::string_view rewrittenPath,
                            std::string_view rewrittenText,
-                           std::string_view upstreamLabel,
-                           std::string_view upstreamText,
-                           std::size_t maxIdenticalRun,
+                           const std::vector<std::string> &upstreamTexts,
+                           const RewriteLimits &limits,
                            Problems &problems);
 
-    /// Checks every entry of `tools/rewrittenFiles.txt` against its Catch2
-    /// counterpart at `baseRef` (default `v3.16.1`).
+    /// Compares every file of `tools/rewrittenFiles.txt` with all Catch2 files
+    /// named there, as they are at `baseRef`.
     void
     CheckRewrites(const std::filesystem::path &root,
                   std::string_view baseRef,
-                  std::size_t maxIdenticalRun,
+                  const RewriteLimits &limits,
                   Problems &problems);
 } // namespace Progmasoft::Catch3::Tools
