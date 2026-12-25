@@ -10236,7 +10236,7 @@ namespace Catch::Matchers
         Matcher inner_;
 
     public:
-        constexpr ContainsMatcherMatcher(Matcher inner)
+        constexpr explicit ContainsMatcherMatcher(Matcher inner)
             : inner_(std::move(inner))
         {}
 
@@ -10275,7 +10275,7 @@ namespace Catch::Matchers
                                              ContainsMatcherMatcher<Matcher>>
     Contains(Matcher &&matcher)
     {
-        return { std::forward<Matcher>(matcher) };
+        return ContainsMatcherMatcher<Matcher>{ std::forward<Matcher>(matcher) };
     }
 
     template <typename T, typename Equality>
