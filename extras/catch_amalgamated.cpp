@@ -7183,25 +7183,25 @@ namespace Catch {
         }
     }
 }
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
 
 
 
-
-namespace Catch {
-namespace Matchers {
-
-    std::string IsEmptyMatcher::describe() const {
+namespace Catch::Matchers
+{
+    std::string
+    IsEmptyMatcher::describe() const
+    {
         return "is empty";
     }
 
-    std::string HasSizeMatcher::describe() const {
-        ReusableStringStream sstr;
-        sstr << "has size == " << m_target_size;
-        return sstr.str();
+    std::string
+    HasSizeMatcher::describe() const
+    {
+        return "has size == " + std::to_string(expectedSize_);
     }
-
-} // end namespace Matchers
-} // end namespace Catch
+} // namespace Catch::Matchers
 
 
 

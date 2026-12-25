@@ -9179,8 +9179,8 @@ namespace Catch {
  */
 
 
-
-
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
 
 // Copyright (c) 2026 Canonique.
 // SPDX-License-Identifier: LGPL-3.0-or-later
@@ -10075,174 +10075,216 @@ namespace Catch::Matchers
     }
 } // namespace Catch::Matchers
 
-namespace Catch {
-    namespace Matchers {
 
-        class IsEmptyMatcher final : public MatcherGenericBase {
-        public:
-            template <typename RangeLike>
-            constexpr bool match(RangeLike&& rng) const {
+namespace Catch::Matchers
+{
+    namespace Detail
+    {
+        template <typename RangeLike>
+        constexpr bool
+        RangeIsEmpty(RangeLike &&range)
+        {
 #if defined(CATCH_CONFIG_POLYFILL_NONMEMBER_CONTAINER_ACCESS)
-                using Catch::Detail::empty;
+            using Catch::Detail::empty;
 #else
-                using std::empty;
+            using std::empty;
 #endif
-                return empty(rng);
-            }
-
-            std::string describe() const override;
-        };
-
-        class HasSizeMatcher final : public MatcherGenericBase {
-            std::size_t m_target_size;
-        public:
-            constexpr explicit HasSizeMatcher(std::size_t target_size):
-                m_target_size(target_size)
-            {}
-
-            template <typename RangeLike>
-            constexpr bool match(RangeLike&& rng) const {
-#if defined(CATCH_CONFIG_POLYFILL_NONMEMBER_CONTAINER_ACCESS)
-                using Catch::Detail::size;
-#else
-                using std::size;
-#endif
-                return size(rng) == m_target_size;
-            }
-
-            std::string describe() const override;
-        };
-
-        template <typename Matcher>
-        class SizeMatchesMatcher final : public MatcherGenericBase {
-            Matcher m_matcher;
-        public:
-            constexpr explicit SizeMatchesMatcher(Matcher m):
-                m_matcher(std::move( m ))
-            {}
-
-            template <typename RangeLike>
-            constexpr bool match(RangeLike&& rng) const {
-#if defined(CATCH_CONFIG_POLYFILL_NONMEMBER_CONTAINER_ACCESS)
-                using Catch::Detail::size;
-#else
-                using std::size;
-#endif
-                return m_matcher.match(size(rng));
-            }
-
-            std::string describe() const override {
-                return "size matches " + m_matcher.describe();
-            }
-        };
-
-
-        //! Creates a matcher that accepts empty ranges/containers
-        inline CATCH_DESTRUCTOR_CONSTEXPR IsEmptyMatcher IsEmpty() { return {}; }
-        //! Creates a matcher that accepts ranges/containers with specific size
-        inline CATCH_DESTRUCTOR_CONSTEXPR HasSizeMatcher SizeIs( std::size_t sz ) {
-            return HasSizeMatcher{ sz };
-        }
-        template <typename Matcher>
-        constexpr std::enable_if_t<Detail::is_matcher_v<Matcher>,
-        SizeMatchesMatcher<Matcher>> SizeIs(Matcher&& m) {
-            return SizeMatchesMatcher<Matcher>{std::forward<decltype(m)>( m )};
+            return empty(range);
         }
 
-    } // end namespace Matchers
-} // end namespace Catch
+        template <typename RangeLike>
+        constexpr auto
+        RangeSize(RangeLike &&range)
+        {
+#if defined(CATCH_CONFIG_POLYFILL_NONMEMBER_CONTAINER_ACCESS)
+            using Catch::Detail::size;
+#else
+            using std::size;
+#endif
+            return size(range);
+        }
+    } // namespace Detail
 
+    /// Matches empty ranges and containers.
+    class IsEmptyMatcher final: public MatcherGenericBase
+    {
+    public:
+        template <typename RangeLike>
+        [[nodiscard]] constexpr bool
+        match(RangeLike &&range) const
+        {
+            return Detail::RangeIsEmpty(range);
+        }
 
+        [[nodiscard]] std::string
+        describe() const override;
+    };
 
+    /// Matches ranges and containers whose size equals a fixed count.
+    class HasSizeMatcher final: public MatcherGenericBase
+    {
+        std::size_t expectedSize_;
+
+    public:
+        constexpr explicit HasSizeMatcher(std::size_t expectedSize)
+            : expectedSize_(expectedSize)
+        {}
+
+        template <typename RangeLike>
+        [[nodiscard]] constexpr bool
+        match(RangeLike &&range) const
+        {
+            return Detail::RangeSize(range) == expectedSize_;
+        }
+
+        [[nodiscard]] std::string
+        describe() const override;
+    };
+
+    /// Matches ranges and containers whose size satisfies another matcher.
+    template <typename Matcher>
+    class SizeMatchesMatcher final: public MatcherGenericBase
+    {
+        Matcher inner_;
+
+    public:
+        constexpr explicit SizeMatchesMatcher(Matcher inner)
+            : inner_(std::move(inner))
+        {}
+
+        template <typename RangeLike>
+        [[nodiscard]] constexpr bool
+        match(RangeLike &&range) const
+        {
+            return inner_.match(Detail::RangeSize(range));
+        }
+
+        [[nodiscard]] std::string
+        describe() const override
+        {
+            return "size matches " + inner_.describe();
+        }
+    };
+
+    [[nodiscard]] inline CATCH_DESTRUCTOR_CONSTEXPR IsEmptyMatcher
+    IsEmpty()
+    {
+        return {};
+    }
+
+    [[nodiscard]] inline CATCH_DESTRUCTOR_CONSTEXPR HasSizeMatcher
+    SizeIs(std::size_t expectedSize)
+    {
+        return HasSizeMatcher{ expectedSize };
+    }
+
+    template <typename Matcher>
+    [[nodiscard]] constexpr std::enable_if_t<Detail::is_matcher_v<Matcher>,
+                                             SizeMatchesMatcher<Matcher>>
+    SizeIs(Matcher &&matcher)
+    {
+        return SizeMatchesMatcher<Matcher>{ std::forward<Matcher>(matcher) };
+    }
+} // namespace Catch::Matchers
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
 
 
 #include <functional>
 
-namespace Catch {
-    namespace Matchers {
-        //! Matcher for checking that an element in range is equal to specific element
-        template <typename T, typename Equality>
-        class ContainsElementMatcher final : public MatcherGenericBase {
-            T m_desired;
-            Equality m_eq;
-        public:
-            template <typename T2, typename Equality2>
-            constexpr ContainsElementMatcher(T2&& target, Equality2&& predicate):
-                m_desired(std::forward<decltype(target)>( target )),
-                m_eq(std::forward<decltype(predicate)>( predicate ))
-            {}
+namespace Catch::Matchers
+{
+    /// Matches ranges containing at least one element equal to a target value.
+    template <typename T, typename Equality>
+    class ContainsElementMatcher final: public MatcherGenericBase
+    {
+        T target_;
+        Equality equals_;
 
-            std::string describe() const override {
-                return "contains element " + Catch::Detail::stringify(m_desired);
-            }
+    public:
+        template <typename ValueT, typename PredT>
+        constexpr ContainsElementMatcher(ValueT &&value, PredT &&equals)
+            : target_(std::forward<ValueT>(value))
+            , equals_(std::forward<PredT>(equals))
+        {}
 
-            template <typename RangeLike>
-            constexpr bool match( RangeLike&& rng ) const {
-                for ( auto&& elem : rng ) {
-                    if ( m_eq( elem, m_desired ) ) { return true; }
+        template <typename RangeLike>
+        [[nodiscard]] constexpr bool
+        match(RangeLike &&range) const
+        {
+            for (auto &&item : range)
+            {
+                if (equals_(item, target_))
+                {
+                    return true;
                 }
-                return false;
             }
-        };
+            return false;
+        }
 
-        //! Meta-matcher for checking that an element in a range matches a specific matcher
-        template <typename Matcher>
-        class ContainsMatcherMatcher final : public MatcherGenericBase {
-            Matcher m_matcher;
-        public:
-            // Note that we do a copy+move to avoid having to SFINAE this
-            // constructor (and also avoid some perfect forwarding failure
-            // cases)
-            constexpr ContainsMatcherMatcher(Matcher matcher):
-                m_matcher(std::move( matcher ))
-            {}
+        [[nodiscard]] std::string
+        describe() const override
+        {
+            return "contains element " + Catch::Detail::stringify(target_);
+        }
+    };
 
-            template <typename RangeLike>
-            constexpr bool match(RangeLike&& rng) const {
-                for (auto&& elem : rng) {
-                    if (m_matcher.match(elem)) {
-                        return true;
-                    }
+    /// Matches ranges containing at least one element accepted by a matcher.
+    template <typename Matcher>
+    class ContainsMatcherMatcher final: public MatcherGenericBase
+    {
+        Matcher inner_;
+
+    public:
+        constexpr ContainsMatcherMatcher(Matcher inner)
+            : inner_(std::move(inner))
+        {}
+
+        template <typename RangeLike>
+        [[nodiscard]] constexpr bool
+        match(RangeLike &&range) const
+        {
+            for (auto &&item : range)
+            {
+                if (inner_.match(item))
+                {
+                    return true;
                 }
-                return false;
             }
-
-            std::string describe() const override {
-                return "contains element matching " + m_matcher.describe();
-            }
-        };
-
-        /**
-         * Creates a matcher that checks whether a range contains a specific element.
-         *
-         * Uses `std::equal_to` to do the comparison
-         */
-        template <typename T>
-        constexpr std::enable_if_t<!Detail::is_matcher_v<T>,
-        ContainsElementMatcher<T, std::equal_to<>>> Contains(T&& elem) {
-            return { std::forward<decltype(elem)>( elem ), std::equal_to<>{} };
+            return false;
         }
 
-        //! Creates a matcher that checks whether a range contains element matching a matcher
-        template <typename Matcher>
-        constexpr std::enable_if_t<Detail::is_matcher_v<Matcher>,
-        ContainsMatcherMatcher<Matcher>> Contains(Matcher&& matcher) {
-            return { std::forward<decltype(matcher)>( matcher ) };
+        [[nodiscard]] std::string
+        describe() const override
+        {
+            return "contains element matching " + inner_.describe();
         }
+    };
 
-        /**
-         * Creates a matcher that checks whether a range contains a specific element.
-         *
-         * Uses `eq` to do the comparisons, the element is provided on the rhs
-         */
-        template <typename T, typename Equality>
-        constexpr ContainsElementMatcher<T, Equality> Contains(T&& elem, Equality&& eq) {
-            return { std::forward<decltype(elem)>( elem ), std::forward<decltype(eq)>( eq ) };
-        }
-
+    template <typename T>
+    [[nodiscard]] constexpr std::enable_if_t<
+        !Detail::is_matcher_v<T>,
+        ContainsElementMatcher<T, std::equal_to<>>>
+    Contains(T &&element)
+    {
+        return { std::forward<T>(element), std::equal_to<>{} };
     }
-}
 
+    template <typename Matcher>
+    [[nodiscard]] constexpr std::enable_if_t<Detail::is_matcher_v<Matcher>,
+                                             ContainsMatcherMatcher<Matcher>>
+    Contains(Matcher &&matcher)
+    {
+        return { std::forward<Matcher>(matcher) };
+    }
+
+    template <typename T, typename Equality>
+    [[nodiscard]] constexpr ContainsElementMatcher<T, Equality>
+    Contains(T &&element, Equality &&equals)
+    {
+        return { std::forward<T>(element), std::forward<Equality>(equals) };
+    }
+} // namespace Catch::Matchers
 
 
 
@@ -10600,155 +10642,129 @@ namespace Catch {
     }
 }
 
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
 
 
 
+namespace Catch::Matchers
+{
+    /// Matches ranges whose elements match a target range in the same order.
+    template <typename TargetRangeLike, typename Equality>
+    class RangeEqualsMatcher final: public MatcherGenericBase
+    {
+        TargetRangeLike expected_;
+        Equality equals_;
 
+    public:
+        template <typename RangeArg, typename PredArg>
+        constexpr RangeEqualsMatcher(RangeArg &&expected, PredArg &&equals)
+            : expected_(std::forward<RangeArg>(expected))
+            , equals_(std::forward<PredArg>(equals))
+        {}
 
-namespace Catch {
-    namespace Matchers {
+        template <typename RangeLike>
+        [[nodiscard]] constexpr bool
+        match(RangeLike &&candidate) const
+        {
+            using std::begin;
+            using std::end;
+            auto leftIt = begin(candidate);
+            const auto leftEnd = end(candidate);
+            auto rightIt = begin(expected_);
+            const auto rightEnd = end(expected_);
 
-        /**
-         * Matcher for checking that an element contains the same
-         * elements in the same order
-         */
-        template <typename TargetRangeLike, typename Equality>
-        class RangeEqualsMatcher final : public MatcherGenericBase {
-            TargetRangeLike m_desired;
-            Equality m_predicate;
-
-        public:
-            template <typename TargetRangeLike2, typename Equality2>
-            constexpr
-            RangeEqualsMatcher( TargetRangeLike2&& range,
-                                Equality2&& predicate ):
-                m_desired( std::forward<decltype(range)>( range ) ),
-                m_predicate( std::forward<decltype(predicate)>( predicate ) ) {}
-
-            template <typename RangeLike>
-            constexpr
-            bool match( RangeLike&& rng ) const {
-                auto rng_start = begin( rng );
-                const auto rng_end = end( rng );
-                auto target_start = begin( m_desired );
-                const auto target_end = end( m_desired );
-
-                while (rng_start != rng_end && target_start != target_end) {
-                    if (!m_predicate(*rng_start, *target_start)) {
-                        return false;
-                    }
-                    ++rng_start;
-                    ++target_start;
+            for (; leftIt != leftEnd && rightIt != rightEnd;
+                 ++leftIt, ++rightIt)
+            {
+                if (!equals_(*leftIt, *rightIt))
+                {
+                    return false;
                 }
-                return rng_start == rng_end && target_start == target_end;
             }
-
-            std::string describe() const override {
-                return "elements are " + Catch::Detail::stringify( m_desired );
-            }
-        };
-
-        /**
-         * Matcher for checking that an element contains the same
-         * elements (but not necessarily in the same order)
-         */
-        template <typename TargetRangeLike, typename Equality>
-        class UnorderedRangeEqualsMatcher final : public MatcherGenericBase {
-            TargetRangeLike m_desired;
-            Equality m_predicate;
-
-        public:
-            template <typename TargetRangeLike2, typename Equality2>
-            constexpr
-            UnorderedRangeEqualsMatcher( TargetRangeLike2&& range,
-                                         Equality2&& predicate ):
-                m_desired( std::forward<decltype(range)>( range ) ),
-                m_predicate( std::forward<decltype(predicate)>( predicate ) ) {}
-
-            template <typename RangeLike>
-            constexpr
-            bool match( RangeLike&& rng ) const {
-                using std::begin;
-                using std::end;
-                return Catch::Detail::is_permutation( begin( m_desired ),
-                                                      end( m_desired ),
-                                                      begin( rng ),
-                                                      end( rng ),
-                                                      m_predicate );
-            }
-
-            std::string describe() const override {
-                return "unordered elements are " +
-                       ::Catch::Detail::stringify( m_desired );
-            }
-        };
-
-        /**
-         * Creates a matcher that checks if all elements in a range are equal
-         * to all elements in another range.
-         *
-         * Uses the provided predicate `predicate` to do the comparisons
-         * (defaulting to `std::equal_to`)
-         */
-        template <typename RangeLike,
-                  typename Equality = decltype( std::equal_to<>{} )>
-        constexpr
-        RangeEqualsMatcher<RangeLike, Equality>
-        RangeEquals( RangeLike&& range,
-                     Equality&& predicate = std::equal_to<>{} ) {
-            return { std::forward<decltype(range)>( range ), std::forward<decltype(predicate)>( predicate ) };
+            return leftIt == leftEnd && rightIt == rightEnd;
         }
 
-        /**
-         * Creates a matcher that checks if all elements in a range are equal
-         * to all elements in an initializer list.
-         *
-         * Uses the provided predicate `predicate` to do the comparisons
-         * (defaulting to `std::equal_to`)
-         */
-        template <typename T,
-                  typename Equality = decltype( std::equal_to<>{} )>
-        constexpr
-        RangeEqualsMatcher<std::initializer_list<T>, Equality>
-        RangeEquals( std::initializer_list<T> range,
-                     Equality&& predicate = std::equal_to<>{} ) {
-            return { range, std::forward<decltype(predicate)>( predicate ) };
+        [[nodiscard]] std::string
+        describe() const override
+        {
+            return "elements are " + Catch::Detail::stringify(expected_);
+        }
+    };
+
+    /// Matches ranges that are a permutation of a target range under a
+    /// predicate.
+    template <typename TargetRangeLike, typename Equality>
+    class UnorderedRangeEqualsMatcher final: public MatcherGenericBase
+    {
+        TargetRangeLike expected_;
+        Equality equals_;
+
+    public:
+        template <typename RangeArg, typename PredArg>
+        constexpr UnorderedRangeEqualsMatcher(RangeArg &&expected,
+                                              PredArg &&equals)
+            : expected_(std::forward<RangeArg>(expected))
+            , equals_(std::forward<PredArg>(equals))
+        {}
+
+        template <typename RangeLike>
+        [[nodiscard]] constexpr bool
+        match(RangeLike &&candidate) const
+        {
+            using std::begin;
+            using std::end;
+            return Catch::Detail::is_permutation(begin(expected_),
+                                                 end(expected_),
+                                                 begin(candidate),
+                                                 end(candidate),
+                                                 equals_);
         }
 
-        /**
-         * Creates a matcher that checks if all elements in a range are equal
-         * to all elements in another range, in some permutation.
-         *
-         * Uses the provided predicate `predicate` to do the comparisons
-         * (defaulting to `std::equal_to`)
-         */
-        template <typename RangeLike,
-                  typename Equality = decltype( std::equal_to<>{} )>
-        constexpr
-        UnorderedRangeEqualsMatcher<RangeLike, Equality>
-        UnorderedRangeEquals( RangeLike&& range,
-                              Equality&& predicate = std::equal_to<>{} ) {
-            return { std::forward<decltype(range)>( range ), std::forward<decltype(predicate)>( predicate ) };
+        [[nodiscard]] std::string
+        describe() const override
+        {
+            return "unordered elements are "
+                   + Catch::Detail::stringify(expected_);
         }
+    };
 
-        /**
-         * Creates a matcher that checks if all elements in a range are equal
-         * to all elements in an initializer list, in some permutation.
-         *
-         * Uses the provided predicate `predicate` to do the comparisons
-         * (defaulting to `std::equal_to`)
-         */
-        template <typename T,
-                  typename Equality = decltype( std::equal_to<>{} )>
-        constexpr
-        UnorderedRangeEqualsMatcher<std::initializer_list<T>, Equality>
-        UnorderedRangeEquals( std::initializer_list<T> range,
-                              Equality&& predicate = std::equal_to<>{} ) {
-            return { range, std::forward<decltype(predicate)>( predicate ) };
-        }
-    } // namespace Matchers
-} // namespace Catch
+    template <typename RangeLike, typename Equality = std::equal_to<>>
+    [[nodiscard]] constexpr RangeEqualsMatcher<RangeLike, Equality>
+    RangeEquals(RangeLike &&expected, Equality &&equals = std::equal_to<>{})
+    {
+        return { std::forward<RangeLike>(expected),
+                 std::forward<Equality>(equals) };
+    }
 
+    template <typename T, typename Equality = std::equal_to<>>
+    [[nodiscard]] constexpr RangeEqualsMatcher<std::initializer_list<T>,
+                                               Equality>
+    RangeEquals(std::initializer_list<T> expected,
+                Equality &&equals = std::equal_to<>{})
+    {
+        return { expected, std::forward<Equality>(equals) };
+    }
+
+    template <typename RangeLike, typename Equality = std::equal_to<>>
+    [[nodiscard]] constexpr UnorderedRangeEqualsMatcher<RangeLike, Equality>
+    UnorderedRangeEquals(RangeLike &&expected,
+                         Equality &&equals = std::equal_to<>{})
+    {
+        return { std::forward<RangeLike>(expected),
+                 std::forward<Equality>(equals) };
+    }
+
+    template <typename T, typename Equality = std::equal_to<>>
+    [[nodiscard]] constexpr UnorderedRangeEqualsMatcher<
+        std::initializer_list<T>,
+        Equality>
+    UnorderedRangeEquals(std::initializer_list<T> expected,
+                         Equality &&equals = std::equal_to<>{})
+    {
+        return { expected, std::forward<Equality>(equals) };
+    }
+} // namespace Catch::Matchers
 // Copyright (c) 2026 Canonique.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
@@ -10848,189 +10864,248 @@ namespace Catch::Matchers
     Matches(std::string regex,
             CaseSensitive caseSensitivity = CaseSensitive::Yes);
 } // namespace Catch::Matchers
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
 
 
 
-
-
-namespace Catch {
-namespace Matchers {
-
-    template<typename T, typename Alloc>
-    class VectorContainsElementMatcher final : public MatcherBase<std::vector<T, Alloc>> {
-        T const& m_comparator;
+namespace Catch::Matchers
+{
+    /// Matches a `std::vector` containing a single target element.
+    template <typename T, typename Alloc>
+    class VectorContainsElementMatcher final
+        : public MatcherBase<std::vector<T, Alloc>>
+    {
+        T const &target_;
 
     public:
-        VectorContainsElementMatcher(T const& comparator):
-            m_comparator(comparator)
+        explicit VectorContainsElementMatcher(T const &target)
+            : target_(target)
         {}
 
-        bool match(std::vector<T, Alloc> const& v) const override {
-            for (auto const& el : v) {
-                if (el == m_comparator) {
-                    return true;
-                }
-            }
-            return false;
+        [[nodiscard]] bool
+        match(std::vector<T, Alloc> const &candidate) const override
+        {
+            return std::find(candidate.begin(), candidate.end(), target_)
+                   != candidate.end();
         }
 
-        std::string describe() const override {
-            return "Contains: " + ::Catch::Detail::stringify( m_comparator );
+        [[nodiscard]] std::string
+        describe() const override
+        {
+            return "Contains: " + Catch::Detail::stringify(target_);
         }
     };
 
-    template<typename T, typename AllocComp, typename AllocMatch>
-    class ContainsMatcher final : public MatcherBase<std::vector<T, AllocMatch>> {
-        std::vector<T, AllocComp> const& m_comparator;
+    /// Matches a `std::vector` containing every element of a reference vector.
+    template <typename T, typename AllocComp, typename AllocMatch>
+    class ContainsMatcher final
+        : public MatcherBase<std::vector<T, AllocMatch>>
+    {
+        std::vector<T, AllocComp> const &required_;
 
     public:
-        ContainsMatcher(std::vector<T, AllocComp> const& comparator):
-            m_comparator( comparator )
+        explicit ContainsMatcher(std::vector<T, AllocComp> const &required)
+            : required_(required)
         {}
 
-        bool match(std::vector<T, AllocMatch> const& v) const override {
-            // !TBD: see note in EqualsMatcher
-            if (m_comparator.size() > v.size())
+        [[nodiscard]] bool
+        match(std::vector<T, AllocMatch> const &candidate) const override
+        {
+            if (required_.size() > candidate.size())
+            {
                 return false;
-            for (auto const& comparator : m_comparator) {
-                auto present = false;
-                for (const auto& el : v) {
-                    if (el == comparator) {
-                        present = true;
-                        break;
-                    }
-                }
-                if (!present) {
+            }
+            for (auto const &needle : required_)
+            {
+                if (std::find(candidate.begin(), candidate.end(), needle)
+                    == candidate.end())
+                {
                     return false;
                 }
             }
             return true;
         }
-        std::string describe() const override {
-            return "Contains: " + ::Catch::Detail::stringify( m_comparator );
+
+        [[nodiscard]] std::string
+        describe() const override
+        {
+            return "Contains: " + Catch::Detail::stringify(required_);
         }
     };
 
-    template<typename T, typename AllocComp, typename AllocMatch>
-    class EqualsMatcher final : public MatcherBase<std::vector<T, AllocMatch>> {
-        std::vector<T, AllocComp> const& m_comparator;
+    /// Matches a `std::vector` equal element-by-element to a reference vector.
+    template <typename T, typename AllocComp, typename AllocMatch>
+    class EqualsMatcher final
+        : public MatcherBase<std::vector<T, AllocMatch>>
+    {
+        std::vector<T, AllocComp> const &expected_;
 
     public:
-        EqualsMatcher(std::vector<T, AllocComp> const& comparator):
-            m_comparator( comparator )
+        explicit EqualsMatcher(std::vector<T, AllocComp> const &expected)
+            : expected_(expected)
         {}
 
-        bool match(std::vector<T, AllocMatch> const& v) const override {
-            // !TBD: This currently works if all elements can be compared using !=
-            // - a more general approach would be via a compare template that defaults
-            // to using !=. but could be specialised for, e.g. std::vector<T> etc
-            // - then just call that directly
-            if ( m_comparator.size() != v.size() ) { return false; }
-            for ( std::size_t i = 0; i < v.size(); ++i ) {
-                if ( !( m_comparator[i] == v[i] ) ) { return false; }
-            }
-            return true;
-        }
-        std::string describe() const override {
-            return "Equals: " + ::Catch::Detail::stringify( m_comparator );
-        }
-    };
-
-    template<typename T, typename AllocComp, typename AllocMatch>
-    class ApproxMatcher final : public MatcherBase<std::vector<T, AllocMatch>> {
-        std::vector<T, AllocComp> const& m_comparator;
-        mutable Catch::Approx approx = Catch::Approx::custom();
-
-    public:
-        ApproxMatcher(std::vector<T, AllocComp> const& comparator):
-            m_comparator( comparator )
-        {}
-
-        bool match(std::vector<T, AllocMatch> const& v) const override {
-            if (m_comparator.size() != v.size())
+        [[nodiscard]] bool
+        match(std::vector<T, AllocMatch> const &candidate) const override
+        {
+            if (expected_.size() != candidate.size())
+            {
                 return false;
-            for (std::size_t i = 0; i < v.size(); ++i)
-                if (m_comparator[i] != approx(v[i]))
+            }
+            for (std::size_t idx = 0; idx < candidate.size(); ++idx)
+            {
+                if (!(expected_[idx] == candidate[idx]))
+                {
                     return false;
+                }
+            }
             return true;
         }
-        std::string describe() const override {
-            return "is approx: " + ::Catch::Detail::stringify( m_comparator );
-        }
-        template <typename = std::enable_if_t<std::is_constructible<double, T>::value>>
-        ApproxMatcher& epsilon( T const& newEpsilon ) {
-            approx.epsilon(static_cast<double>(newEpsilon));
-            return *this;
-        }
-        template <typename = std::enable_if_t<std::is_constructible<double, T>::value>>
-        ApproxMatcher& margin( T const& newMargin ) {
-            approx.margin(static_cast<double>(newMargin));
-            return *this;
-        }
-        template <typename = std::enable_if_t<std::is_constructible<double, T>::value>>
-        ApproxMatcher& scale( T const& newScale ) {
-            approx.scale(static_cast<double>(newScale));
-            return *this;
+
+        [[nodiscard]] std::string
+        describe() const override
+        {
+            return "Equals: " + Catch::Detail::stringify(expected_);
         }
     };
 
-    template<typename T, typename AllocComp, typename AllocMatch>
-    class UnorderedEqualsMatcher final : public MatcherBase<std::vector<T, AllocMatch>> {
-        std::vector<T, AllocComp> const& m_target;
+    /// Matches a `std::vector` approximately equal to a reference vector.
+    template <typename T, typename AllocComp, typename AllocMatch>
+    class ApproxMatcher final
+        : public MatcherBase<std::vector<T, AllocMatch>>
+    {
+        std::vector<T, AllocComp> const &expected_;
+        mutable Catch::Approx tolerance_ = Catch::Approx::custom();
 
     public:
-        UnorderedEqualsMatcher(std::vector<T, AllocComp> const& target):
-            m_target(target)
+        explicit ApproxMatcher(std::vector<T, AllocComp> const &expected)
+            : expected_(expected)
         {}
-        bool match(std::vector<T, AllocMatch> const& vec) const override {
-            if (m_target.size() != vec.size()) {
+
+        [[nodiscard]] bool
+        match(std::vector<T, AllocMatch> const &candidate) const override
+        {
+            if (expected_.size() != candidate.size())
+            {
                 return false;
             }
-            return std::is_permutation(m_target.begin(), m_target.end(), vec.begin());
+            for (std::size_t idx = 0; idx < candidate.size(); ++idx)
+            {
+                if (expected_[idx] != tolerance_(candidate[idx]))
+                {
+                    return false;
+                }
+            }
+            return true;
         }
 
-        std::string describe() const override {
-            return "UnorderedEquals: " + ::Catch::Detail::stringify(m_target);
+        [[nodiscard]] std::string
+        describe() const override
+        {
+            return "is approx: " + Catch::Detail::stringify(expected_);
+        }
+
+        template <typename = std::enable_if_t<std::is_constructible_v<double, T>>>
+        ApproxMatcher &
+        epsilon(T const &newEpsilon)
+        {
+            tolerance_.epsilon(static_cast<double>(newEpsilon));
+            return *this;
+        }
+
+        template <typename = std::enable_if_t<std::is_constructible_v<double, T>>>
+        ApproxMatcher &
+        margin(T const &newMargin)
+        {
+            tolerance_.margin(static_cast<double>(newMargin));
+            return *this;
+        }
+
+        template <typename = std::enable_if_t<std::is_constructible_v<double, T>>>
+        ApproxMatcher &
+        scale(T const &newScale)
+        {
+            tolerance_.scale(static_cast<double>(newScale));
+            return *this;
         }
     };
 
+    /// Matches a `std::vector` equal to a reference vector up to permutation.
+    template <typename T, typename AllocComp, typename AllocMatch>
+    class UnorderedEqualsMatcher final
+        : public MatcherBase<std::vector<T, AllocMatch>>
+    {
+        std::vector<T, AllocComp> const &expected_;
 
-    // The following functions create the actual matcher objects.
-    // This allows the types to be inferred
+    public:
+        explicit UnorderedEqualsMatcher(
+            std::vector<T, AllocComp> const &expected)
+            : expected_(expected)
+        {}
 
-    //! Creates a matcher that matches vectors that contain all elements in `comparator`
-    template<typename T, typename AllocComp = std::allocator<T>, typename AllocMatch = AllocComp>
-    ContainsMatcher<T, AllocComp, AllocMatch> Contains( std::vector<T, AllocComp> const& comparator ) {
+        [[nodiscard]] bool
+        match(std::vector<T, AllocMatch> const &candidate) const override
+        {
+            if (expected_.size() != candidate.size())
+            {
+                return false;
+            }
+            return std::is_permutation(expected_.begin(),
+                                       expected_.end(),
+                                       candidate.begin());
+        }
+
+        [[nodiscard]] std::string
+        describe() const override
+        {
+            return "UnorderedEquals: " + Catch::Detail::stringify(expected_);
+        }
+    };
+
+    template <typename T,
+              typename AllocComp = std::allocator<T>,
+              typename AllocMatch = AllocComp>
+    [[nodiscard]] ContainsMatcher<T, AllocComp, AllocMatch>
+    Contains(std::vector<T, AllocComp> const &comparator)
+    {
         return ContainsMatcher<T, AllocComp, AllocMatch>(comparator);
     }
 
-    //! Creates a matcher that matches vectors that contain `comparator` as an element
-    template<typename T, typename Alloc = std::allocator<T>>
-    VectorContainsElementMatcher<T, Alloc> VectorContains( T const& comparator ) {
+    template <typename T, typename Alloc = std::allocator<T>>
+    [[nodiscard]] VectorContainsElementMatcher<T, Alloc>
+    VectorContains(T const &comparator)
+    {
         return VectorContainsElementMatcher<T, Alloc>(comparator);
     }
 
-    //! Creates a matcher that matches vectors that are exactly equal to `comparator`
-    template<typename T, typename AllocComp = std::allocator<T>, typename AllocMatch = AllocComp>
-    EqualsMatcher<T, AllocComp, AllocMatch> Equals( std::vector<T, AllocComp> const& comparator ) {
+    template <typename T,
+              typename AllocComp = std::allocator<T>,
+              typename AllocMatch = AllocComp>
+    [[nodiscard]] EqualsMatcher<T, AllocComp, AllocMatch>
+    Equals(std::vector<T, AllocComp> const &comparator)
+    {
         return EqualsMatcher<T, AllocComp, AllocMatch>(comparator);
     }
 
-    //! Creates a matcher that matches vectors that `comparator` as an element
-    template<typename T, typename AllocComp = std::allocator<T>, typename AllocMatch = AllocComp>
-    ApproxMatcher<T, AllocComp, AllocMatch> Approx( std::vector<T, AllocComp> const& comparator ) {
+    template <typename T,
+              typename AllocComp = std::allocator<T>,
+              typename AllocMatch = AllocComp>
+    [[nodiscard]] ApproxMatcher<T, AllocComp, AllocMatch>
+    Approx(std::vector<T, AllocComp> const &comparator)
+    {
         return ApproxMatcher<T, AllocComp, AllocMatch>(comparator);
     }
 
-    //! Creates a matcher that matches vectors that is equal to `target` modulo permutation
-    template<typename T, typename AllocComp = std::allocator<T>, typename AllocMatch = AllocComp>
-    UnorderedEqualsMatcher<T, AllocComp, AllocMatch> UnorderedEquals(std::vector<T, AllocComp> const& target) {
+    template <typename T,
+              typename AllocComp = std::allocator<T>,
+              typename AllocMatch = AllocComp>
+    [[nodiscard]] UnorderedEqualsMatcher<T, AllocComp, AllocMatch>
+    UnorderedEquals(std::vector<T, AllocComp> const &target)
+    {
         return UnorderedEqualsMatcher<T, AllocComp, AllocMatch>(target);
     }
-
-} // namespace Matchers
-} // namespace Catch
-
+} // namespace Catch::Matchers
 
 
 

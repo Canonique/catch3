@@ -2,13 +2,18 @@
 # Each entry maps a Catch3 path to the Catch2 v3.16.1 path it replaced, sorted
 # by the Catch3 path:
 #   <catch3-path> <catch2-3.16.1-path>
+src/Progmasoft/Catch3/Matchers/ContainerProperties.cpp src/catch2/matchers/catch_matchers_container_properties.cpp
+src/Progmasoft/Catch3/Matchers/ContainerProperties.hpp src/catch2/matchers/catch_matchers_container_properties.hpp
+src/Progmasoft/Catch3/Matchers/Contains.hpp src/catch2/matchers/catch_matchers_contains.hpp
 src/Progmasoft/Catch3/Matchers/FloatingPoint.cpp src/catch2/matchers/catch_matchers_floating_point.cpp
 src/Progmasoft/Catch3/Matchers/FloatingPoint.hpp src/catch2/matchers/catch_matchers_floating_point.hpp
 src/Progmasoft/Catch3/Matchers/Internal/Impl.cpp src/catch2/matchers/internal/catch_matchers_impl.cpp
 src/Progmasoft/Catch3/Matchers/Internal/Impl.hpp src/catch2/matchers/internal/catch_matchers_impl.hpp
 src/Progmasoft/Catch3/Matchers/Matchers.cpp src/catch2/matchers/catch_matchers.cpp
 src/Progmasoft/Catch3/Matchers/Matchers.hpp src/catch2/matchers/catch_matchers.hpp
+src/Progmasoft/Catch3/Matchers/RangeEquals.hpp src/catch2/matchers/catch_matchers_range_equals.hpp
 src/Progmasoft/Catch3/Matchers/String.cpp src/catch2/matchers/catch_matchers_string.cpp
 src/Progmasoft/Catch3/Matchers/String.hpp src/catch2/matchers/catch_matchers_string.hpp
 src/Progmasoft/Catch3/Matchers/Templated.cpp src/catch2/matchers/catch_matchers_templated.cpp
 src/Progmasoft/Catch3/Matchers/Templated.hpp src/catch2/matchers/catch_matchers_templated.hpp
+src/Progmasoft/Catch3/Matchers/Vector.hpp src/catch2/matchers/catch_matchers_vector.hpp

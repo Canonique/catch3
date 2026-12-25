@@ -1,90 +1,123 @@
-
-//              Copyright Catch2 Authors
-// Distributed under the Boost Software License, Version 1.0.
-//   (See accompanying file LICENSE.txt or copy at
-//        https://www.boost.org/LICENSE_1_0.txt)
-
-// SPDX-License-Identifier: BSL-1.0
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
 #pragma once
 
-#include <Progmasoft/Catch3/Matchers/Templated.hpp>
 #include <Progmasoft/Catch3/Internal/ContainerNonMembers.hpp>
+#include <Progmasoft/Catch3/Matchers/Templated.hpp>
+
+#include <cstddef>
+#include <iterator>
+#include <string>
+#include <type_traits>
 #include <utility>
 
-namespace Catch {
-    namespace Matchers {
-
-        class IsEmptyMatcher final : public MatcherGenericBase {
-        public:
-            template <typename RangeLike>
-            constexpr bool match(RangeLike&& rng) const {
+namespace Catch::Matchers
+{
+    namespace Detail
+    {
+        template <typename RangeLike>
+        constexpr bool
+        RangeIsEmpty(RangeLike &&range)
+        {
 #if defined(CATCH_CONFIG_POLYFILL_NONMEMBER_CONTAINER_ACCESS)
-                using Catch::Detail::empty;
+            using Catch::Detail::empty;
 #else
-                using std::empty;
+            using std::empty;
 #endif
-                return empty(rng);
-            }
-
-            std::string describe() const override;
-        };
-
-        class HasSizeMatcher final : public MatcherGenericBase {
-            std::size_t m_target_size;
-        public:
-            constexpr explicit HasSizeMatcher(std::size_t target_size):
-                m_target_size(target_size)
-            {}
-
-            template <typename RangeLike>
-            constexpr bool match(RangeLike&& rng) const {
-#if defined(CATCH_CONFIG_POLYFILL_NONMEMBER_CONTAINER_ACCESS)
-                using Catch::Detail::size;
-#else
-                using std::size;
-#endif
-                return size(rng) == m_target_size;
-            }
-
-            std::string describe() const override;
-        };
-
-        template <typename Matcher>
-        class SizeMatchesMatcher final : public MatcherGenericBase {
-            Matcher m_matcher;
-        public:
-            constexpr explicit SizeMatchesMatcher(Matcher m):
-                m_matcher(std::move( m ))
-            {}
-
-            template <typename RangeLike>
-            constexpr bool match(RangeLike&& rng) const {
-#if defined(CATCH_CONFIG_POLYFILL_NONMEMBER_CONTAINER_ACCESS)
-                using Catch::Detail::size;
-#else
-                using std::size;
-#endif
-                return m_matcher.match(size(rng));
-            }
-
-            std::string describe() const override {
-                return "size matches " + m_matcher.describe();
-            }
-        };
-
-
-        //! Creates a matcher that accepts empty ranges/containers
-        inline CATCH_DESTRUCTOR_CONSTEXPR IsEmptyMatcher IsEmpty() { return {}; }
-        //! Creates a matcher that accepts ranges/containers with specific size
-        inline CATCH_DESTRUCTOR_CONSTEXPR HasSizeMatcher SizeIs( std::size_t sz ) {
-            return HasSizeMatcher{ sz };
-        }
-        template <typename Matcher>
-        constexpr std::enable_if_t<Detail::is_matcher_v<Matcher>,
-        SizeMatchesMatcher<Matcher>> SizeIs(Matcher&& m) {
-            return SizeMatchesMatcher<Matcher>{std::forward<decltype(m)>( m )};
+            return empty(range);
         }
 
-    } // end namespace Matchers
-} // end namespace Catch
+        template <typename RangeLike>
+        constexpr auto
+        RangeSize(RangeLike &&range)
+        {
+#if defined(CATCH_CONFIG_POLYFILL_NONMEMBER_CONTAINER_ACCESS)
+            using Catch::Detail::size;
+#else
+            using std::size;
+#endif
+            return size(range);
+        }
+    } // namespace Detail
 
+    /// Matches empty ranges and containers.
+    class IsEmptyMatcher final: public MatcherGenericBase
+    {
+    public:
+        template <typename RangeLike>
+        [[nodiscard]] constexpr bool
+        match(RangeLike &&range) const
+        {
+            return Detail::RangeIsEmpty(range);
+        }
+
+        [[nodiscard]] std::string
+        describe() const override;
+    };
+
+    /// Matches ranges and containers whose size equals a fixed count.
+    class HasSizeMatcher final: public MatcherGenericBase
+    {
+        std::size_t expectedSize_;
+
+    public:
+        constexpr explicit HasSizeMatcher(std::size_t expectedSize)
+            : expectedSize_(expectedSize)
+        {}
+
+        template <typename RangeLike>
+        [[nodiscard]] constexpr bool
+        match(RangeLike &&range) const
+        {
+            return Detail::RangeSize(range) == expectedSize_;
+        }
+
+        [[nodiscard]] std::string
+        describe() const override;
+    };
+
+    /// Matches ranges and containers whose size satisfies another matcher.
+    template <typename Matcher>
+    class SizeMatchesMatcher final: public MatcherGenericBase
+    {
+        Matcher inner_;
+
+    public:
+        constexpr explicit SizeMatchesMatcher(Matcher inner)
+            : inner_(std::move(inner))
+        {}
+
+        template <typename RangeLike>
+        [[nodiscard]] constexpr bool
+        match(RangeLike &&range) const
+        {
+            return inner_.match(Detail::RangeSize(range));
+        }
+
+        [[nodiscard]] std::string
+        describe() const override
+        {
+            return "size matches " + inner_.describe();
+        }
+    };
+
+    [[nodiscard]] inline CATCH_DESTRUCTOR_CONSTEXPR IsEmptyMatcher
+    IsEmpty()
+    {
+        return {};
+    }
+
+    [[nodiscard]] inline CATCH_DESTRUCTOR_CONSTEXPR HasSizeMatcher
+    SizeIs(std::size_t expectedSize)
+    {
+        return HasSizeMatcher{ expectedSize };
+    }
+
+    template <typename Matcher>
+    [[nodiscard]] constexpr std::enable_if_t<Detail::is_matcher_v<Matcher>,
+                                             SizeMatchesMatcher<Matcher>>
+    SizeIs(Matcher &&matcher)
+    {
+        return SizeMatchesMatcher<Matcher>{ std::forward<Matcher>(matcher) };
+    }
+} // namespace Catch::Matchers

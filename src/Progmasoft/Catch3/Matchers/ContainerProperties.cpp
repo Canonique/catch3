@@ -1,26 +1,21 @@
-
-//              Copyright Catch2 Authors
-// Distributed under the Boost Software License, Version 1.0.
-//   (See accompanying file LICENSE.txt or copy at
-//        https://www.boost.org/LICENSE_1_0.txt)
-
-// SPDX-License-Identifier: BSL-1.0
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
 
 #include <Progmasoft/Catch3/Matchers/ContainerProperties.hpp>
-#include <Progmasoft/Catch3/Internal/ReusableStringStream.hpp>
 
-namespace Catch {
-namespace Matchers {
+#include <string>
 
-    std::string IsEmptyMatcher::describe() const {
+namespace Catch::Matchers
+{
+    std::string
+    IsEmptyMatcher::describe() const
+    {
         return "is empty";
     }
 
-    std::string HasSizeMatcher::describe() const {
-        ReusableStringStream sstr;
-        sstr << "has size == " << m_target_size;
-        return sstr.str();
+    std::string
+    HasSizeMatcher::describe() const
+    {
+        return "has size == " + std::to_string(expectedSize_);
     }
-
-} // end namespace Matchers
-} // end namespace Catch
+} // namespace Catch::Matchers

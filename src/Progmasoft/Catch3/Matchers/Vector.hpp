@@ -1,192 +1,251 @@
-
-//              Copyright Catch2 Authors
-// Distributed under the Boost Software License, Version 1.0.
-//   (See accompanying file LICENSE.txt or copy at
-//        https://www.boost.org/LICENSE_1_0.txt)
-
-// SPDX-License-Identifier: BSL-1.0
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
 #pragma once
 
-#include <Progmasoft/Catch3/Matchers/Matchers.hpp>
 #include <Progmasoft/Catch3/Approx.hpp>
+#include <Progmasoft/Catch3/Matchers/Matchers.hpp>
 
 #include <algorithm>
+#include <cstddef>
+#include <memory>
+#include <string>
+#include <type_traits>
+#include <vector>
 
-namespace Catch {
-namespace Matchers {
-
-    template<typename T, typename Alloc>
-    class VectorContainsElementMatcher final : public MatcherBase<std::vector<T, Alloc>> {
-        T const& m_comparator;
+namespace Catch::Matchers
+{
+    /// Matches a `std::vector` containing a single target element.
+    template <typename T, typename Alloc>
+    class VectorContainsElementMatcher final
+        : public MatcherBase<std::vector<T, Alloc>>
+    {
+        T const &target_;
 
     public:
-        VectorContainsElementMatcher(T const& comparator):
-            m_comparator(comparator)
+        explicit VectorContainsElementMatcher(T const &target)
+            : target_(target)
         {}
 
-        bool match(std::vector<T, Alloc> const& v) const override {
-            for (auto const& el : v) {
-                if (el == m_comparator) {
-                    return true;
-                }
-            }
-            return false;
+        [[nodiscard]] bool
+        match(std::vector<T, Alloc> const &candidate) const override
+        {
+            return std::find(candidate.begin(), candidate.end(), target_)
+                   != candidate.end();
         }
 
-        std::string describe() const override {
-            return "Contains: " + ::Catch::Detail::stringify( m_comparator );
+        [[nodiscard]] std::string
+        describe() const override
+        {
+            return "Contains: " + Catch::Detail::stringify(target_);
         }
     };
 
-    template<typename T, typename AllocComp, typename AllocMatch>
-    class ContainsMatcher final : public MatcherBase<std::vector<T, AllocMatch>> {
-        std::vector<T, AllocComp> const& m_comparator;
+    /// Matches a `std::vector` containing every element of a reference vector.
+    template <typename T, typename AllocComp, typename AllocMatch>
+    class ContainsMatcher final
+        : public MatcherBase<std::vector<T, AllocMatch>>
+    {
+        std::vector<T, AllocComp> const &required_;
 
     public:
-        ContainsMatcher(std::vector<T, AllocComp> const& comparator):
-            m_comparator( comparator )
+        explicit ContainsMatcher(std::vector<T, AllocComp> const &required)
+            : required_(required)
         {}
 
-        bool match(std::vector<T, AllocMatch> const& v) const override {
-            // !TBD: see note in EqualsMatcher
-            if (m_comparator.size() > v.size())
+        [[nodiscard]] bool
+        match(std::vector<T, AllocMatch> const &candidate) const override
+        {
+            if (required_.size() > candidate.size())
+            {
                 return false;
-            for (auto const& comparator : m_comparator) {
-                auto present = false;
-                for (const auto& el : v) {
-                    if (el == comparator) {
-                        present = true;
-                        break;
-                    }
-                }
-                if (!present) {
+            }
+            for (auto const &needle : required_)
+            {
+                if (std::find(candidate.begin(), candidate.end(), needle)
+                    == candidate.end())
+                {
                     return false;
                 }
             }
             return true;
         }
-        std::string describe() const override {
-            return "Contains: " + ::Catch::Detail::stringify( m_comparator );
+
+        [[nodiscard]] std::string
+        describe() const override
+        {
+            return "Contains: " + Catch::Detail::stringify(required_);
         }
     };
 
-    template<typename T, typename AllocComp, typename AllocMatch>
-    class EqualsMatcher final : public MatcherBase<std::vector<T, AllocMatch>> {
-        std::vector<T, AllocComp> const& m_comparator;
+    /// Matches a `std::vector` equal element-by-element to a reference vector.
+    template <typename T, typename AllocComp, typename AllocMatch>
+    class EqualsMatcher final
+        : public MatcherBase<std::vector<T, AllocMatch>>
+    {
+        std::vector<T, AllocComp> const &expected_;
 
     public:
-        EqualsMatcher(std::vector<T, AllocComp> const& comparator):
-            m_comparator( comparator )
+        explicit EqualsMatcher(std::vector<T, AllocComp> const &expected)
+            : expected_(expected)
         {}
 
-        bool match(std::vector<T, AllocMatch> const& v) const override {
-            // !TBD: This currently works if all elements can be compared using !=
-            // - a more general approach would be via a compare template that defaults
-            // to using !=. but could be specialised for, e.g. std::vector<T> etc
-            // - then just call that directly
-            if ( m_comparator.size() != v.size() ) { return false; }
-            for ( std::size_t i = 0; i < v.size(); ++i ) {
-                if ( !( m_comparator[i] == v[i] ) ) { return false; }
-            }
-            return true;
-        }
-        std::string describe() const override {
-            return "Equals: " + ::Catch::Detail::stringify( m_comparator );
-        }
-    };
-
-    template<typename T, typename AllocComp, typename AllocMatch>
-    class ApproxMatcher final : public MatcherBase<std::vector<T, AllocMatch>> {
-        std::vector<T, AllocComp> const& m_comparator;
-        mutable Catch::Approx approx = Catch::Approx::custom();
-
-    public:
-        ApproxMatcher(std::vector<T, AllocComp> const& comparator):
-            m_comparator( comparator )
-        {}
-
-        bool match(std::vector<T, AllocMatch> const& v) const override {
-            if (m_comparator.size() != v.size())
+        [[nodiscard]] bool
+        match(std::vector<T, AllocMatch> const &candidate) const override
+        {
+            if (expected_.size() != candidate.size())
+            {
                 return false;
-            for (std::size_t i = 0; i < v.size(); ++i)
-                if (m_comparator[i] != approx(v[i]))
+            }
+            for (std::size_t idx = 0; idx < candidate.size(); ++idx)
+            {
+                if (!(expected_[idx] == candidate[idx]))
+                {
                     return false;
+                }
+            }
             return true;
         }
-        std::string describe() const override {
-            return "is approx: " + ::Catch::Detail::stringify( m_comparator );
-        }
-        template <typename = std::enable_if_t<std::is_constructible<double, T>::value>>
-        ApproxMatcher& epsilon( T const& newEpsilon ) {
-            approx.epsilon(static_cast<double>(newEpsilon));
-            return *this;
-        }
-        template <typename = std::enable_if_t<std::is_constructible<double, T>::value>>
-        ApproxMatcher& margin( T const& newMargin ) {
-            approx.margin(static_cast<double>(newMargin));
-            return *this;
-        }
-        template <typename = std::enable_if_t<std::is_constructible<double, T>::value>>
-        ApproxMatcher& scale( T const& newScale ) {
-            approx.scale(static_cast<double>(newScale));
-            return *this;
+
+        [[nodiscard]] std::string
+        describe() const override
+        {
+            return "Equals: " + Catch::Detail::stringify(expected_);
         }
     };
 
-    template<typename T, typename AllocComp, typename AllocMatch>
-    class UnorderedEqualsMatcher final : public MatcherBase<std::vector<T, AllocMatch>> {
-        std::vector<T, AllocComp> const& m_target;
+    /// Matches a `std::vector` approximately equal to a reference vector.
+    template <typename T, typename AllocComp, typename AllocMatch>
+    class ApproxMatcher final
+        : public MatcherBase<std::vector<T, AllocMatch>>
+    {
+        std::vector<T, AllocComp> const &expected_;
+        mutable Catch::Approx tolerance_ = Catch::Approx::custom();
 
     public:
-        UnorderedEqualsMatcher(std::vector<T, AllocComp> const& target):
-            m_target(target)
+        explicit ApproxMatcher(std::vector<T, AllocComp> const &expected)
+            : expected_(expected)
         {}
-        bool match(std::vector<T, AllocMatch> const& vec) const override {
-            if (m_target.size() != vec.size()) {
+
+        [[nodiscard]] bool
+        match(std::vector<T, AllocMatch> const &candidate) const override
+        {
+            if (expected_.size() != candidate.size())
+            {
                 return false;
             }
-            return std::is_permutation(m_target.begin(), m_target.end(), vec.begin());
+            for (std::size_t idx = 0; idx < candidate.size(); ++idx)
+            {
+                if (expected_[idx] != tolerance_(candidate[idx]))
+                {
+                    return false;
+                }
+            }
+            return true;
         }
 
-        std::string describe() const override {
-            return "UnorderedEquals: " + ::Catch::Detail::stringify(m_target);
+        [[nodiscard]] std::string
+        describe() const override
+        {
+            return "is approx: " + Catch::Detail::stringify(expected_);
+        }
+
+        template <typename = std::enable_if_t<std::is_constructible_v<double, T>>>
+        ApproxMatcher &
+        epsilon(T const &newEpsilon)
+        {
+            tolerance_.epsilon(static_cast<double>(newEpsilon));
+            return *this;
+        }
+
+        template <typename = std::enable_if_t<std::is_constructible_v<double, T>>>
+        ApproxMatcher &
+        margin(T const &newMargin)
+        {
+            tolerance_.margin(static_cast<double>(newMargin));
+            return *this;
+        }
+
+        template <typename = std::enable_if_t<std::is_constructible_v<double, T>>>
+        ApproxMatcher &
+        scale(T const &newScale)
+        {
+            tolerance_.scale(static_cast<double>(newScale));
+            return *this;
         }
     };
 
+    /// Matches a `std::vector` equal to a reference vector up to permutation.
+    template <typename T, typename AllocComp, typename AllocMatch>
+    class UnorderedEqualsMatcher final
+        : public MatcherBase<std::vector<T, AllocMatch>>
+    {
+        std::vector<T, AllocComp> const &expected_;
 
-    // The following functions create the actual matcher objects.
-    // This allows the types to be inferred
+    public:
+        explicit UnorderedEqualsMatcher(
+            std::vector<T, AllocComp> const &expected)
+            : expected_(expected)
+        {}
 
-    //! Creates a matcher that matches vectors that contain all elements in `comparator`
-    template<typename T, typename AllocComp = std::allocator<T>, typename AllocMatch = AllocComp>
-    ContainsMatcher<T, AllocComp, AllocMatch> Contains( std::vector<T, AllocComp> const& comparator ) {
+        [[nodiscard]] bool
+        match(std::vector<T, AllocMatch> const &candidate) const override
+        {
+            if (expected_.size() != candidate.size())
+            {
+                return false;
+            }
+            return std::is_permutation(expected_.begin(),
+                                       expected_.end(),
+                                       candidate.begin());
+        }
+
+        [[nodiscard]] std::string
+        describe() const override
+        {
+            return "UnorderedEquals: " + Catch::Detail::stringify(expected_);
+        }
+    };
+
+    template <typename T,
+              typename AllocComp = std::allocator<T>,
+              typename AllocMatch = AllocComp>
+    [[nodiscard]] ContainsMatcher<T, AllocComp, AllocMatch>
+    Contains(std::vector<T, AllocComp> const &comparator)
+    {
         return ContainsMatcher<T, AllocComp, AllocMatch>(comparator);
     }
 
-    //! Creates a matcher that matches vectors that contain `comparator` as an element
-    template<typename T, typename Alloc = std::allocator<T>>
-    VectorContainsElementMatcher<T, Alloc> VectorContains( T const& comparator ) {
+    template <typename T, typename Alloc = std::allocator<T>>
+    [[nodiscard]] VectorContainsElementMatcher<T, Alloc>
+    VectorContains(T const &comparator)
+    {
         return VectorContainsElementMatcher<T, Alloc>(comparator);
     }
 
-    //! Creates a matcher that matches vectors that are exactly equal to `comparator`
-    template<typename T, typename AllocComp = std::allocator<T>, typename AllocMatch = AllocComp>
-    EqualsMatcher<T, AllocComp, AllocMatch> Equals( std::vector<T, AllocComp> const& comparator ) {
+    template <typename T,
+              typename AllocComp = std::allocator<T>,
+              typename AllocMatch = AllocComp>
+    [[nodiscard]] EqualsMatcher<T, AllocComp, AllocMatch>
+    Equals(std::vector<T, AllocComp> const &comparator)
+    {
         return EqualsMatcher<T, AllocComp, AllocMatch>(comparator);
     }
 
-    //! Creates a matcher that matches vectors that `comparator` as an element
-    template<typename T, typename AllocComp = std::allocator<T>, typename AllocMatch = AllocComp>
-    ApproxMatcher<T, AllocComp, AllocMatch> Approx( std::vector<T, AllocComp> const& comparator ) {
+    template <typename T,
+              typename AllocComp = std::allocator<T>,
+              typename AllocMatch = AllocComp>
+    [[nodiscard]] ApproxMatcher<T, AllocComp, AllocMatch>
+    Approx(std::vector<T, AllocComp> const &comparator)
+    {
         return ApproxMatcher<T, AllocComp, AllocMatch>(comparator);
     }
 
-    //! Creates a matcher that matches vectors that is equal to `target` modulo permutation
-    template<typename T, typename AllocComp = std::allocator<T>, typename AllocMatch = AllocComp>
-    UnorderedEqualsMatcher<T, AllocComp, AllocMatch> UnorderedEquals(std::vector<T, AllocComp> const& target) {
+    template <typename T,
+              typename AllocComp = std::allocator<T>,
+              typename AllocMatch = AllocComp>
+    [[nodiscard]] UnorderedEqualsMatcher<T, AllocComp, AllocMatch>
+    UnorderedEquals(std::vector<T, AllocComp> const &target)
+    {
         return UnorderedEqualsMatcher<T, AllocComp, AllocMatch>(target);
     }
-
-} // namespace Matchers
-} // namespace Catch
-
+} // namespace Catch::Matchers

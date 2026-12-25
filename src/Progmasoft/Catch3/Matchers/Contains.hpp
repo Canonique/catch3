@@ -1,100 +1,104 @@
-
-//              Copyright Catch2 Authors
-// Distributed under the Boost Software License, Version 1.0.
-//   (See accompanying file LICENSE.txt or copy at
-//        https://www.boost.org/LICENSE_1_0.txt)
-
-// SPDX-License-Identifier: BSL-1.0
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
 #pragma once
 
 #include <Progmasoft/Catch3/Matchers/Templated.hpp>
 
 #include <functional>
+#include <string>
 #include <type_traits>
 #include <utility>
 
-namespace Catch {
-    namespace Matchers {
-        //! Matcher for checking that an element in range is equal to specific element
-        template <typename T, typename Equality>
-        class ContainsElementMatcher final : public MatcherGenericBase {
-            T m_desired;
-            Equality m_eq;
-        public:
-            template <typename T2, typename Equality2>
-            constexpr ContainsElementMatcher(T2&& target, Equality2&& predicate):
-                m_desired(std::forward<decltype(target)>( target )),
-                m_eq(std::forward<decltype(predicate)>( predicate ))
-            {}
+namespace Catch::Matchers
+{
+    /// Matches ranges containing at least one element equal to a target value.
+    template <typename T, typename Equality>
+    class ContainsElementMatcher final: public MatcherGenericBase
+    {
+        T target_;
+        Equality equals_;
 
-            std::string describe() const override {
-                return "contains element " + Catch::Detail::stringify(m_desired);
-            }
+    public:
+        template <typename ValueT, typename PredT>
+        constexpr ContainsElementMatcher(ValueT &&value, PredT &&equals)
+            : target_(std::forward<ValueT>(value))
+            , equals_(std::forward<PredT>(equals))
+        {}
 
-            template <typename RangeLike>
-            constexpr bool match( RangeLike&& rng ) const {
-                for ( auto&& elem : rng ) {
-                    if ( m_eq( elem, m_desired ) ) { return true; }
+        template <typename RangeLike>
+        [[nodiscard]] constexpr bool
+        match(RangeLike &&range) const
+        {
+            for (auto &&item : range)
+            {
+                if (equals_(item, target_))
+                {
+                    return true;
                 }
-                return false;
             }
-        };
+            return false;
+        }
 
-        //! Meta-matcher for checking that an element in a range matches a specific matcher
-        template <typename Matcher>
-        class ContainsMatcherMatcher final : public MatcherGenericBase {
-            Matcher m_matcher;
-        public:
-            // Note that we do a copy+move to avoid having to SFINAE this
-            // constructor (and also avoid some perfect forwarding failure
-            // cases)
-            constexpr ContainsMatcherMatcher(Matcher matcher):
-                m_matcher(std::move( matcher ))
-            {}
+        [[nodiscard]] std::string
+        describe() const override
+        {
+            return "contains element " + Catch::Detail::stringify(target_);
+        }
+    };
 
-            template <typename RangeLike>
-            constexpr bool match(RangeLike&& rng) const {
-                for (auto&& elem : rng) {
-                    if (m_matcher.match(elem)) {
-                        return true;
-                    }
+    /// Matches ranges containing at least one element accepted by a matcher.
+    template <typename Matcher>
+    class ContainsMatcherMatcher final: public MatcherGenericBase
+    {
+        Matcher inner_;
+
+    public:
+        constexpr ContainsMatcherMatcher(Matcher inner)
+            : inner_(std::move(inner))
+        {}
+
+        template <typename RangeLike>
+        [[nodiscard]] constexpr bool
+        match(RangeLike &&range) const
+        {
+            for (auto &&item : range)
+            {
+                if (inner_.match(item))
+                {
+                    return true;
                 }
-                return false;
             }
-
-            std::string describe() const override {
-                return "contains element matching " + m_matcher.describe();
-            }
-        };
-
-        /**
-         * Creates a matcher that checks whether a range contains a specific element.
-         *
-         * Uses `std::equal_to` to do the comparison
-         */
-        template <typename T>
-        constexpr std::enable_if_t<!Detail::is_matcher_v<T>,
-        ContainsElementMatcher<T, std::equal_to<>>> Contains(T&& elem) {
-            return { std::forward<decltype(elem)>( elem ), std::equal_to<>{} };
+            return false;
         }
 
-        //! Creates a matcher that checks whether a range contains element matching a matcher
-        template <typename Matcher>
-        constexpr std::enable_if_t<Detail::is_matcher_v<Matcher>,
-        ContainsMatcherMatcher<Matcher>> Contains(Matcher&& matcher) {
-            return { std::forward<decltype(matcher)>( matcher ) };
+        [[nodiscard]] std::string
+        describe() const override
+        {
+            return "contains element matching " + inner_.describe();
         }
+    };
 
-        /**
-         * Creates a matcher that checks whether a range contains a specific element.
-         *
-         * Uses `eq` to do the comparisons, the element is provided on the rhs
-         */
-        template <typename T, typename Equality>
-        constexpr ContainsElementMatcher<T, Equality> Contains(T&& elem, Equality&& eq) {
-            return { std::forward<decltype(elem)>( elem ), std::forward<decltype(eq)>( eq ) };
-        }
-
+    template <typename T>
+    [[nodiscard]] constexpr std::enable_if_t<
+        !Detail::is_matcher_v<T>,
+        ContainsElementMatcher<T, std::equal_to<>>>
+    Contains(T &&element)
+    {
+        return { std::forward<T>(element), std::equal_to<>{} };
     }
-}
 
+    template <typename Matcher>
+    [[nodiscard]] constexpr std::enable_if_t<Detail::is_matcher_v<Matcher>,
+                                             ContainsMatcherMatcher<Matcher>>
+    Contains(Matcher &&matcher)
+    {
+        return { std::forward<Matcher>(matcher) };
+    }
+
+    template <typename T, typename Equality>
+    [[nodiscard]] constexpr ContainsElementMatcher<T, Equality>
+    Contains(T &&element, Equality &&equals)
+    {
+        return { std::forward<T>(element), std::forward<Equality>(equals) };
+    }
+} // namespace Catch::Matchers
