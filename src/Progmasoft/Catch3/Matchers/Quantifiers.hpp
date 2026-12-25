@@ -1,166 +1,212 @@
-
-//              Copyright Catch2 Authors
-// Distributed under the Boost Software License, Version 1.0.
-//   (See accompanying file LICENSE.txt or copy at
-//        https://www.boost.org/LICENSE_1_0.txt)
-
-// SPDX-License-Identifier: BSL-1.0
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
 #pragma once
 
 #include <Progmasoft/Catch3/Matchers/Templated.hpp>
+
+#include <string>
 #include <utility>
 
-namespace Catch {
-    namespace Matchers {
-        // Matcher for checking that all elements in range matches a given matcher.
-        template <typename Matcher>
-        class AllMatchMatcher final : public MatcherGenericBase {
-            Matcher m_matcher;
-        public:
-            constexpr AllMatchMatcher(Matcher matcher):
-                m_matcher(std::move( matcher ))
-            {}
+namespace Catch::Matchers
+{
+    /// Matches ranges where every element satisfies a nested matcher.
+    template <typename Matcher>
+    class AllMatchMatcher final: public MatcherGenericBase
+    {
+        Matcher inner_;
 
-            std::string describe() const override {
-                return "all match " + m_matcher.describe();
-            }
+    public:
+        constexpr AllMatchMatcher(Matcher inner)
+            : inner_(std::move(inner))
+        {}
 
-            template <typename RangeLike>
-            constexpr bool match(RangeLike&& rng) const {
-                for (auto&& elem : rng) {
-                    if (!m_matcher.match(elem)) {
-                        return false;
-                    }
+        template <typename RangeLike>
+        [[nodiscard]] constexpr bool
+        match(RangeLike &&range) const
+        {
+            for (auto &&item : range)
+            {
+                if (!inner_.match(item))
+                {
+                    return false;
                 }
-                return true;
             }
-        };
-
-        // Matcher for checking that no element in range matches a given matcher.
-        template <typename Matcher>
-        class NoneMatchMatcher final : public MatcherGenericBase {
-            Matcher m_matcher;
-        public:
-            constexpr NoneMatchMatcher(Matcher matcher):
-                m_matcher(std::move( matcher ))
-            {}
-
-            std::string describe() const override {
-                return "none match " + m_matcher.describe();
-            }
-
-            template <typename RangeLike>
-            constexpr bool match(RangeLike&& rng) const {
-                for (auto&& elem : rng) {
-                    if (m_matcher.match(elem)) {
-                        return false;
-                    }
-                }
-                return true;
-            }
-        };
-
-        // Matcher for checking that at least one element in range matches a given matcher.
-        template <typename Matcher>
-        class AnyMatchMatcher final : public MatcherGenericBase {
-            Matcher m_matcher;
-        public:
-            constexpr AnyMatchMatcher(Matcher matcher):
-                m_matcher(std::move( matcher ))
-            {}
-
-            std::string describe() const override {
-                return "any match " + m_matcher.describe();
-            }
-
-            template <typename RangeLike>
-            constexpr bool match(RangeLike&& rng) const {
-                for (auto&& elem : rng) {
-                    if (m_matcher.match(elem)) {
-                        return true;
-                    }
-                }
-                return false;
-            }
-        };
-
-        // Matcher for checking that all elements in range are true.
-        class AllTrueMatcher final : public MatcherGenericBase {
-        public:
-            std::string describe() const override;
-
-            template <typename RangeLike>
-            constexpr bool match(RangeLike&& rng) const {
-                for (auto&& elem : rng) {
-                    if (!elem) {
-                        return false;
-                    }
-                }
-                return true;
-            }
-        };
-
-        // Matcher for checking that no element in range is true.
-        class NoneTrueMatcher final : public MatcherGenericBase {
-        public:
-            std::string describe() const override;
-
-            template <typename RangeLike>
-            constexpr bool match(RangeLike&& rng) const {
-                for (auto&& elem : rng) {
-                    if (elem) {
-                        return false;
-                    }
-                }
-                return true;
-            }
-        };
-
-        // Matcher for checking that any element in range is true.
-        class AnyTrueMatcher final : public MatcherGenericBase {
-        public:
-            std::string describe() const override;
-
-            template <typename RangeLike>
-            constexpr bool match(RangeLike&& rng) const {
-                for (auto&& elem : rng) {
-                    if (elem) {
-                        return true;
-                    }
-                }
-                return false;
-            }
-        };
-
-        //! Creates a matcher that checks whether all elements in a range match a matcher
-        template <typename Matcher>
-        constexpr AllMatchMatcher<Matcher> AllMatch(Matcher&& matcher) {
-            return { std::forward<decltype(matcher)>( matcher ) };
+            return true;
         }
 
-        //! Creates a matcher that checks whether no element in a range matches a matcher.
-        template <typename Matcher>
-        constexpr NoneMatchMatcher<Matcher> NoneMatch(Matcher&& matcher) {
-            return { std::forward<decltype(matcher)>( matcher ) };
+        [[nodiscard]] std::string
+        describe() const override
+        {
+            return "all match " + inner_.describe();
+        }
+    };
+
+    /// Matches ranges where no element satisfies a nested matcher.
+    template <typename Matcher>
+    class NoneMatchMatcher final: public MatcherGenericBase
+    {
+        Matcher inner_;
+
+    public:
+        constexpr NoneMatchMatcher(Matcher inner)
+            : inner_(std::move(inner))
+        {}
+
+        template <typename RangeLike>
+        [[nodiscard]] constexpr bool
+        match(RangeLike &&range) const
+        {
+            for (auto &&item : range)
+            {
+                if (inner_.match(item))
+                {
+                    return false;
+                }
+            }
+            return true;
         }
 
-        //! Creates a matcher that checks whether any element in a range matches a matcher.
-        template <typename Matcher>
-        constexpr AnyMatchMatcher<Matcher> AnyMatch(Matcher&& matcher) {
-            return { std::forward<decltype(matcher)>( matcher ) };
+        [[nodiscard]] std::string
+        describe() const override
+        {
+            return "none match " + inner_.describe();
+        }
+    };
+
+    /// Matches ranges where at least one element satisfies a nested matcher.
+    template <typename Matcher>
+    class AnyMatchMatcher final: public MatcherGenericBase
+    {
+        Matcher inner_;
+
+    public:
+        constexpr AnyMatchMatcher(Matcher inner)
+            : inner_(std::move(inner))
+        {}
+
+        template <typename RangeLike>
+        [[nodiscard]] constexpr bool
+        match(RangeLike &&range) const
+        {
+            for (auto &&item : range)
+            {
+                if (inner_.match(item))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
-        //! Creates a matcher that checks whether all elements in a range are true
-        inline CATCH_DESTRUCTOR_CONSTEXPR
-        AllTrueMatcher AllTrue() { return AllTrueMatcher{}; }
+        [[nodiscard]] std::string
+        describe() const override
+        {
+            return "any match " + inner_.describe();
+        }
+    };
 
-        //! Creates a matcher that checks whether no element in a range is true
-        inline CATCH_DESTRUCTOR_CONSTEXPR
-        NoneTrueMatcher NoneTrue() { return NoneTrueMatcher{}; }
+    /// Matches ranges whose elements all convert to `true`.
+    class AllTrueMatcher final: public MatcherGenericBase
+    {
+    public:
+        template <typename RangeLike>
+        [[nodiscard]] constexpr bool
+        match(RangeLike &&range) const
+        {
+            for (auto &&item : range)
+            {
+                if (!static_cast<bool>(item))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
 
-        //! Creates a matcher that checks whether any element in a range is true
-        inline CATCH_DESTRUCTOR_CONSTEXPR
-        AnyTrueMatcher AnyTrue() { return AnyTrueMatcher{}; }
+        [[nodiscard]] std::string
+        describe() const override;
+    };
+
+    /// Matches ranges where no element converts to `true`.
+    class NoneTrueMatcher final: public MatcherGenericBase
+    {
+    public:
+        template <typename RangeLike>
+        [[nodiscard]] constexpr bool
+        match(RangeLike &&range) const
+        {
+            for (auto &&item : range)
+            {
+                if (static_cast<bool>(item))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        [[nodiscard]] std::string
+        describe() const override;
+    };
+
+    /// Matches ranges where at least one element converts to `true`.
+    class AnyTrueMatcher final: public MatcherGenericBase
+    {
+    public:
+        template <typename RangeLike>
+        [[nodiscard]] constexpr bool
+        match(RangeLike &&range) const
+        {
+            for (auto &&item : range)
+            {
+                if (static_cast<bool>(item))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        [[nodiscard]] std::string
+        describe() const override;
+    };
+
+    template <typename Matcher>
+    [[nodiscard]] constexpr AllMatchMatcher<Matcher>
+    AllMatch(Matcher &&matcher)
+    {
+        return { std::forward<Matcher>(matcher) };
     }
-}
 
+    template <typename Matcher>
+    [[nodiscard]] constexpr NoneMatchMatcher<Matcher>
+    NoneMatch(Matcher &&matcher)
+    {
+        return { std::forward<Matcher>(matcher) };
+    }
+
+    template <typename Matcher>
+    [[nodiscard]] constexpr AnyMatchMatcher<Matcher>
+    AnyMatch(Matcher &&matcher)
+    {
+        return { std::forward<Matcher>(matcher) };
+    }
+
+    [[nodiscard]] inline CATCH_DESTRUCTOR_CONSTEXPR AllTrueMatcher
+    AllTrue()
+    {
+        return {};
+    }
+
+    [[nodiscard]] inline CATCH_DESTRUCTOR_CONSTEXPR NoneTrueMatcher
+    NoneTrue()
+    {
+        return {};
+    }
+
+    [[nodiscard]] inline CATCH_DESTRUCTOR_CONSTEXPR AnyTrueMatcher
+    AnyTrue()
+    {
+        return {};
+    }
+} // namespace Catch::Matchers

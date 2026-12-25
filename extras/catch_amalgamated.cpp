@@ -7202,26 +7202,30 @@ namespace Catch::Matchers
         return "has size == " + std::to_string(expectedSize_);
     }
 } // namespace Catch::Matchers
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
 
 
+namespace Catch::Matchers
+{
+    bool
+    ExceptionMessageMatcher::match(std::exception const &thrown) const
+    {
+        return expected_ == thrown.what();
+    }
 
-namespace Catch {
-namespace Matchers {
+    std::string
+    ExceptionMessageMatcher::describe() const
+    {
+        return "exception message matches \"" + expected_ + '"';
+    }
 
-bool ExceptionMessageMatcher::match(std::exception const& ex) const {
-    return ex.what() == m_message;
-}
-
-std::string ExceptionMessageMatcher::describe() const {
-    return "exception message matches \"" + m_message + '"';
-}
-
-ExceptionMessageMatcher Message(std::string const& message) {
-    return ExceptionMessageMatcher(message);
-}
-
-} // namespace Matchers
-} // namespace Catch
+    ExceptionMessageMatcher
+    Message(std::string const &message)
+    {
+        return ExceptionMessageMatcher(message);
+    }
+} // namespace Catch::Matchers
 // Copyright (c) 2026 Canonique.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
@@ -7543,31 +7547,46 @@ namespace Catch::Matchers
         }
     } // namespace Detail
 } // namespace Catch::Matchers
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
 
 
-
-
-std::string Catch::Matchers::Detail::finalizeDescription(const std::string& desc) {
-    if (desc.empty()) {
-        return "matches undescribed predicate";
-    } else {
+namespace Catch::Matchers::Detail
+{
+    std::string
+    finalizeDescription(std::string const &desc)
+    {
+        if (desc.empty())
+        {
+            return "matches undescribed predicate";
+        }
         return "matches predicate: \"" + desc + '"';
     }
-}
+} // namespace Catch::Matchers::Detail
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
 
 
+namespace Catch::Matchers
+{
+    std::string
+    AllTrueMatcher::describe() const
+    {
+        return "contains only true";
+    }
 
-namespace Catch {
-    namespace Matchers {
+    std::string
+    NoneTrueMatcher::describe() const
+    {
+        return "contains no true";
+    }
 
-        std::string AllTrueMatcher::describe() const { return "contains only true"; }
-
-        std::string NoneTrueMatcher::describe() const { return "contains no true"; }
-
-        std::string AnyTrueMatcher::describe() const { return "contains at least one true"; }
-
-    } // namespace Matchers
-} // namespace Catch
+    std::string
+    AnyTrueMatcher::describe() const
+    {
+        return "contains at least one true";
+    }
+} // namespace Catch::Matchers
 // Copyright (c) 2026 Canonique.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 

@@ -9164,20 +9164,11 @@ namespace Catch {
 
 #endif
 
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
 
-
-/** \file
- * This is a convenience header for Catch2's Matcher support. It includes
- * **all** of Catch2 headers related to matchers.
- *
- * Generally the Catch2 users should use specific includes they need,
- * but this header can be used instead for ease-of-experimentation, or
- * just plain convenience, at the cost of increased compilation times.
- *
- * When a new header is added to either the `matchers` folder, or to
- * the corresponding internal subfolder, it should be added here.
- */
-
+/// \file
+/// Convenience header including all Catch3 matcher headers.
 
 // Copyright (c) 2026 Canonique.
 // SPDX-License-Identifier: LGPL-3.0-or-later
@@ -10285,58 +10276,65 @@ namespace Catch::Matchers
         return { std::forward<T>(element), std::forward<Equality>(equals) };
     }
 } // namespace Catch::Matchers
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
 
 
 
+namespace Catch::Matchers
+{
+    /// Matches a `std::exception` whose `what()` equals a fixed string.
+    class ExceptionMessageMatcher final: public MatcherBase<std::exception>
+    {
+        std::string expected_;
 
-namespace Catch {
-namespace Matchers {
+    public:
+        explicit ExceptionMessageMatcher(std::string const &message)
+            : expected_(message)
+        {}
 
-class ExceptionMessageMatcher final : public MatcherBase<std::exception> {
-    std::string m_message;
-public:
+        [[nodiscard]] bool
+        match(std::exception const &thrown) const override;
 
-    ExceptionMessageMatcher(std::string const& message):
-        m_message(message)
-    {}
+        [[nodiscard]] std::string
+        describe() const override;
+    };
 
-    bool match(std::exception const& ex) const override;
+    [[nodiscard]] ExceptionMessageMatcher
+    Message(std::string const &message);
 
-    std::string describe() const override;
-};
+    /// Matches a `std::exception` whose `what()` satisfies a string matcher.
+    template <typename StringMatcherType>
+    class ExceptionMessageMatchesMatcher final
+        : public MatcherBase<std::exception>
+    {
+        StringMatcherType inner_;
 
-//! Creates a matcher that checks whether a std derived exception has the provided message
-ExceptionMessageMatcher Message(std::string const& message);
+    public:
+        ExceptionMessageMatchesMatcher(StringMatcherType inner)
+            : inner_(std::move(inner))
+        {}
 
-template <typename StringMatcherType>
-class ExceptionMessageMatchesMatcher final
-    : public MatcherBase<std::exception> {
-    StringMatcherType m_matcher;
+        [[nodiscard]] bool
+        match(std::exception const &thrown) const override
+        {
+            return inner_.match(thrown.what());
+        }
 
-public:
-    ExceptionMessageMatchesMatcher( StringMatcherType matcher ):
-        m_matcher( std::move( matcher ) ) {}
+        [[nodiscard]] std::string
+        describe() const override
+        {
+            return " matches \"" + inner_.describe() + '"';
+        }
+    };
 
-    bool match( std::exception const& ex ) const override {
-        return m_matcher.match( ex.what() );
+    template <typename StringMatcherType>
+    [[nodiscard]] ExceptionMessageMatchesMatcher<StringMatcherType>
+    MessageMatches(StringMatcherType &&matcher)
+    {
+        return { std::forward<StringMatcherType>(matcher) };
     }
-
-    std::string describe() const override {
-        return " matches \"" + m_matcher.describe() + '"';
-    }
-};
-
-//! Creates a matcher that checks whether a message from an std derived
-//! exception matches a provided matcher
-template <typename StringMatcherType>
-ExceptionMessageMatchesMatcher<StringMatcherType>
-MessageMatches( StringMatcherType&& matcher ) {
-    return { std::forward<decltype(matcher)>( matcher ) };
-}
-
-} // namespace Matchers
-} // namespace Catch
-
+} // namespace Catch::Matchers
 // Copyright (c) 2026 Canonique.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
@@ -10437,211 +10435,265 @@ namespace Catch::Matchers
     [[nodiscard]] IsNaNMatcher
     IsNaN();
 } // namespace Catch::Matchers
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
 
 
 
+namespace Catch::Matchers
+{
+    namespace Detail
+    {
+        [[nodiscard]] std::string
+        finalizeDescription(std::string const &desc);
+    } // namespace Detail
 
+    /// Typed matcher delegating `match` to a user-supplied boolean callable.
+    template <typename T, typename Predicate>
+    class PredicateMatcher final: public MatcherBase<T>
+    {
+        Predicate predicate_;
+        std::string description_;
 
-namespace Catch {
-namespace Matchers {
+    public:
+        PredicateMatcher(Predicate &&predicate, std::string const &description)
+            : predicate_(std::forward<Predicate>(predicate))
+            , description_(Detail::finalizeDescription(description))
+        {}
 
-namespace Detail {
-    std::string finalizeDescription(const std::string& desc);
-} // namespace Detail
-
-template <typename T, typename Predicate>
-class PredicateMatcher final : public MatcherBase<T> {
-    Predicate m_predicate;
-    std::string m_description;
-public:
-
-    PredicateMatcher(Predicate&& elem, std::string const& descr)
-        :m_predicate(std::forward<decltype(elem)>( elem )),
-        m_description(Detail::finalizeDescription(descr))
-    {}
-
-    bool match( T const& item ) const override {
-        return m_predicate(item);
-    }
-
-    std::string describe() const override {
-        return m_description;
-    }
-};
-
-    /**
-     * Creates a matcher that calls delegates `match` to the provided predicate.
-     *
-     * The user has to explicitly specify the argument type to the matcher
-     */
-    template<typename T, typename Pred>
-    PredicateMatcher<T, Pred> Predicate(Pred&& predicate, std::string const& description = "") {
-        static_assert(is_callable<Pred(T)>::value, "Predicate not callable with argument T");
-        static_assert(std::is_same<bool, FunctionReturnType<Pred, T>>::value, "Predicate does not return bool");
-        return PredicateMatcher<T, Pred>(std::forward<decltype(predicate)>( predicate ), description);
-    }
-
-} // namespace Matchers
-} // namespace Catch
-
-
-
-
-
-namespace Catch {
-    namespace Matchers {
-        // Matcher for checking that all elements in range matches a given matcher.
-        template <typename Matcher>
-        class AllMatchMatcher final : public MatcherGenericBase {
-            Matcher m_matcher;
-        public:
-            constexpr AllMatchMatcher(Matcher matcher):
-                m_matcher(std::move( matcher ))
-            {}
-
-            std::string describe() const override {
-                return "all match " + m_matcher.describe();
-            }
-
-            template <typename RangeLike>
-            constexpr bool match(RangeLike&& rng) const {
-                for (auto&& elem : rng) {
-                    if (!m_matcher.match(elem)) {
-                        return false;
-                    }
-                }
-                return true;
-            }
-        };
-
-        // Matcher for checking that no element in range matches a given matcher.
-        template <typename Matcher>
-        class NoneMatchMatcher final : public MatcherGenericBase {
-            Matcher m_matcher;
-        public:
-            constexpr NoneMatchMatcher(Matcher matcher):
-                m_matcher(std::move( matcher ))
-            {}
-
-            std::string describe() const override {
-                return "none match " + m_matcher.describe();
-            }
-
-            template <typename RangeLike>
-            constexpr bool match(RangeLike&& rng) const {
-                for (auto&& elem : rng) {
-                    if (m_matcher.match(elem)) {
-                        return false;
-                    }
-                }
-                return true;
-            }
-        };
-
-        // Matcher for checking that at least one element in range matches a given matcher.
-        template <typename Matcher>
-        class AnyMatchMatcher final : public MatcherGenericBase {
-            Matcher m_matcher;
-        public:
-            constexpr AnyMatchMatcher(Matcher matcher):
-                m_matcher(std::move( matcher ))
-            {}
-
-            std::string describe() const override {
-                return "any match " + m_matcher.describe();
-            }
-
-            template <typename RangeLike>
-            constexpr bool match(RangeLike&& rng) const {
-                for (auto&& elem : rng) {
-                    if (m_matcher.match(elem)) {
-                        return true;
-                    }
-                }
-                return false;
-            }
-        };
-
-        // Matcher for checking that all elements in range are true.
-        class AllTrueMatcher final : public MatcherGenericBase {
-        public:
-            std::string describe() const override;
-
-            template <typename RangeLike>
-            constexpr bool match(RangeLike&& rng) const {
-                for (auto&& elem : rng) {
-                    if (!elem) {
-                        return false;
-                    }
-                }
-                return true;
-            }
-        };
-
-        // Matcher for checking that no element in range is true.
-        class NoneTrueMatcher final : public MatcherGenericBase {
-        public:
-            std::string describe() const override;
-
-            template <typename RangeLike>
-            constexpr bool match(RangeLike&& rng) const {
-                for (auto&& elem : rng) {
-                    if (elem) {
-                        return false;
-                    }
-                }
-                return true;
-            }
-        };
-
-        // Matcher for checking that any element in range is true.
-        class AnyTrueMatcher final : public MatcherGenericBase {
-        public:
-            std::string describe() const override;
-
-            template <typename RangeLike>
-            constexpr bool match(RangeLike&& rng) const {
-                for (auto&& elem : rng) {
-                    if (elem) {
-                        return true;
-                    }
-                }
-                return false;
-            }
-        };
-
-        //! Creates a matcher that checks whether all elements in a range match a matcher
-        template <typename Matcher>
-        constexpr AllMatchMatcher<Matcher> AllMatch(Matcher&& matcher) {
-            return { std::forward<decltype(matcher)>( matcher ) };
+        [[nodiscard]] bool
+        match(T const &candidate) const override
+        {
+            return predicate_(candidate);
         }
 
-        //! Creates a matcher that checks whether no element in a range matches a matcher.
-        template <typename Matcher>
-        constexpr NoneMatchMatcher<Matcher> NoneMatch(Matcher&& matcher) {
-            return { std::forward<decltype(matcher)>( matcher ) };
+        [[nodiscard]] std::string
+        describe() const override
+        {
+            return description_;
         }
+    };
 
-        //! Creates a matcher that checks whether any element in a range matches a matcher.
-        template <typename Matcher>
-        constexpr AnyMatchMatcher<Matcher> AnyMatch(Matcher&& matcher) {
-            return { std::forward<decltype(matcher)>( matcher ) };
-        }
-
-        //! Creates a matcher that checks whether all elements in a range are true
-        inline CATCH_DESTRUCTOR_CONSTEXPR
-        AllTrueMatcher AllTrue() { return AllTrueMatcher{}; }
-
-        //! Creates a matcher that checks whether no element in a range is true
-        inline CATCH_DESTRUCTOR_CONSTEXPR
-        NoneTrueMatcher NoneTrue() { return NoneTrueMatcher{}; }
-
-        //! Creates a matcher that checks whether any element in a range is true
-        inline CATCH_DESTRUCTOR_CONSTEXPR
-        AnyTrueMatcher AnyTrue() { return AnyTrueMatcher{}; }
+    template <typename T, typename Pred>
+    [[nodiscard]] PredicateMatcher<T, Pred>
+    Predicate(Pred &&predicate, std::string const &description = "")
+    {
+        static_assert(std::is_invocable_v<Pred, T>,
+                      "Predicate not callable with argument T");
+        static_assert(std::is_same_v<bool, std::invoke_result_t<Pred, T>>,
+                      "Predicate does not return bool");
+        return PredicateMatcher<T, Pred>(std::forward<Pred>(predicate),
+                                         description);
     }
-}
+} // namespace Catch::Matchers
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
 
+
+
+namespace Catch::Matchers
+{
+    /// Matches ranges where every element satisfies a nested matcher.
+    template <typename Matcher>
+    class AllMatchMatcher final: public MatcherGenericBase
+    {
+        Matcher inner_;
+
+    public:
+        constexpr AllMatchMatcher(Matcher inner)
+            : inner_(std::move(inner))
+        {}
+
+        template <typename RangeLike>
+        [[nodiscard]] constexpr bool
+        match(RangeLike &&range) const
+        {
+            for (auto &&item : range)
+            {
+                if (!inner_.match(item))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        [[nodiscard]] std::string
+        describe() const override
+        {
+            return "all match " + inner_.describe();
+        }
+    };
+
+    /// Matches ranges where no element satisfies a nested matcher.
+    template <typename Matcher>
+    class NoneMatchMatcher final: public MatcherGenericBase
+    {
+        Matcher inner_;
+
+    public:
+        constexpr NoneMatchMatcher(Matcher inner)
+            : inner_(std::move(inner))
+        {}
+
+        template <typename RangeLike>
+        [[nodiscard]] constexpr bool
+        match(RangeLike &&range) const
+        {
+            for (auto &&item : range)
+            {
+                if (inner_.match(item))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        [[nodiscard]] std::string
+        describe() const override
+        {
+            return "none match " + inner_.describe();
+        }
+    };
+
+    /// Matches ranges where at least one element satisfies a nested matcher.
+    template <typename Matcher>
+    class AnyMatchMatcher final: public MatcherGenericBase
+    {
+        Matcher inner_;
+
+    public:
+        constexpr AnyMatchMatcher(Matcher inner)
+            : inner_(std::move(inner))
+        {}
+
+        template <typename RangeLike>
+        [[nodiscard]] constexpr bool
+        match(RangeLike &&range) const
+        {
+            for (auto &&item : range)
+            {
+                if (inner_.match(item))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        [[nodiscard]] std::string
+        describe() const override
+        {
+            return "any match " + inner_.describe();
+        }
+    };
+
+    /// Matches ranges whose elements all convert to `true`.
+    class AllTrueMatcher final: public MatcherGenericBase
+    {
+    public:
+        template <typename RangeLike>
+        [[nodiscard]] constexpr bool
+        match(RangeLike &&range) const
+        {
+            for (auto &&item : range)
+            {
+                if (!static_cast<bool>(item))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        [[nodiscard]] std::string
+        describe() const override;
+    };
+
+    /// Matches ranges where no element converts to `true`.
+    class NoneTrueMatcher final: public MatcherGenericBase
+    {
+    public:
+        template <typename RangeLike>
+        [[nodiscard]] constexpr bool
+        match(RangeLike &&range) const
+        {
+            for (auto &&item : range)
+            {
+                if (static_cast<bool>(item))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        [[nodiscard]] std::string
+        describe() const override;
+    };
+
+    /// Matches ranges where at least one element converts to `true`.
+    class AnyTrueMatcher final: public MatcherGenericBase
+    {
+    public:
+        template <typename RangeLike>
+        [[nodiscard]] constexpr bool
+        match(RangeLike &&range) const
+        {
+            for (auto &&item : range)
+            {
+                if (static_cast<bool>(item))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        [[nodiscard]] std::string
+        describe() const override;
+    };
+
+    template <typename Matcher>
+    [[nodiscard]] constexpr AllMatchMatcher<Matcher>
+    AllMatch(Matcher &&matcher)
+    {
+        return { std::forward<Matcher>(matcher) };
+    }
+
+    template <typename Matcher>
+    [[nodiscard]] constexpr NoneMatchMatcher<Matcher>
+    NoneMatch(Matcher &&matcher)
+    {
+        return { std::forward<Matcher>(matcher) };
+    }
+
+    template <typename Matcher>
+    [[nodiscard]] constexpr AnyMatchMatcher<Matcher>
+    AnyMatch(Matcher &&matcher)
+    {
+        return { std::forward<Matcher>(matcher) };
+    }
+
+    [[nodiscard]] inline CATCH_DESTRUCTOR_CONSTEXPR AllTrueMatcher
+    AllTrue()
+    {
+        return {};
+    }
+
+    [[nodiscard]] inline CATCH_DESTRUCTOR_CONSTEXPR NoneTrueMatcher
+    NoneTrue()
+    {
+        return {};
+    }
+
+    [[nodiscard]] inline CATCH_DESTRUCTOR_CONSTEXPR AnyTrueMatcher
+    AnyTrue()
+    {
+        return {};
+    }
+} // namespace Catch::Matchers
 // Copyright (c) 2026 Canonique.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
@@ -11106,7 +11158,6 @@ namespace Catch::Matchers
         return UnorderedEqualsMatcher<T, AllocComp, AllocMatch>(target);
     }
 } // namespace Catch::Matchers
-
 
 
 /** \file

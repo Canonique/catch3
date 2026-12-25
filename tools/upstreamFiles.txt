@@ -186,13 +186,6 @@ src/Progmasoft/Catch3/Internal/VoidType.hpp
 src/Progmasoft/Catch3/Internal/WildcardPattern.cpp
 src/Progmasoft/Catch3/Internal/WildcardPattern.hpp
 src/Progmasoft/Catch3/Internal/WindowsHProxy.hpp
-src/Progmasoft/Catch3/Matchers/All.hpp
-src/Progmasoft/Catch3/Matchers/Exception.cpp
-src/Progmasoft/Catch3/Matchers/Exception.hpp
-src/Progmasoft/Catch3/Matchers/Predicate.cpp
-src/Progmasoft/Catch3/Matchers/Predicate.hpp
-src/Progmasoft/Catch3/Matchers/Quantifiers.cpp
-src/Progmasoft/Catch3/Matchers/Quantifiers.hpp
 src/Progmasoft/Catch3/Message.cpp
 src/Progmasoft/Catch3/Message.hpp
 src/Progmasoft/Catch3/RegistryHub.cpp

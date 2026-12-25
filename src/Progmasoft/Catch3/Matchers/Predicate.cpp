@@ -1,17 +1,17 @@
-
-//              Copyright Catch2 Authors
-// Distributed under the Boost Software License, Version 1.0.
-//   (See accompanying file LICENSE.txt or copy at
-//        https://www.boost.org/LICENSE_1_0.txt)
-
-// SPDX-License-Identifier: BSL-1.0
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
 
 #include <Progmasoft/Catch3/Matchers/Predicate.hpp>
 
-std::string Catch::Matchers::Detail::finalizeDescription(const std::string& desc) {
-    if (desc.empty()) {
-        return "matches undescribed predicate";
-    } else {
+namespace Catch::Matchers::Detail
+{
+    std::string
+    finalizeDescription(std::string const &desc)
+    {
+        if (desc.empty())
+        {
+            return "matches undescribed predicate";
+        }
         return "matches predicate: \"" + desc + '"';
     }
-}
+} // namespace Catch::Matchers::Detail
