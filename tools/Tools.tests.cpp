@@ -9,6 +9,7 @@
 #include "tools/Amalgamation.hpp"
 #include "tools/Repository.hpp"
 #include "tools/RepositoryReport.hpp"
+#include "tools/RewriteCheck.hpp"
 #include "tools/Versions.hpp"
 
 using namespace Progmasoft::Catch3::Tools;
@@ -177,4 +178,75 @@ TEST_CASE("Text helpers keep line ends", "[tools]")
     CHECK(SplitLines("").empty());
     CHECK(Trimmed("  a b\r\n") == "a b");
     CHECK(Trimmed(" \n").empty());
+}
+
+TEST_CASE("Tokens of a rewrite do not depend on its formatting", "[tools]")
+{
+    CHECK(RewriteTokens("#pragma once\n#include <string>\n// a\n/* b */\n")
+              .empty());
+    const std::vector<std::string> tokens{ "int", "x",          "=", "f",
+                                           "(",   "\"//\\\"\"", ")", ";" };
+    CHECK(RewriteTokens("int x = f(\"//\\\"\");") == tokens);
+    CHECK(RewriteTokens("int\n  x=f( /* a */ \"//\\\"\" ) ; // b\n") == tokens);
+}
+
+TEST_CASE("A rewrite that is a copy is found in every disguise", "[tools]")
+{
+    const std::vector<std::string> upstream{
+        "// Copyright Catch2 Authors\n"
+        "#include <string>\n"
+        "int count( Range const& range ) {\n"
+        "    int found = 0;\n"
+        "    for ( auto const& item : range ) {\n"
+        "        if ( matches( item ) ) { ++found; }\n"
+        "    }\n"
+        "    return found;\n"
+        "}\n",
+        "bool other() { return true; }\n"
+    };
+    const auto problemsOf = [&upstream](const std::string &text) {
+        Problems problems;
+        CheckRewriteSimilarity("new.hpp", text, upstream, {}, problems);
+        return problems;
+    };
+
+    // Other line breaks, and a comment after each line.
+    const auto reformatted = problemsOf("int\ncount(Range const &range)\n{\n"
+                                        "    int found = 0; // a\n"
+                                        "    for (auto const &item : range)\n"
+                                        "    { // b\n"
+                                        "        if (matches(item))\n"
+                                        "        {\n"
+                                        "            ++found; // c\n"
+                                        "        }\n"
+                                        "    }\n"
+                                        "    return found;\n"
+                                        "}\n");
+    REQUIRE(reformatted.size() == 2);
+    CHECK(reformatted.front()
+          == "new.hpp: 100 % of its code is Catch2's (limit 50 %)");
+
+    // Other names.
+    const auto renamed
+        = problemsOf("int total(List const& list) { int sum = 0;"
+                     "for (auto const& one : list) { if (fits(one)) { ++sum; }"
+                     "} return sum; }\n");
+    REQUIRE(renamed.size() == 1);
+    CHECK_THAT(renamed.front(), ContainsSubstring("structure"));
+
+    // The same task done in another way.
+    CHECK(
+        problemsOf("int count(Range const &range)\n"
+                   "{\n"
+                   "    return static_cast<int>(std::count_if(\n"
+                   "        range.begin(), range.end(),\n"
+                   "        [](auto const &item) { return matches(item); }));\n"
+                   "}\n"
+                   "int half(int number) { return number / 2; }\n")
+            .empty());
+
+    const auto leftover
+        = problemsOf("// SPDX-License-Identifier: BSL-1.0\nint ok = 1;\n");
+    REQUIRE(leftover.size() == 1);
+    CHECK_THAT(leftover.front(), ContainsSubstring("BSL-1.0"));
 }

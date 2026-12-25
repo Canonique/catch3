@@ -55,6 +55,14 @@ jobs:
         env:
           CC: clang
 
+      - name: Fetch Catch2 3.16.1 baseline commit for rewrite verification
+        run: git fetch --no-tags --depth=1 origin 02f8b5593a15cdec8558256e6f40a0c7fb5862d6
+
+      - name: Check that rewritten engine files do not copy Catch2 3.16.1
+        run: bazel run //tools:rewrite_check
+        env:
+          CC: clang
+
       # third_party/ must be the pinned release archives, byte for byte.
       - name: Check that third_party matches its pinned archives
         run: bazel run //tools:third_party -- --check

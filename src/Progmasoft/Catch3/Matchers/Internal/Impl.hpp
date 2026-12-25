@@ -1,110 +1,70 @@
-
-//              Copyright Catch2 Authors
-// Distributed under the Boost Software License, Version 1.0.
-//   (See accompanying file LICENSE.txt or copy at
-//        https://www.boost.org/LICENSE_1_0.txt)
-
-// SPDX-License-Identifier: BSL-1.0
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
 #pragma once
 
 #include <Progmasoft/Catch3/Internal/AssertionHandler.hpp>
-#include <Progmasoft/Catch3/Internal/SourceLineInfo.hpp>
 #include <Progmasoft/Catch3/Internal/Decomposer.hpp>
-#include <Progmasoft/Catch3/Internal/PreprocessorInternalStringify.hpp>
-
+#include <Progmasoft/Catch3/ToString.hpp>
+#include <ostream>
 #include <string>
-#include <utility>
+#include <type_traits>
 
-namespace Catch {
-
-#ifdef __clang__
-#    pragma clang diagnostic push
-#    pragma clang diagnostic ignored "-Wsign-compare"
-#    pragma clang diagnostic ignored "-Wnon-virtual-dtor"
-#elif defined __GNUC__
-#    pragma GCC diagnostic push
-#    pragma GCC diagnostic ignored "-Wsign-compare"
-#    pragma GCC diagnostic ignored "-Wnon-virtual-dtor"
-#endif
-
-    template<typename ArgT, typename MatcherT>
-    class MatchExpr final : public ITransientExpression {
-        ArgT && m_arg;
-        MatcherT const& m_matcher;
-
-        static void streamFn( void const* self, std::ostream& os ) {
-            auto const& expr = *static_cast<MatchExpr const*>(
-                static_cast<ITransientExpression const*>( self ) );
-            os << Catch::Detail::stringify( expr.m_arg )
-               << ' '
-               << expr.m_matcher.toString();
-        }
-
-    public:
-        constexpr MatchExpr( ArgT && arg, MatcherT const& matcher )
-        :   ITransientExpression{ &streamFn, true, matcher.match( arg ) }, // not forwarding arg here on purpose
-            m_arg( std::forward<decltype(arg)>( arg ) ),
-            m_matcher( matcher )
-        {}
-    };
-
-#ifdef __clang__
-#    pragma clang diagnostic pop
-#elif defined __GNUC__
-#    pragma GCC diagnostic pop
-#endif
-
-
-    namespace Matchers {
-        template <typename ArgT>
+namespace Catch
+{
+    namespace Matchers
+    {
+        template<typename T>
         class MatcherBase;
-    }
 
+        namespace Detail
+        {
+            /// A value put to a matcher, as the reporters see it. Both are
+            /// only referred to, so it lives no longer than the assertion.
+            template<typename Value, typename Matcher>
+            class MatcherExpression final: public ITransientExpression
+            {
+            public:
+                MatcherExpression(Value &value, const Matcher &matcher)
+                    : ITransientExpression{ &Print,
+                                            true,
+                                            static_cast<bool>(
+                                                matcher.match(value)) }
+                    , value_(value)
+                    , matcher_(matcher)
+                {}
+
+            private:
+                static void
+                Print(const void *self, std::ostream &out)
+                {
+                    // The stream operator passes the address of the base.
+                    const auto &expression
+                        = *static_cast<const MatcherExpression *>(
+                            static_cast<const ITransientExpression *>(self));
+                    out << ::Catch::Detail::stringify(expression.value_) << ' '
+                        << expression.matcher_.toString();
+                }
+
+                Value &value_;
+                const Matcher &matcher_;
+            };
+
+            /// Puts `value`, which may be a temporary, to `matcher`.
+            template<typename Value, typename Matcher>
+            [[nodiscard]] MatcherExpression<std::remove_reference_t<Value>,
+                                            Matcher>
+            Judge(Value &&value, const Matcher &matcher)
+            {
+                return { value, matcher };
+            }
+        } // namespace Detail
+    } // namespace Matchers
+
+    /// A matcher of the message of an exception.
     using StringMatcher = Matchers::MatcherBase<std::string>;
 
-    void handleExceptionMatchExpr( AssertionHandler& handler, StringMatcher const& matcher );
-
-    template<typename ArgT, typename MatcherT>
-    constexpr MatchExpr<ArgT, MatcherT>
-    makeMatchExpr( ArgT&& arg, MatcherT const& matcher ) {
-        return MatchExpr<ArgT, MatcherT>( std::forward<decltype(arg)>( arg ), matcher );
-    }
-
+    /// Puts the message of the exception in flight to `matcher`.
+    void
+    handleExceptionMatchExpr(AssertionHandler &handler,
+                             const StringMatcher &matcher);
 } // namespace Catch
-
-
-///////////////////////////////////////////////////////////////////////////////
-#define INTERNAL_CHECK_THAT( macroName, matcher, resultDisposition, arg ) \
-    do { \
-        Catch::AssertionHandler catchAssertionHandler( macroName##_catch_sr, CATCH_INTERNAL_LINEINFO, CATCH_INTERNAL_STRINGIFY(arg) ", " CATCH_INTERNAL_STRINGIFY(matcher), resultDisposition ); \
-        INTERNAL_CATCH_TRY { \
-            catchAssertionHandler.handleExpr( Catch::makeMatchExpr( arg, matcher ) ); \
-        } INTERNAL_CATCH_CATCH( catchAssertionHandler ) \
-        catchAssertionHandler.complete(); \
-    } while( false )
-
-
-///////////////////////////////////////////////////////////////////////////////
-#define INTERNAL_CATCH_THROWS_MATCHES( macroName, exceptionType, resultDisposition, matcher, ... ) \
-    do { \
-        Catch::AssertionHandler catchAssertionHandler( macroName##_catch_sr, CATCH_INTERNAL_LINEINFO, CATCH_INTERNAL_STRINGIFY(__VA_ARGS__) ", " CATCH_INTERNAL_STRINGIFY(exceptionType) ", " CATCH_INTERNAL_STRINGIFY(matcher), resultDisposition ); \
-        if( catchAssertionHandler.allowThrows() ) \
-            try { \
-                CATCH_INTERNAL_START_WARNINGS_SUPPRESSION \
-                CATCH_INTERNAL_SUPPRESS_USELESS_CAST_WARNINGS \
-                static_cast<void>(__VA_ARGS__ ); \
-                CATCH_INTERNAL_STOP_WARNINGS_SUPPRESSION \
-                catchAssertionHandler.handleUnexpectedExceptionNotThrown(); \
-            } \
-            catch( exceptionType const& ex ) { \
-                catchAssertionHandler.handleExpr( Catch::makeMatchExpr( ex, matcher ) ); \
-            } \
-            catch( ... ) { \
-                catchAssertionHandler.handleUnexpectedInflightException(); \
-            } \
-        else \
-            catchAssertionHandler.handleThrowingCallSkipped(); \
-        catchAssertionHandler.complete(); \
-    } while( false )
-
-

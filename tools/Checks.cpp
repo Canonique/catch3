@@ -87,6 +87,14 @@ namespace Progmasoft::Catch3::Tools
                         headers.insert(file.substr(4));
                     }
                 }
+                for (const auto &entry : RewrittenFiles(repository, found))
+                {
+                    if (EndsWith(entry.Path, ".hpp")
+                        && StartsWith(entry.Path, "src/"))
+                    {
+                        headers.insert(entry.Path.substr(4));
+                    }
+                }
             }
 
             void
@@ -232,6 +240,15 @@ namespace Progmasoft::Catch3::Tools
     CheckLicenses(const fs::path &root, Problems &problems)
     {
         const auto upstream = UpstreamFiles(root, problems);
+        for (const auto &entry : RewrittenFiles(root, problems))
+        {
+            if (upstream.count(entry.Path) != 0)
+            {
+                problems.push_back(entry.Path
+                                   + " is listed in both upstreamFiles.txt "
+                                     "and rewrittenFiles.txt");
+            }
+        }
         for (const char *directory : { "src/Progmasoft",
                                        "src/Canonique",
                                        "tests",

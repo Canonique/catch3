@@ -45,10 +45,22 @@ namespace Progmasoft::Catch3::Tools
     [[nodiscard]] bool
     EndsWith(std::string_view text, std::string_view suffix);
 
+    /// A Catch3 file rewritten from scratch from a Catch2 v3.16.1 file.
+    struct RewrittenFile final
+    {
+        std::string Path;
+        std::string UpstreamPath;
+    };
+
     /// The files of src/Progmasoft that come from Catch2 and keep its
     /// license, relative to the repository, from tools/upstreamFiles.txt.
     [[nodiscard]] std::set<std::string>
     UpstreamFiles(const std::filesystem::path &root, Problems &problems);
+
+    /// Engine files rewritten as Catch3's own LGPL-3.0-or-later code, from
+    /// tools/rewrittenFiles.txt.
+    [[nodiscard]] std::vector<RewrittenFile>
+    RewrittenFiles(const std::filesystem::path &root, Problems &problems);
 
     /// The files with one of `extensions` below `directory`, sorted, as paths
     /// relative to `root` with forward slashes.

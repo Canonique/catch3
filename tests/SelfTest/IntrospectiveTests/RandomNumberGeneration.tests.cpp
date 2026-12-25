@@ -17,6 +17,7 @@
 #include <Progmasoft/Catch3/Generators/Generators.hpp>
 #include <Progmasoft/Catch3/Matchers/RangeEquals.hpp>
 
+#include <array>
 #include <random>
 
 TEST_CASE("Our PCG implementation provides expected results for known seeds", "[rng]") {

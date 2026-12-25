@@ -81,6 +81,7 @@ target("ProgmasoftPropertyTests")
         "tests/Progmasoft/Death.tests.cpp",
         "tests/Progmasoft/Stateful.tests.cpp",
         "tests/Progmasoft/Strategy.tests.cpp",
+        "tests/Progmasoft/Matchers.tests.cpp",
         "src/Progmasoft/Catch3/Internal/Main.cpp"
     )
     add_includedirs("src", generated_include)

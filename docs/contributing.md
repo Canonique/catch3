@@ -73,6 +73,7 @@ The tools in `tools/` are C++17 and run through Bazel, with arguments after
 | `//tools:version` | prints the version; `-- <version>` (`MAJOR.MINOR.PATCH`) or `-- --next` (the next patch release) moves every place that states it, and the distribution |
 | `//tools:release_notes` | prints a section of the release notes, of `-- <version>` or the current one |
 | `//tools:repo_info` | reports the checkout and the tools on `PATH`; `-- --json` writes it as JSON |
+| `//tools:rewrite_check` | measures how much of the files in `tools/rewrittenFiles.txt` is still the code of Catch2 3.16.1, whatever its formatting and names, and fails above a limit |
 
 
 ## Two parts, two sets of rules

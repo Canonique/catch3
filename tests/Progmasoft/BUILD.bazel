@@ -29,6 +29,7 @@ cc_test(
         "Death.tests.cpp",
         "Stateful.tests.cpp",
         "Strategy.tests.cpp",
+        "Matchers.tests.cpp",
         "//tests/Canonique:tests",
     ],
     copts = select({

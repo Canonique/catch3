@@ -178,6 +178,7 @@ add_executable(ProgmasoftSelfTest
   Progmasoft/Death.tests.cpp
   Progmasoft/Stateful.tests.cpp
   Progmasoft/Strategy.tests.cpp
+  Progmasoft/Matchers.tests.cpp
 )
 target_link_libraries(ProgmasoftSelfTest PRIVATE Catch3WithMain)
 target_compile_features(ProgmasoftSelfTest PRIVATE cxx_std_17)

@@ -190,41 +190,6 @@ namespace Canonique::Catch3
         {
         };
 
-        template<typename T>
-        struct IsComposedMatcher: std::false_type
-        {
-        };
-        template<typename T>
-        struct IsComposedMatcher<Catch::Matchers::Detail::MatchAllOf<T>>
-            : std::true_type
-        {
-        };
-        template<typename T>
-        struct IsComposedMatcher<Catch::Matchers::Detail::MatchAnyOf<T>>
-            : std::true_type
-        {
-        };
-        template<typename T>
-        struct IsComposedMatcher<Catch::Matchers::Detail::MatchNotOf<T>>
-            : std::true_type
-        {
-        };
-        template<typename... Ts>
-        struct IsComposedMatcher<
-            Catch::Matchers::Detail::MatchAllOfGeneric<Ts...>>: std::true_type
-        {
-        };
-        template<typename... Ts>
-        struct IsComposedMatcher<
-            Catch::Matchers::Detail::MatchAnyOfGeneric<Ts...>>: std::true_type
-        {
-        };
-        template<typename T>
-        struct IsComposedMatcher<Catch::Matchers::Detail::MatchNotOfGeneric<T>>
-            : std::true_type
-        {
-        };
-
         /// Catch's vector matchers refer to what they compare with.
         template<typename T>
         struct HoldsReference: std::false_type
@@ -430,10 +395,11 @@ namespace Canonique::Catch3
                                    Catch::Matchers::MatcherUntypedBase,
                                    Stored>)
             {
-                static_assert(!IsComposedMatcher<Stored>::value,
-                              "A composed matcher refers to temporaries that "
-                              "are gone when the mock is called; use AllOf, "
-                              "AnyOf, Not or Where.");
+                static_assert(
+                    !Catch::Matchers::Detail::kBorrowsOperands<Stored>,
+                    "This matcher refers to what it is made of, which can "
+                    "be gone when the mock is called; use AllOf, AnyOf, "
+                    "Not or Where, or give it temporaries.");
                 static_assert(!HoldsReference<Stored>::value,
                               "A vector matcher refers to its vector, which "
                               "can be gone when the mock is called; use "

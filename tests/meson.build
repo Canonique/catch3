@@ -96,6 +96,7 @@ progmasoft_property_tests = executable(
     'Progmasoft/Death.tests.cpp',
     'Progmasoft/Stateful.tests.cpp',
     'Progmasoft/Strategy.tests.cpp',
+    'Progmasoft/Matchers.tests.cpp',
   ],
   include_directories: '../src',
   dependencies: [catch3_with_main_dep],
