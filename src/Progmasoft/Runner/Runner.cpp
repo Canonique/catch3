@@ -876,12 +876,12 @@ namespace Progmasoft::Catch3
                 auto loaded
                     = Canonique::Catch3::Runner::LoadCoverageImpactMap(
                         options.coverageMap);
-                if (!loaded)
+                if (!loaded.Succeeded())
                 {
-                    PrintError(loaded.GetError().Message());
+                    PrintError(loaded.error);
                     return Catch::UnspecifiedErrorExitCode;
                 }
-                coverageMap = std::move(*loaded);
+                coverageMap = std::move(loaded.map);
             }
 
             std::vector<std::string> unmatched;

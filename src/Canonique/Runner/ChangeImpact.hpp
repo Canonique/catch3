@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #pragma once
 
-#include <Progmasoft/Runner/Expected.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -109,6 +108,19 @@ namespace Canonique::Catch3::Runner
         std::size_t prioritizedByImpact = 0;
     };
 
+    /// Result of loading a version 1 per-test coverage map from disk.
+    struct CoverageMapLoadResult final
+    {
+        CoverageImpactMap map;
+        std::string error;
+
+        [[nodiscard]] bool
+        Succeeded() const noexcept
+        {
+            return error.empty();
+        }
+    };
+
     /// Parses unified diff output (`git diff --unified=0 --no-renames`) into
     /// per-file changed line ranges resolved against `repoRoot`.
     [[nodiscard]] std::vector<ChangedFileLines>
@@ -117,7 +129,7 @@ namespace Canonique::Catch3::Runner
 
     /// Loads a version 1 per-test coverage map from either a `coverage.json`
     /// file or a `--coverage=DIR` directory containing `coverage.json`.
-    [[nodiscard]] Progmasoft::Catch3::Runner::Expected<CoverageImpactMap>
+    [[nodiscard]] CoverageMapLoadResult
     LoadCoverageImpactMap(const std::filesystem::path &path);
 
     /// Evaluates how strongly `changedFiles` impact the test described by

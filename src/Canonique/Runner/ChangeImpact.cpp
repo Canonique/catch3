@@ -17,12 +17,25 @@ namespace Canonique::Catch3::Runner
     namespace
     {
         using Detail::PathText;
-        using Progmasoft::Catch3::Runner::Error;
-        using Progmasoft::Catch3::Runner::Expected;
         using Progmasoft::Catch3::Runner::JsonValue;
         using Progmasoft::Catch3::Runner::ParseJson;
         using Progmasoft::Catch3::Runner::ReadFile;
         using Progmasoft::Catch3::Runner::SameSourceFile;
+
+        CoverageMapLoadResult
+        LoadFailure(std::string message)
+        {
+            CoverageMapLoadResult result;
+            result.error = std::move(message);
+            return result;
+        }
+
+        CoverageMapLoadResult
+        LoadFailure(const std::filesystem::path &file,
+                    const std::string &message)
+        {
+            return LoadFailure(PathText(file) + ": " + message);
+        }
 
         /// Maximum lines expanded from a single diff hunk before falling back
         /// to whole-file impact to avoid excessive memory on pathological
@@ -571,13 +584,13 @@ namespace Canonique::Catch3::Runner
         return results;
     }
 
-    Expected<CoverageImpactMap>
+    CoverageMapLoadResult
     LoadCoverageImpactMap(const std::filesystem::path &path)
     {
         if (path.empty())
         {
-            return Error{ "--coverage-map needs a coverage.json file or "
-                          "directory" };
+            return LoadFailure(
+                "--coverage-map needs a coverage.json file or directory");
         }
         std::filesystem::path file = path;
         std::error_code error;
@@ -588,45 +601,44 @@ namespace Canonique::Catch3::Runner
         auto text = ReadFile(file);
         if (!text)
         {
-            return text.GetError();
+            return LoadFailure(text.GetError().Message());
         }
         auto parsed = ParseJson(*text);
         if (!parsed)
         {
-            return parsed.GetError().Context(PathText(file));
+            return LoadFailure(file, parsed.GetError().Message());
         }
         if (!parsed->IsObject())
         {
-            return Error{ "coverage map is not a JSON object" }.Context(
-                PathText(file));
+            return LoadFailure(file, "coverage map is not a JSON object");
         }
         const auto version = ReadWholeNumber((*parsed)["version"]);
         if (!version || *version != kCoverageMapVersion)
         {
-            return Error{ "coverage map must have \"version\": 1" }.Context(
-                PathText(file));
+            return LoadFailure(file, "coverage map must have \"version\": 1");
         }
         const JsonValue &tests = (*parsed)["tests"];
         if (!tests.IsArray())
         {
-            return Error{ "coverage map is missing a \"tests\" array" }.Context(
-                PathText(file));
+            return LoadFailure(file,
+                               "coverage map is missing a \"tests\" array");
         }
 
-        CoverageImpactMap map;
+        CoverageMapLoadResult result;
         for (const auto &testJson : tests.Items())
         {
             if (!testJson.IsObject())
             {
-                return Error{ "every entry in \"tests\" must be an object" }
-                    .Context(PathText(file));
+                return LoadFailure(
+                    file,
+                    "every entry in \"tests\" must be an object");
             }
             const JsonValue &nameValue = testJson["name"];
             if (!nameValue.IsString() || nameValue.AsString().empty())
             {
-                return Error{ "a test entry in the coverage map is missing "
-                              "its \"name\"" }
-                    .Context(PathText(file));
+                return LoadFailure(file,
+                                   "a test entry in the coverage map is "
+                                   "missing its \"name\"");
             }
             TestCoverageEntry entry;
             entry.name = nameValue.AsString();
@@ -635,17 +647,18 @@ namespace Canonique::Catch3::Runner
             {
                 if (!filesJson.IsArray())
                 {
-                    return Error{ "\"files\" of test '" + entry.name
-                                  + "' must be an array" }
-                        .Context(PathText(file));
+                    return LoadFailure(file,
+                                       "\"files\" of test '" + entry.name
+                                           + "' must be an array");
                 }
                 for (const auto &fileJson : filesJson.Items())
                 {
                     if (!fileJson.IsObject())
                     {
-                        return Error{ "every file entry of test '" + entry.name
-                                      + "' must be an object" }
-                            .Context(PathText(file));
+                        return LoadFailure(file,
+                                           "every file entry of test '"
+                                               + entry.name
+                                               + "' must be an object");
                     }
                     const JsonValue &filePath = fileJson["file"];
                     if (!filePath.IsString() || filePath.AsString().empty())
@@ -659,9 +672,10 @@ namespace Canonique::Catch3::Runner
                     {
                         if (!linesJson.IsArray())
                         {
-                            return Error{ "\"lines\" in '" + filePath.AsString()
-                                          + "' must be an array" }
-                                .Context(PathText(file));
+                            return LoadFailure(file,
+                                               "\"lines\" in '"
+                                                   + filePath.AsString()
+                                                   + "' must be an array");
                         }
                         covered.lines.reserve(linesJson.Items().size());
                         for (const auto &lineJson : linesJson.Items())
@@ -669,10 +683,10 @@ namespace Canonique::Catch3::Runner
                             const auto number = ReadWholeNumber(lineJson);
                             if (!number || *number == 0)
                             {
-                                return Error{ "line numbers in '"
-                                              + filePath.AsString()
-                                              + "' must be positive integers" }
-                                    .Context(PathText(file));
+                                return LoadFailure(
+                                    file,
+                                    "line numbers in '" + filePath.AsString()
+                                        + "' must be positive integers");
                             }
                             covered.lines.push_back(
                                 static_cast<std::size_t>(*number));
@@ -681,9 +695,9 @@ namespace Canonique::Catch3::Runner
                     entry.files.push_back(std::move(covered));
                 }
             }
-            map.AddTest(std::move(entry));
+            result.map.AddTest(std::move(entry));
         }
-        return map;
+        return result;
     }
 
     ImpactMatch

@@ -261,36 +261,36 @@ TEST_CASE("CoverageImpactMap loads coverage.json from file or directory and "
         })"));
 
     auto fromFile = ChangeImpact::LoadCoverageImpactMap(covFile);
-    REQUIRE(fromFile);
-    REQUIRE(fromFile->Tests().size() == 2);
-    const auto *adds = fromFile->FindTest("Adds one");
+    REQUIRE(fromFile.Succeeded());
+    REQUIRE(fromFile.map.Tests().size() == 2);
+    const auto *adds = fromFile.map.FindTest("Adds one");
     REQUIRE(adds != nullptr);
     REQUIRE(adds->files.size() == 1);
     CHECK(adds->files.front().lines == std::vector<std::size_t>{ 12, 15 });
 
     auto fromDirectory = ChangeImpact::LoadCoverageImpactMap(covDir);
-    REQUIRE(fromDirectory);
-    CHECK(fromDirectory->FindTest("Subtracts one") != nullptr);
+    REQUIRE(fromDirectory.Succeeded());
+    CHECK(fromDirectory.map.FindTest("Subtracts one") != nullptr);
 
     SECTION("malformed inputs produce errors")
     {
-        CHECK_FALSE(ChangeImpact::LoadCoverageImpactMap(""));
-        CHECK_FALSE(ChangeImpact::LoadCoverageImpactMap(
-            workspace.Path("missing.json")));
+        CHECK_FALSE(ChangeImpact::LoadCoverageImpactMap("").Succeeded());
+        CHECK_FALSE(
+            ChangeImpact::LoadCoverageImpactMap(workspace.Path("missing.json"))
+                .Succeeded());
 
         const auto badVersion
             = workspace.WriteFile("bad-version.json",
                                   R"({"version": 2, "tests": []})");
         const auto versionResult
             = ChangeImpact::LoadCoverageImpactMap(badVersion);
-        REQUIRE_FALSE(versionResult);
-        CHECK_THAT(versionResult.GetError().Message(),
-                   ContainsSubstring("\"version\": 1"));
+        REQUIRE_FALSE(versionResult.Succeeded());
+        CHECK_THAT(versionResult.error, ContainsSubstring("\"version\": 1"));
 
         const auto badLine = workspace.WriteFile(
             "bad-line.json",
             R"({"version": 1, "tests": [{"name": "t", "files": [{"file": "a.cpp", "lines": [0]}]}]})");
-        CHECK_FALSE(ChangeImpact::LoadCoverageImpactMap(badLine));
+        CHECK_FALSE(ChangeImpact::LoadCoverageImpactMap(badLine).Succeeded());
     }
 }
 
@@ -646,9 +646,9 @@ TEST_CASE("Change-impact selection works end-to-end with a real per-test "
         SKIP("coverage tools are not on PATH");
     }
 
-    auto map = ChangeImpact::LoadCoverageImpactMap(covDir);
-    REQUIRE(map);
-    const auto *adds = map->FindTest("Adds one");
+    auto loaded = ChangeImpact::LoadCoverageImpactMap(covDir);
+    REQUIRE(loaded.Succeeded());
+    const auto *adds = loaded.map.FindTest("Adds one");
     REQUIRE(adds != nullptr);
     std::filesystem::path fixtureSource;
     for (const auto &file : adds->files)
@@ -679,7 +679,7 @@ TEST_CASE("Change-impact selection works end-to-end with a real per-test "
     inputs.catalog = &catalog;
     inputs.matched = AllIndices(catalog);
     inputs.changes = &changes;
-    inputs.coverageMap = &*map;
+    inputs.coverageMap = &loaded.map;
 
     Runner::Options selectedOptions;
     selectedOptions.selection = Runner::Selection::kChanged;
