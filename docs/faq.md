@@ -14,8 +14,8 @@
 [How do I run global setup/teardown only if tests will be run?](#how-do-i-run-global-setupteardown-only-if-tests-will-be-run)<br>
 [How do I clean up global state between running different tests?](#how-do-i-clean-up-global-state-between-running-different-tests)<br>
 [Why cannot I derive from the built-in reporters?](#why-cannot-i-derive-from-the-built-in-reporters)<br>
-[What is Catch2's ABI stability policy?](#what-is-catch2s-abi-stability-policy)<br>
-[What is Catch2's API stability policy?](#what-is-catch2s-api-stability-policy)<br>
+[What is Catch3's ABI stability policy?](#what-is-catch3s-abi-stability-policy)<br>
+[What is Catch3's API stability policy?](#what-is-catch3s-api-stability-policy)<br>
 [Does Catch2 support running tests in parallel?](#does-catch2-support-running-tests-in-parallel)<br>
 [Can I compile Catch2 into a dynamic library?](#can-i-compile-catch2-into-a-dynamic-library)<br>
 [What repeatability guarantees does Catch2 provide?](#what-repeatability-guarantees-does-catch2-provide)<br>
@@ -43,7 +43,8 @@ forbidding users from using them as a base class, we can refactor them
 as needed later.
 
 
-## What is Catch2's ABI stability policy?
+<a id="what-is-catch2s-abi-stability-policy"></a>
+## What is Catch3's ABI stability policy?
 
 Catch3 provides no ABI stability guarantee. Its C++ interfaces should be
 compiled with a consistent compiler and build configuration.
@@ -52,11 +53,13 @@ Catch3 is not designed to be distributed as a dynamic library, and you
 should really be able to compile everything with the same compiler binary.
 
 
-## What is Catch2's API stability policy?
+<a id="what-is-catch2s-api-stability-policy"></a>
+## What is Catch3's API stability policy?
 
 Catch3 began as a fork of Catch2 3.16.1; it keeps the test macros and the
-`Catch::` names, but does not guarantee compatibility with Catch2.
-[The release notes](release-notes.md#top) list every difference. Verify the
+`Catch::` names, but does not guarantee compatibility with Catch2. Before
+`1.0.0`, Catch3's own APIs may also change between minor releases;
+[the release notes](release-notes.md#top) list every difference. Verify the
 API against the Catch3 version you build.
 
 

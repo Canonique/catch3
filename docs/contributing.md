@@ -86,12 +86,13 @@ inherited from Catch2 stay under the Boost Software License 1.0, keep the
 new Catch3 files are under `LGPL-3.0-or-later`. Code that includes Catch3's
 headers needs C++17 or later.
 
-`src/Progmasoft` holds what Progmasoft adds: the runner, the results model,
-property testing, snapshots, approvals and test environment helpers. It is
-licensed `LGPL-3.0-or-later`, follows the
+Catch3-authored files under `src/Progmasoft` and `src/Canonique` (all files
+outside the inherited BSL-1.0 files in `tools/upstreamFiles.txt`) hold the
+runner, the results model, property testing, snapshots, approvals, and test
+environment helpers. They are licensed `LGPL-3.0-or-later`, follow the
 [Canonique CoreCXX](https://github.com/Canonique/coding-standards) coding
-standards, is C++17, reports recoverable errors with `Expected` rather than
-exceptions, and is formatted with the `.clang-format` beside it.
+standards, use C++17, report recoverable errors with `Expected` rather than
+exceptions, and are formatted with the `.clang-format` beside them.
 
 `//tools:check` checks that every source file carries the header of its part.
 
