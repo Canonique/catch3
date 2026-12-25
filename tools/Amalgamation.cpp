@@ -23,7 +23,7 @@ namespace Progmasoft::Catch3::Tools
 //   (See accompanying file LICENSE.txt or copy at
 //        https://www.boost.org/LICENSE_1_0.txt)
 
-// SPDX-License-Identifier: BSL-1.0
+// SPDX-License-Identifier: BSL-1.0 AND LGPL-3.0-or-later
 
 )";
 
@@ -32,9 +32,9 @@ namespace Progmasoft::Catch3::Tools
 //  This file is an amalgamation of multiple different files.
 //  You probably shouldn't edit it directly.
 //
-//  The parts that come from src/Progmasoft, the Catch3 runner, and
-//  from src/Canonique keep their own copyright and license lines
-//  (LGPL-3.0-or-later). The runner needs C++17.
+//  The parts that come from Catch2 are under the Boost Software License,
+//  as said above. Catch3's own parts begin with their own copyright and
+//  license lines (LGPL-3.0-or-later), and a line says where Catch2's go on.
 //  ----------------------------------------------------------
 )";
 
@@ -121,8 +121,8 @@ namespace Progmasoft::Catch3::Tools
                 return {};
             }
             line.remove_prefix(first);
-            const auto end = line.find_first_not_of(
-                "abcdefghijklmnopqrstuvwxyz");
+            const auto end
+                = line.find_first_not_of("abcdefghijklmnopqrstuvwxyz");
             return line.substr(0, end);
         }
 
@@ -215,6 +215,7 @@ namespace Progmasoft::Catch3::Tools
             {
                 std::string out = FileHeader();
                 includes = IncludeFilter{};
+                lastIsCatch2 = true;
                 out += "#ifndef CATCH_AMALGAMATED_HPP_INCLUDED\n";
                 out += "#define CATCH_AMALGAMATED_HPP_INCLUDED\n";
                 Concatenate(out, source / "Progmasoft/Catch3/All.hpp", true);
@@ -234,6 +235,7 @@ namespace Progmasoft::Catch3::Tools
             {
                 std::string out = FileHeader();
                 includes = IncludeFilter{};
+                lastIsCatch2 = true;
                 out += "\n#include \"catch_amalgamated.hpp\"\n";
                 Concatenate(
                     out,
@@ -398,8 +400,8 @@ namespace Progmasoft::Catch3::Tools
                 if (upstream.count("src/" + include->Name) != 0
                     || rewritten.count("src/" + include->Name) != 0
                     || include->Name == kUserConfig
-                    || include->Name == kComparisons
-                    || include->Name == kMock || include->Name == kMockMatchers
+                    || include->Name == kComparisons || include->Name == kMock
+                    || include->Name == kMockMatchers
                     || include->Name == kMockActions)
                 {
                     return include->Name;
@@ -418,6 +420,26 @@ namespace Progmasoft::Catch3::Tools
                 }
             }
 
+            /// Says whose code follows when that changes. Files of Catch3
+            /// begin with lines that say it themselves.
+            void
+            MarkOwner(std::string &out, const std::string &line, bool isCatch2)
+            {
+                if (isCatch2 == lastIsCatch2 || Trimmed(line).empty())
+                {
+                    return;
+                }
+                lastIsCatch2 = isCatch2;
+                if (isCatch2)
+                {
+                    out += "// From Catch2: BSL-1.0, as said at the top.\n";
+                }
+                else if (!StartsWith(line, "// Copyright"))
+                {
+                    out += "// Catch3's own again: LGPL-3.0-or-later.\n";
+                }
+            }
+
             /// Copies a file, leaving out copyright lines; with
             /// `expandHeaders`, engine headers are put in place of their
             /// includes, once each.
@@ -427,6 +449,8 @@ namespace Progmasoft::Catch3::Tools
                         bool expandHeaders)
             {
                 const auto text = ReadOrReport(file, problems);
+                const bool isCatch2 = text.find("Copyright Catch2 Authors")
+                                      != std::string::npos;
                 for (const auto &line : SplitLines(text))
                 {
                     if (IsPragmaOnce(line)
@@ -444,6 +468,7 @@ namespace Progmasoft::Catch3::Tools
                         // the .cpp file.
                         if (expandHeaders || !ParseRunnerInclude(line))
                         {
+                            MarkOwner(out, line, isCatch2);
                             Emit(out, line);
                         }
                         continue;
@@ -490,6 +515,7 @@ namespace Progmasoft::Catch3::Tools
                     const auto include = ParseRunnerInclude(line);
                     if (!include)
                     {
+                        MarkOwner(out, line, false);
                         Emit(out, line);
                         continue;
                     }
@@ -545,6 +571,8 @@ namespace Progmasoft::Catch3::Tools
             /// The include filter of the output being made.
             IncludeFilter includes;
             bool thirdPartyIncluded = false;
+            // Whose code the output ends with; the top of a file is Catch2's.
+            bool lastIsCatch2 = true;
         };
 
         [[nodiscard]] std::array<std::pair<const char *, const std::string *>,

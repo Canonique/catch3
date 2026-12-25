@@ -6,9 +6,11 @@
 #include <cctype>
 #include <cstdio>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <unordered_set>
 #include <vector>
 
 #include "tools/RewriteCheck.hpp"
@@ -19,11 +21,138 @@ namespace Progmasoft::Catch3::Tools
     {
         namespace fs = std::filesystem;
 
-        struct NormalizedLine final
+        // A sequence shorter than these says nothing: half of C++ is made of
+        // the same few.
+        constexpr std::size_t kShareLength = 8;
+        constexpr std::size_t kShapeLength = 15;
+
+        // A file with fewer tokens has no room for a design of its own.
+        constexpr std::size_t kSmallestFile = 40;
+
+        [[nodiscard]] bool
+        IsNameCharacter(char ch)
         {
-            std::size_t LineNumber = 0;
-            std::string Text;
-        };
+            return std::isalnum(static_cast<unsigned char>(ch)) != 0
+                   || ch == '_';
+        }
+
+        /// The end of the string or character literal that begins at `start`.
+        [[nodiscard]] std::size_t
+        EndOfLiteral(std::string_view text, std::size_t start)
+        {
+            for (std::size_t at = start + 1; at < text.size(); ++at)
+            {
+                if (text[at] == '\\')
+                {
+                    ++at;
+                }
+                else if (text[at] == text[start] || text[at] == '\n')
+                {
+                    return at + 1;
+                }
+            }
+            return text.size();
+        }
+
+        [[nodiscard]] bool
+        IsKeyword(const std::string &token)
+        {
+            static const std::unordered_set<std::string> kKeywords{
+                "auto",      "bool",     "break",         "case",
+                "catch",     "char",     "class",         "const",
+                "constexpr", "continue", "decltype",      "default",
+                "delete",    "do",       "double",        "else",
+                "enum",      "explicit", "false",         "final",
+                "float",     "for",      "friend",        "if",
+                "inline",    "int",      "long",          "mutable",
+                "namespace", "new",      "noexcept",      "nullptr",
+                "operator",  "override", "private",       "protected",
+                "public",    "return",   "short",         "sizeof",
+                "static",    "struct",   "static_assert", "static_cast",
+                "switch",    "template", "this",          "throw",
+                "true",      "try",      "typedef",       "typename",
+                "unsigned",  "using",    "virtual",       "void",
+                "while",
+            };
+            return kKeywords.count(token) != 0;
+        }
+
+        /// The tokens with every name but the keywords replaced by one.
+        [[nodiscard]] std::vector<std::string>
+        ShapeOf(std::vector<std::string> tokens)
+        {
+            for (auto &token : tokens)
+            {
+                const bool isName
+                    = IsNameCharacter(token.front())
+                      && std::isdigit(static_cast<unsigned char>(token.front()))
+                             == 0;
+                if (isName && !IsKeyword(token))
+                {
+                    token = "name";
+                }
+            }
+            return tokens;
+        }
+
+        [[nodiscard]] std::string
+        SequenceAt(const std::vector<std::string> &tokens,
+                   std::size_t start,
+                   std::size_t length)
+        {
+            std::string sequence;
+            for (std::size_t i = start; i < start + length; ++i)
+            {
+                sequence += tokens[i];
+                sequence.push_back('\n');
+            }
+            return sequence;
+        }
+
+        /// Percent of `tokens` that lie in a sequence of `length` tokens that
+        /// one of `others` has as well.
+        [[nodiscard]] std::size_t
+        PercentShared(const std::vector<std::string> &tokens,
+                      const std::vector<std::vector<std::string>> &others,
+                      std::size_t length)
+        {
+            std::unordered_set<std::string> known;
+            for (const auto &other : others)
+            {
+                for (std::size_t i = 0; i + length <= other.size(); ++i)
+                {
+                    known.insert(SequenceAt(other, i, length));
+                }
+            }
+            std::size_t shared = 0;
+            std::size_t counted = 0;
+            for (std::size_t i = 0; i + length <= tokens.size(); ++i)
+            {
+                if (known.count(SequenceAt(tokens, i, length)) != 0)
+                {
+                    // Sequences overlap; each token counts once.
+                    shared += i + length - std::max(i, counted);
+                    counted = i + length;
+                }
+            }
+            return tokens.empty() ? 0 : shared * 100 / tokens.size();
+        }
+
+        void
+        ReportShare(std::string_view path,
+                    std::size_t percent,
+                    std::size_t limit,
+                    std::string_view what,
+                    Problems &problems)
+        {
+            if (percent > limit)
+            {
+                problems.push_back(
+                    std::string{ path } + ": " + std::to_string(percent)
+                    + " % of its " + std::string{ what }
+                    + " is Catch2's (limit " + std::to_string(limit) + " %)");
+            }
+        }
 
         [[nodiscard]] bool
         IsSafeGitToken(std::string_view token)
@@ -37,63 +166,6 @@ namespace Progmasoft::Catch3::Tools
                 return std::isalnum(uch) != 0 || ch == '.' || ch == '_'
                        || ch == '-' || ch == '/';
             });
-        }
-
-        [[nodiscard]] bool
-        IsStructuralBoilerplate(std::string_view normalized)
-        {
-            if (normalized.empty() || normalized == "#pragma once"
-                || StartsWith(normalized, "#include ")
-                || StartsWith(normalized, "#include<")
-                || StartsWith(normalized, "#include\"")
-                || StartsWith(normalized, "namespace ")
-                || StartsWith(normalized, "} // namespace")
-                || StartsWith(normalized, "} // end namespace"))
-            {
-                return true;
-            }
-            constexpr std::array<std::string_view, 11> kTrivialLines{
-                "{",       "}",          "};",        "public:",
-                "private:", "protected:", "else",      "else {",
-                "} else {", "} else",     "default:",
-            };
-            if (std::find(kTrivialLines.begin(),
-                          kTrivialLines.end(),
-                          normalized)
-                != kTrivialLines.end())
-            {
-                return true;
-            }
-            if (StartsWith(normalized, "//"))
-            {
-                const auto rest = Trimmed(normalized.substr(2));
-                if (rest.empty()
-                    || std::all_of(rest.begin(), rest.end(), [](char ch) {
-                           return ch == '/' || ch == '-' || ch == '='
-                                  || ch == '*';
-                       }))
-                {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        [[nodiscard]] std::vector<NormalizedLine>
-        ExtractNormalizedLines(std::string_view text)
-        {
-            std::vector<NormalizedLine> lines;
-            std::size_t lineNumber = 0;
-            for (const auto &raw : SplitLines(text))
-            {
-                ++lineNumber;
-                std::string normalized = NormalizeRewriteLine(raw);
-                if (!normalized.empty())
-                {
-                    lines.push_back({ lineNumber, std::move(normalized) });
-                }
-            }
-            return lines;
         }
 
         [[nodiscard]] std::optional<std::string>
@@ -134,8 +206,9 @@ namespace Progmasoft::Catch3::Tools
                 std::string raw;
                 std::array<char, 4096> buffer{};
                 std::size_t count = 0;
-                while ((count = std::fread(buffer.data(), 1, buffer.size(), pipe))
-                       != 0)
+                while (
+                    (count = std::fread(buffer.data(), 1, buffer.size(), pipe))
+                    != 0)
                 {
                     raw.append(buffer.data(), count);
                 }
@@ -164,42 +237,60 @@ namespace Progmasoft::Catch3::Tools
         }
     } // namespace
 
-    std::string
-    NormalizeRewriteLine(std::string_view line)
+    std::vector<std::string>
+    RewriteTokens(std::string_view text)
     {
-        const auto trimmed = Trimmed(line);
-        std::string collapsed;
-        collapsed.reserve(trimmed.size());
-        bool inSpace = false;
-        for (const char ch : trimmed)
+        std::vector<std::string> tokens;
+        bool lineIsEmpty = true;
+        std::size_t at = 0;
+        while (at < text.size())
         {
-            if (ch == ' ' || ch == '\t')
+            const char ch = text[at];
+            const auto rest = text.substr(at);
+            std::size_t end = at + 1;
+            if (StartsWith(rest, "//")
+                || (lineIsEmpty
+                    && (StartsWith(rest, "#include")
+                        || StartsWith(rest, "#pragma once"))))
             {
-                if (!inSpace)
+                at = std::min(text.find('\n', at), text.size());
+                continue;
+            }
+            if (StartsWith(rest, "/*"))
+            {
+                const auto close = text.find("*/", at + 2);
+                at = close == std::string_view::npos ? text.size() : close + 2;
+                continue;
+            }
+            if (std::isspace(static_cast<unsigned char>(ch)) != 0)
+            {
+                lineIsEmpty = lineIsEmpty || ch == '\n';
+                ++at;
+                continue;
+            }
+            if (ch == '"' || ch == '\'')
+            {
+                end = EndOfLiteral(text, at);
+            }
+            else if (IsNameCharacter(ch))
+            {
+                while (end < text.size() && IsNameCharacter(text[end]))
                 {
-                    collapsed.push_back(' ');
-                    inSpace = true;
+                    ++end;
                 }
             }
-            else
-            {
-                collapsed.push_back(ch);
-                inSpace = false;
-            }
+            tokens.emplace_back(text.substr(at, end - at));
+            lineIsEmpty = false;
+            at = end;
         }
-        if (IsStructuralBoilerplate(collapsed))
-        {
-            return {};
-        }
-        return collapsed;
+        return tokens;
     }
 
     void
     CheckRewriteSimilarity(std::string_view rewrittenPath,
                            std::string_view rewrittenText,
-                           std::string_view upstreamLabel,
-                           std::string_view upstreamText,
-                           std::size_t maxIdenticalRun,
+                           const std::vector<std::string> &upstreamTexts,
+                           const RewriteLimits &limits,
                            Problems &problems)
     {
         if (rewrittenText.find("Copyright Catch2 Authors")
@@ -210,89 +301,65 @@ namespace Progmasoft::Catch3::Tools
                                + ": rewritten file still mentions Catch2 "
                                  "copyright or BSL-1.0");
         }
-        if (maxIdenticalRun == 0)
+        const auto tokens = RewriteTokens(rewrittenText);
+        if (tokens.size() < kSmallestFile)
         {
             return;
         }
-        const auto rewritten = ExtractNormalizedLines(rewrittenText);
-        const auto upstream = ExtractNormalizedLines(upstreamText);
-        const std::size_t rows = rewritten.size();
-        const std::size_t cols = upstream.size();
-        if (rows < maxIdenticalRun || cols < maxIdenticalRun)
+        std::vector<std::vector<std::string>> upstream;
+        std::vector<std::vector<std::string>> upstreamShapes;
+        for (const auto &text : upstreamTexts)
         {
-            return;
+            upstream.push_back(RewriteTokens(text));
+            upstreamShapes.push_back(ShapeOf(upstream.back()));
         }
-
-        // Dynamic programming over matching normalized lines. Emit only
-        // maximal runs (those that cannot be extended by one more line).
-        std::vector<std::size_t> prev(cols + 1, 0);
-        std::vector<std::size_t> curr(cols + 1, 0);
-        for (std::size_t i = 0; i < rows; ++i)
-        {
-            std::fill(curr.begin(), curr.end(), 0);
-            for (std::size_t j = 0; j < cols; ++j)
-            {
-                if (rewritten[i].Text != upstream[j].Text)
-                {
-                    continue;
-                }
-                const std::size_t run = prev[j] + 1;
-                curr[j + 1] = run;
-                const bool extends
-                    = (i + 1 < rows) && (j + 1 < cols)
-                      && (rewritten[i + 1].Text == upstream[j + 1].Text);
-                if (!extends && run >= maxIdenticalRun)
-                {
-                    const auto startIdx = i + 1 - run;
-                    const auto upStartIdx = j + 1 - run;
-                    problems.push_back(
-                        std::string{ rewrittenPath } + ":"
-                        + std::to_string(rewritten[startIdx].LineNumber) + "-"
-                        + std::to_string(rewritten[i].LineNumber) + " shares "
-                        + std::to_string(run) + " normalized lines with "
-                        + std::string{ upstreamLabel } + ":"
-                        + std::to_string(upstream[upStartIdx].LineNumber) + "-"
-                        + std::to_string(upstream[j].LineNumber) + " (limit "
-                        + std::to_string(maxIdenticalRun - 1) + "): \""
-                        + rewritten[startIdx].Text + "\"");
-                }
-            }
-            prev.swap(curr);
-        }
+        ReportShare(rewrittenPath,
+                    PercentShared(tokens, upstream, kShareLength),
+                    limits.Share,
+                    "code",
+                    problems);
+        ReportShare(
+            rewrittenPath,
+            PercentShared(ShapeOf(tokens), upstreamShapes, kShapeLength),
+            limits.Shape,
+            "structure, whatever the names,",
+            problems);
     }
 
     void
     CheckRewrites(const fs::path &root,
                   std::string_view baseRef,
-                  std::size_t maxIdenticalRun,
+                  const RewriteLimits &limits,
                   Problems &problems)
     {
         const auto entries = RewrittenFiles(root, problems);
+        // Code that moved from one file to another is still Catch2's.
+        std::vector<std::string> upstreamTexts;
+        std::set<std::string> read;
         for (const auto &entry : entries)
         {
-            const auto rewrittenText
-                = ReadOrReport(root / entry.Path, problems);
-            if (rewrittenText.empty())
+            if (!read.insert(entry.UpstreamPath).second)
             {
                 continue;
             }
-            const auto upstreamText
-                = GitShowFile(root, baseRef, entry.UpstreamPath);
-            if (!upstreamText)
+            auto text = GitShowFile(root, baseRef, entry.UpstreamPath);
+            if (!text)
             {
-                problems.push_back(
-                    entry.Path + ": cannot read baseline "
-                    + std::string{ baseRef } + ":" + entry.UpstreamPath
-                    + " from Git (fetch tag " + std::string{ baseRef } + ")");
+                problems.push_back(entry.Path + ": cannot read baseline "
+                                   + std::string{ baseRef } + ":"
+                                   + entry.UpstreamPath
+                                   + " from Git (fetch that commit)");
                 continue;
             }
-            const std::string label
-                = std::string{ baseRef } + ":" + entry.UpstreamPath;
+            upstreamTexts.push_back(std::move(*text));
+        }
+        for (const auto &entry : entries)
+        {
+            const auto text = ReadOrReport(root / entry.Path, problems);
             CheckRewriteSimilarity(entry.Path,
-                                   rewrittenText,
-                                   label,
-                                   *upstreamText,
-                                   maxIdenticalRun,
+                                   text,
+                                   upstreamTexts,
+                                   limits,
                                    problems);
         }
     }

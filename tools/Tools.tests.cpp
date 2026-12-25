@@ -180,86 +180,73 @@ TEST_CASE("Text helpers keep line ends", "[tools]")
     CHECK(Trimmed(" \n").empty());
 }
 
-TEST_CASE("Rewrite normalization strips boilerplate and collapses spaces",
-          "[tools]")
+TEST_CASE("Tokens of a rewrite do not depend on its formatting", "[tools]")
 {
-    CHECK(NormalizeRewriteLine("   \t\n").empty());
-    CHECK(NormalizeRewriteLine("#pragma once\n").empty());
-    CHECK(NormalizeRewriteLine("#include <string>\n").empty());
-    CHECK(NormalizeRewriteLine("  namespace Catch {  \n").empty());
-    CHECK(NormalizeRewriteLine("  } // namespace Matchers\n").empty());
-    CHECK(NormalizeRewriteLine("  public:\n").empty());
-    CHECK(NormalizeRewriteLine("  };\n").empty());
-    CHECK(NormalizeRewriteLine("  int   x   =   1;\t\n") == "int x = 1;");
+    CHECK(RewriteTokens("#pragma once\n#include <string>\n// a\n/* b */\n")
+              .empty());
+    const std::vector<std::string> tokens{ "int", "x",          "=", "f",
+                                           "(",   "\"//\\\"\"", ")", ";" };
+    CHECK(RewriteTokens("int x = f(\"//\\\"\");") == tokens);
+    CHECK(RewriteTokens("int\n  x=f( /* a */ \"//\\\"\" ) ; // b\n") == tokens);
 }
 
-TEST_CASE("Rewrite check rejects long identical runs and Catch2 headers",
-          "[tools]")
+TEST_CASE("A rewrite that is a copy is found in every disguise", "[tools]")
 {
-    const std::string upstream = "// Copyright Catch2 Authors\n"
-                                 "#pragma once\n"
-                                 "#include <string>\n"
-                                 "namespace Catch {\n"
-                                 "int alpha = 1;\n"
-                                 "int beta = 2;\n"
-                                 "int gamma = 3;\n"
-                                 "int delta = 4;\n"
-                                 "int epsilon = 5;\n"
-                                 "int zeta = 6;\n"
-                                 "}\n";
+    const std::vector<std::string> upstream{
+        "// Copyright Catch2 Authors\n"
+        "#include <string>\n"
+        "int count( Range const& range ) {\n"
+        "    int found = 0;\n"
+        "    for ( auto const& item : range ) {\n"
+        "        if ( matches( item ) ) { ++found; }\n"
+        "    }\n"
+        "    return found;\n"
+        "}\n",
+        "bool other() { return true; }\n"
+    };
+    const auto problemsOf = [&upstream](const std::string &text) {
+        Problems problems;
+        CheckRewriteSimilarity("new.hpp", text, upstream, {}, problems);
+        return problems;
+    };
 
-    // Identical logic with different indentation still fails.
-    const std::string copied = "// Copyright (c) 2026 Canonique.\n"
-                               "// SPDX-License-Identifier: LGPL-3.0-or-later\n"
-                               "namespace Catch {\n"
-                               "    int   alpha = 1;\n"
-                               "    int beta = 2;\n"
-                               "    int gamma = 3;\n"
-                               "    int delta = 4;\n"
-                               "    int epsilon = 5;\n"
-                               "    int zeta = 6;\n"
-                               "}\n";
-    Problems problems;
-    CheckRewriteSimilarity("rewritten.hpp",
-                           copied,
-                           "v3.16.1:orig.hpp",
-                           upstream,
-                           6,
-                           problems);
-    REQUIRE(problems.size() == 1);
-    CHECK_THAT(problems.front(), ContainsSubstring("shares 6 normalized lines"));
+    // Other line breaks, and a comment after each line.
+    const auto reformatted = problemsOf("int\ncount(Range const &range)\n{\n"
+                                        "    int found = 0; // a\n"
+                                        "    for (auto const &item : range)\n"
+                                        "    { // b\n"
+                                        "        if (matches(item))\n"
+                                        "        {\n"
+                                        "            ++found; // c\n"
+                                        "        }\n"
+                                        "    }\n"
+                                        "    return found;\n"
+                                        "}\n");
+    REQUIRE(reformatted.size() == 2);
+    CHECK(reformatted.front()
+          == "new.hpp: 100 % of its code is Catch2's (limit 50 %)");
 
-    // Clean rewrite with only boilerplate and short shared declarations passes.
-    const std::string fresh = "// Copyright (c) 2026 Canonique.\n"
-                              "// SPDX-License-Identifier: LGPL-3.0-or-later\n"
-                              "#pragma once\n"
-                              "#include <string>\n"
-                              "namespace Catch {\n"
-                              "int alpha = 1;\n"
-                              "int beta = 2;\n"
-                              "int rewrittenGamma = 30;\n"
-                              "int rewrittenDelta = 40;\n"
-                              "int rewrittenEpsilon = 50;\n"
-                              "int rewrittenZeta = 60;\n"
-                              "}\n";
-    problems.clear();
-    CheckRewriteSimilarity("rewritten.hpp",
-                           fresh,
-                           "v3.16.1:orig.hpp",
-                           upstream,
-                           6,
-                           problems);
-    CHECK(problems.empty());
+    // Other names.
+    const auto renamed
+        = problemsOf("int total(List const& list) { int sum = 0;"
+                     "for (auto const& one : list) { if (fits(one)) { ++sum; }"
+                     "} return sum; }\n");
+    REQUIRE(renamed.size() == 1);
+    CHECK_THAT(renamed.front(), ContainsSubstring("structure"));
 
-    // Leftover Catch2 license or BSL-1.0 marker is rejected even with no run.
-    const std::string leftoverLicense
-        = "// SPDX-License-Identifier: BSL-1.0\nint ok = 1;\n";
-    CheckRewriteSimilarity("rewritten.hpp",
-                           leftoverLicense,
-                           "v3.16.1:orig.hpp",
-                           upstream,
-                           6,
-                           problems);
-    REQUIRE(problems.size() == 1);
-    CHECK_THAT(problems.front(), ContainsSubstring("BSL-1.0"));
+    // The same task done in another way.
+    CHECK(
+        problemsOf("int count(Range const &range)\n"
+                   "{\n"
+                   "    return static_cast<int>(std::count_if(\n"
+                   "        range.begin(), range.end(),\n"
+                   "        [](auto const &item) { return matches(item); }));\n"
+                   "}\n"
+                   "int half(int number) { return number / 2; }\n")
+            .empty());
+
+    const auto leftover
+        = problemsOf("// SPDX-License-Identifier: BSL-1.0\nint ok = 1;\n");
+    REQUIRE(leftover.size() == 1);
+    CHECK_THAT(leftover.front(), ContainsSubstring("BSL-1.0"));
 }

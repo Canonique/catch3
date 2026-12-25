@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Canonique.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// bazelisk run //tools:rewrite_check [-- --base <ref>] [--max-run <n>]
+// bazelisk run //tools:rewrite_check [-- --base <ref>] [--max-share <n>]
+// [--max-shape <n>]
 
 #include <cstddef>
 #include <iostream>
@@ -43,7 +44,8 @@ namespace
     PrintUsage()
     {
         std::cerr << "usage: bazelisk run //tools:rewrite_check [-- --base "
-                     "<ref>] [--max-run <n>]\n";
+                     "<ref>] [--max-share <percent>] [--max-shape "
+                     "<percent>]\n";
     }
 } // namespace
 
@@ -53,7 +55,7 @@ main(int argc, char **argv)
     using namespace Progmasoft::Catch3::Tools;
 
     std::string baseRef{ kDefaultRewriteBaseRef };
-    std::size_t maxRun = kDefaultMaxIdenticalRun;
+    RewriteLimits limits;
     for (int i = 1; i < argc; ++i)
     {
         const std::string_view arg{ argv[i] };
@@ -61,7 +63,7 @@ main(int argc, char **argv)
         {
             baseRef = argv[++i];
         }
-        else if (arg == "--max-run" && i + 1 < argc)
+        else if ((arg == "--max-share" || arg == "--max-shape") && i + 1 < argc)
         {
             const auto parsed = ParsePositiveSize(argv[++i]);
             if (!parsed)
@@ -69,7 +71,7 @@ main(int argc, char **argv)
                 PrintUsage();
                 return 2;
             }
-            maxRun = *parsed;
+            (arg == "--max-share" ? limits.Share : limits.Shape) = *parsed;
         }
         else
         {
@@ -86,6 +88,6 @@ main(int argc, char **argv)
     }
 
     Problems problems;
-    CheckRewrites(*root, baseRef, maxRun, problems);
+    CheckRewrites(*root, baseRef, limits, problems);
     return Finish(problems);
 }
