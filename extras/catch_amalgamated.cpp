@@ -1152,6 +1152,8 @@ namespace Progmasoft::Catch3::Runner
         kImport,
         /// Promote pending `*.received.*` approval files to `*.approved.*`.
         kApprove,
+        /// Mutate target sources, rebuild, and run covering tests.
+        kMutate,
         kHelp,
         kVersion,
         /// Internal: run tests on behalf of a runner, over the protocol.
@@ -1325,6 +1327,14 @@ namespace Progmasoft::Catch3::Runner
         // Approvals.
         std::string approveDirectory;
         bool approveDryRun = false;
+
+        // Mutation testing.
+        std::vector<std::string> mutateTargets;
+        std::string mutateBuildCommand;
+        unsigned mutateLimit = 0;
+        std::chrono::milliseconds mutateTimeout{10000};
+        bool mutateDryRun = false;
+        std::string mutateJsonPath;
 
         // Output.
         Verbosity verbosity = Verbosity::kNormal;
@@ -2581,6 +2591,193 @@ namespace Canonique::Catch3::Runner
     [[nodiscard]] ApprovalPromotionResult
     ApproveReceivedFiles(const std::filesystem::path &rootDirectory,
                          bool dryRun = false);
+} // namespace Canonique::Catch3::Runner
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+
+namespace Canonique::Catch3::Runner
+{
+    /// Category of a source-level mutation operator.
+    enum class MutantKind : std::uint8_t
+    {
+        /// Flipped comparison operator (`==`, `!=`, `<`, `<=`, `>`, `>=`).
+        kComparison,
+        /// Flipped logical operator (`&&`, `||`).
+        kLogical,
+        /// Flipped binary arithmetic operator (`+`, `-`, `*`, `/`).
+        kArithmetic,
+        /// Changed boolean or integer constant (`true`/`false`, `0`/`1`/`N`).
+        kConstant,
+        /// Removed standalone call statement (`foo(...);` -> `(void)0;`).
+        kRemovedCall,
+    };
+
+    /// Outcome of evaluating a single mutant against the test suite.
+    enum class MutantStatus : std::uint8_t
+    {
+        /// Discovered during dry run; not executed.
+        kPending,
+        /// At least one covering test failed after applying the mutant.
+        kKilled,
+        /// All covering tests passed after applying the mutant.
+        kSurvived,
+        /// Test execution exceeded the mutant timeout (counts as detected).
+        kTimedOut,
+        /// Build failed after applying the mutant (excluded from score).
+        kBuildError,
+        /// Mutated line had no covering tests in the coverage map.
+        kNoCoveringTests,
+    };
+
+    /// One candidate source mutation and the tests covering its line.
+    struct MutantCandidate final
+    {
+        std::string id;
+        std::filesystem::path file;
+        /// 1-based line and column of the mutated token/statement.
+        std::size_t line = 0;
+        std::size_t column = 0;
+        /// 0-based byte offset and length in the original source file.
+        std::size_t offset = 0;
+        std::size_t length = 0;
+        MutantKind kind = MutantKind::kComparison;
+        std::string original;
+        std::string replacement;
+        /// Sorted test names covering this mutated line (empty when no
+        /// coverage map was supplied or the line is uncovered).
+        std::vector<std::string> coveringTests;
+    };
+
+    /// Evaluation result for one mutant.
+    struct MutantOutcome final
+    {
+        MutantCandidate mutant;
+        MutantStatus status = MutantStatus::kPending;
+        std::int64_t durationMicroseconds = 0;
+        std::string detail;
+    };
+
+    /// Optional callbacks to override process execution in unit tests or custom
+    /// build integrations.
+    struct MutationCallbacks final
+    {
+        /// Rebuilds the test binary after a mutant is written to disk. Returns
+        /// true on success; on failure, writes diagnostics to `errorOutput`.
+        std::function<bool(std::string &errorOutput)> build;
+        /// Runs the covering tests (or full suite) for `mutant` and returns
+        /// `kKilled`, `kSurvived`, or `kTimedOut`.
+        std::function<MutantStatus(const MutantCandidate &mutant,
+                                   std::string &detail)>
+            runTests;
+    };
+
+    /// Configuration for a mutation testing run.
+    struct MutationOptions final
+    {
+        /// Files or directories containing C/C++ source files to mutate.
+        std::vector<std::filesystem::path> targets;
+        /// Working directory for the build command and test binary.
+        std::filesystem::path workingDirectory;
+        /// Shell command executed to rebuild after each mutation.
+        std::string buildCommand;
+        /// Path to the test binary to execute after each rebuild.
+        std::filesystem::path testBinary;
+        /// Optional per-test coverage map restricting mutations to covered
+        /// lines and running only covering tests per mutant.
+        const CoverageImpactMap *coverageMap = nullptr;
+        /// Optional Git changed-line filter restricting mutations to lines
+        /// touched by the current diff.
+        const std::vector<ChangedFileLines> *changedLines = nullptr;
+        /// Maximum number of viable mutants to evaluate (0 = unlimited).
+        std::size_t limit = 0;
+        /// Per-mutant test timeout (0 disables the timeout).
+        std::chrono::milliseconds timeout{ 10000 };
+        /// List discovered mutants without modifying files or rebuilding.
+        bool dryRun = false;
+        MutationCallbacks callbacks;
+    };
+
+    /// Aggregate results of a mutation testing run.
+    struct MutationReport final
+    {
+        std::vector<MutantOutcome> outcomes;
+        std::vector<std::string> errors;
+        std::size_t killed = 0;
+        std::size_t survived = 0;
+        std::size_t timedOut = 0;
+        std::size_t buildErrors = 0;
+        std::size_t noCoveringTests = 0;
+        bool dryRun = false;
+
+        [[nodiscard]] bool
+        Succeeded() const noexcept
+        {
+            return errors.empty();
+        }
+
+        [[nodiscard]] std::size_t
+        Detected() const noexcept
+        {
+            return killed + timedOut;
+        }
+
+        [[nodiscard]] std::size_t
+        Viable() const noexcept
+        {
+            return killed + timedOut + survived;
+        }
+
+        /// Percentage of viable mutants detected (`[0.0, 100.0]`). Returns
+        /// `100.0` when there are no viable mutants.
+        [[nodiscard]] double
+        MutationScore() const noexcept
+        {
+            const std::size_t viable = Viable();
+            if (viable == 0)
+            {
+                return 100.0;
+            }
+            return (static_cast<double>(Detected()) * 100.0)
+                   / static_cast<double>(viable);
+        }
+    };
+
+    [[nodiscard]] std::string_view
+    MutantKindName(MutantKind kind) noexcept;
+
+    [[nodiscard]] std::string_view
+    MutantStatusName(MutantStatus status) noexcept;
+
+    /// Discovers candidate mutations in `source` (identified by `file`),
+    /// skipping comments, literals, preprocessor directives, and template angle
+    /// brackets. When `coverageMap` is non-null, attaches covering tests to
+    /// each candidate; when `changedLines` is non-null, restricts candidates to
+    /// changed lines.
+    [[nodiscard]] std::vector<MutantCandidate>
+    DiscoverMutantsInSource(const std::filesystem::path &file,
+                            std::string_view source,
+                            const CoverageImpactMap *coverageMap = nullptr,
+                            const std::vector<ChangedFileLines> *changedLines
+                            = nullptr);
+
+    /// Returns a copy of `source` with `mutant` applied at its byte span.
+    [[nodiscard]] std::string
+    ApplyMutantToSource(std::string_view source, const MutantCandidate &mutant);
+
+    /// Runs mutation testing across `options.targets`, always restoring every
+    /// mutated source file to its exact original contents before returning.
+    [[nodiscard]] MutationReport
+    RunMutationTesting(const MutationOptions &options);
+
+    /// Formats a human-readable console summary highlighting surviving mutants
+    /// with their source locations.
+    [[nodiscard]] std::string
+    FormatMutationSummary(const MutationReport &report);
+
+    /// Serializes `report` as version 1 `"format": "catch3-mutation"` JSON.
+    [[nodiscard]] std::string
+    FormatMutationJson(const MutationReport &report);
 } // namespace Canonique::Catch3::Runner
 // Copyright (c) 2026 Progmasoft.
 // SPDX-License-Identifier: LGPL-3.0-or-later
@@ -15450,6 +15647,93 @@ namespace Progmasoft::Catch3::Runner
                      options.approveDryRun = true;
                      return Status::Ok();
                  }},
+                // Mutation testing.
+                {"mutate",
+                 '\0',
+                 Takes::kValue,
+                 "PATH",
+                 "Mutation testing",
+                 "mutate C/C++ source file or directory PATH, rebuild, and "
+                 "run covering tests (repeatable)",
+                 [](Options &options, const std::optional<std::string> &value) {
+                     if (value->empty())
+                     {
+                         return Status{
+                             Error{"--mutate target path cannot be empty"}};
+                     }
+                     options.mode = Mode::kMutate;
+                     options.mutateTargets.push_back(*value);
+                     return Status::Ok();
+                 }},
+                {"mutate-build",
+                 '\0',
+                 Takes::kValue,
+                 "COMMAND",
+                 "Mutation testing",
+                 "build command run after each mutation to rebuild the test "
+                 "binary",
+                 [](Options &options, const std::optional<std::string> &value) {
+                     if (value->empty())
+                     {
+                         return Status{
+                             Error{"--mutate-build command cannot be empty"}};
+                     }
+                     options.mutateBuildCommand = *value;
+                     return Status::Ok();
+                 }},
+                {"mutate-limit",
+                 '\0',
+                 Takes::kValue,
+                 "N",
+                 "Mutation testing",
+                 "maximum number of mutants to evaluate (0 for unlimited)",
+                 [](Options &options, const std::optional<std::string> &value) {
+                     return ReadCount(value, "mutate-limit", options.mutateLimit);
+                 }},
+                {"mutate-timeout",
+                 '\0',
+                 Takes::kValue,
+                 "SECONDS",
+                 "Mutation testing",
+                 "per-mutant test timeout in seconds; 0 for none (default 10)",
+                 [](Options &options, const std::optional<std::string> &value) {
+                     const auto seconds = ParseDecimal(*value);
+                     if (!seconds || *seconds > 1e7)
+                     {
+                         return Status{Error{"--mutate-timeout takes seconds, "
+                                             "such as 10 or 2.5, not '" +
+                                             *value + "'"}};
+                     }
+                     options.mutateTimeout = std::chrono::milliseconds{
+                         std::llround(*seconds * 1000)};
+                     return Status::Ok();
+                 }},
+                {"mutate-dry-run",
+                 '\0',
+                 Takes::kNothing,
+                 "",
+                 "Mutation testing",
+                 "with --mutate, list candidate mutants without editing files "
+                 "or rebuilding",
+                 [](Options &options, const std::optional<std::string> &) {
+                     options.mutateDryRun = true;
+                     return Status::Ok();
+                 }},
+                {"mutate-json",
+                 '\0',
+                 Takes::kValue,
+                 "FILE",
+                 "Mutation testing",
+                 "write a version 1 JSON mutation testing report to FILE",
+                 [](Options &options, const std::optional<std::string> &value) {
+                     if (value->empty())
+                     {
+                         return Status{
+                             Error{"--mutate-json needs a file path"}};
+                     }
+                     options.mutateJsonPath = *value;
+                     return Status::Ok();
+                 }},
                 // Output.
                 {"verbose",
                  'v',
@@ -15825,6 +16109,16 @@ namespace Progmasoft::Catch3::Runner
         {
             return Error{
                 "--approve-dry-run can only be used with --approve" };
+        }
+        if (options.mutateDryRun && options.mode != Mode::kMutate)
+        {
+            return Error{ "--mutate-dry-run can only be used with --mutate" };
+        }
+        if (options.mode == Mode::kMutate && !options.mutateDryRun &&
+            options.mutateBuildCommand.empty())
+        {
+            return Error{ "--mutate needs --mutate-build=COMMAND to rebuild "
+                          "each mutant (or --mutate-dry-run)" };
         }
         return options;
     }
@@ -18249,6 +18543,11 @@ namespace Progmasoft::Catch3::Runner
                 { "json", ValueKind::kPath },
                 { "trace", ValueKind::kPath },
                 { "slowest", ValueKind::kCount },
+                // Mutation testing.
+                { "mutate-build", ValueKind::kWord },
+                { "mutate-limit", ValueKind::kCount },
+                { "mutate-timeout", ValueKind::kNumber },
+                { "mutate-json", ValueKind::kPath },
             };
             return *keys;
         }
@@ -18275,6 +18574,8 @@ namespace Progmasoft::Catch3::Runner
             "help",
             "config",
             "no-config",
+            "mutate",
+            "mutate-dry-run",
             "catch3-worker",
         };
 
@@ -21466,6 +21767,94 @@ namespace Progmasoft::Catch3
         }
 
         int
+        Mutate(const Runner::Options &options,
+               const std::filesystem::path &program)
+        {
+            namespace Mutation = ::Canonique::Catch3::Runner;
+            std::optional<Mutation::CoverageImpactMap> coverageMap;
+            if (!LoadCoverageMapIfRequested(options, coverageMap))
+            {
+                return Catch::UnspecifiedErrorExitCode;
+            }
+            std::optional<Runner::Changes> changes;
+            if (options.selection == Runner::Selection::kChanged)
+            {
+                std::error_code cwdError;
+                std::filesystem::path searchDir
+                    = std::filesystem::current_path(cwdError);
+                if (!options.mutateTargets.empty())
+                {
+                    const std::filesystem::path first{
+                        options.mutateTargets.front()
+                    };
+                    std::error_code statusError;
+                    if (std::filesystem::is_directory(first, statusError)
+                        && !statusError)
+                    {
+                        searchDir = first;
+                    }
+                    else if (first.has_parent_path())
+                    {
+                        searchDir = first.parent_path();
+                    }
+                }
+                auto read = Runner::ReadChanges(searchDir,
+                                                options.changesSince);
+                if (!read)
+                {
+                    PrintError(read.GetError().Message());
+                    return Catch::UnspecifiedErrorExitCode;
+                }
+                changes = std::move(*read);
+            }
+
+            Mutation::MutationOptions mutationOptions;
+            for (const auto &target : options.mutateTargets)
+            {
+                mutationOptions.targets.emplace_back(target);
+            }
+            std::error_code here;
+            mutationOptions.workingDirectory
+                = std::filesystem::current_path(here);
+            mutationOptions.buildCommand = options.mutateBuildCommand;
+            mutationOptions.testBinary = program;
+            mutationOptions.coverageMap
+                = coverageMap ? &*coverageMap : nullptr;
+            mutationOptions.changedLines
+                = changes ? &changes->lineChanges : nullptr;
+            mutationOptions.limit = options.mutateLimit;
+            mutationOptions.timeout = options.mutateTimeout;
+            mutationOptions.dryRun = options.mutateDryRun;
+
+            const auto report = Mutation::RunMutationTesting(mutationOptions);
+            for (const auto &error : report.errors)
+            {
+                PrintError(error);
+            }
+            std::fputs(Mutation::FormatMutationSummary(report).c_str(), stdout);
+            if (!options.mutateJsonPath.empty())
+            {
+                if (auto status = Runner::WriteFileAtomically(
+                        options.mutateJsonPath,
+                        Mutation::FormatMutationJson(report));
+                    !status)
+                {
+                    PrintError(status.GetError().Message());
+                    return Catch::UnspecifiedErrorExitCode;
+                }
+            }
+            if (!report.Succeeded())
+            {
+                return Catch::UnspecifiedErrorExitCode;
+            }
+            if (!report.dryRun && report.survived > 0)
+            {
+                return Catch::TestFailureExitCode;
+            }
+            return 0;
+        }
+
+        int
         Run(const std::vector<std::string> &arguments)
         {
             const std::filesystem::path program = Runner::CurrentExecutable(
@@ -21507,6 +21896,12 @@ namespace Progmasoft::Catch3
             if (options.mode == Runner::Mode::kApprove)
             {
                 return Approve(options);
+            }
+            // Mutation testing mutates target sources, rebuilds, and runs
+            // covering tests via subprocesses.
+            if (options.mode == Runner::Mode::kMutate)
+            {
+                return Mutate(options, program);
             }
             // Always false only without exceptions, where nothing is recorded.
             // cppcheck-suppress knownConditionTrueFalse
@@ -24499,5 +24894,1822 @@ namespace Canonique::Catch3::Runner
                + std::to_string(prioritizedByImpact) + " of "
                + std::to_string(totalTests)
                + " test(s) impacted by Git changes first";
+    }
+} // namespace Canonique::Catch3::Runner
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+namespace Canonique::Catch3::Runner
+{
+    namespace
+    {
+        using Detail::PathText;
+        using Progmasoft::Catch3::Runner::ChildOptions;
+        using Progmasoft::Catch3::Runner::ChildProcess;
+        using Progmasoft::Catch3::Runner::ExitStatus;
+        using Progmasoft::Catch3::Runner::JsonValue;
+        using Progmasoft::Catch3::Runner::PipeReader;
+        using Progmasoft::Catch3::Runner::ReadFile;
+        using Progmasoft::Catch3::Runner::UniqueName;
+        using Progmasoft::Catch3::Runner::WriteFileAtomically;
+
+        constexpr std::size_t kMaxCapturedDetailBytes = 4096;
+
+        bool
+        IsCppSourceExtension(const std::filesystem::path &path)
+        {
+            std::string ext = path.extension().string();
+            std::transform(ext.begin(), ext.end(), ext.begin(), [](char ch) {
+                return static_cast<char>(
+                    std::tolower(static_cast<unsigned char>(ch)));
+            });
+            constexpr std::array<std::string_view, 9> kExtensions = {
+                ".c",  ".cc",  ".cpp", ".cxx", ".h",
+                ".hh", ".hpp", ".hxx", ".inl",
+            };
+            return std::find(kExtensions.begin(), kExtensions.end(), ext)
+                   != kExtensions.end();
+        }
+
+        /// RAII guard guaranteeing a mutated file is restored to its exact
+        /// original bytes on scope exit.
+        class FileRestoreGuard final
+        {
+        public:
+            FileRestoreGuard(std::filesystem::path path,
+                             std::string originalContents)
+                : path_{ std::move(path) }
+                , original_{ std::move(originalContents) }
+            {}
+
+            FileRestoreGuard(const FileRestoreGuard &) = delete;
+            FileRestoreGuard &
+            operator=(const FileRestoreGuard &) = delete;
+
+            ~FileRestoreGuard()
+            {
+                Restore();
+            }
+
+            bool
+            Restore()
+            {
+                if (!dirty_)
+                {
+                    return true;
+                }
+                const auto status = WriteFileAtomically(path_, original_);
+                if (status)
+                {
+                    dirty_ = false;
+                    return true;
+                }
+                return false;
+            }
+
+            void
+            MarkDirty() noexcept
+            {
+                dirty_ = true;
+            }
+
+        private:
+            std::filesystem::path path_;
+            std::string original_;
+            bool dirty_ = false;
+        };
+
+        void
+        DrainPipe(const PipeReader &reader, std::string &output)
+        {
+            char buffer[2048];
+            while (true)
+            {
+                const auto read = reader.Read(buffer, sizeof(buffer));
+                if (read <= 0)
+                {
+                    break;
+                }
+                if (output.size() < kMaxCapturedDetailBytes)
+                {
+                    const auto remaining
+                        = kMaxCapturedDetailBytes - output.size();
+                    output.append(
+                        buffer,
+                        std::min<std::size_t>(static_cast<std::size_t>(read),
+                                              remaining));
+                }
+            }
+        }
+
+        struct ProcessRunResult final
+        {
+            bool started = false;
+            bool timedOut = false;
+            ExitStatus status;
+            std::string combinedOutput;
+            std::string startError;
+        };
+
+        ProcessRunResult
+        RunProcessWithTimeout(const ChildOptions &options,
+                              std::chrono::milliseconds timeout)
+        {
+            ProcessRunResult result;
+            auto started = ChildProcess::Start(options);
+            if (!started)
+            {
+                result.startError = started.GetError().Message();
+                return result;
+            }
+            result.started = true;
+            ChildProcess &child = **started;
+            child.Input().Close();
+
+            std::string outText;
+            std::string errText;
+            std::thread outThread([&] {
+                DrainPipe(child.Output(), outText);
+            });
+            std::thread errThread([&] {
+                DrainPipe(child.Errors(), errText);
+            });
+
+            if (timeout.count() > 0)
+            {
+                if (const auto status = child.WaitFor(timeout))
+                {
+                    result.status = *status;
+                }
+                else
+                {
+                    result.timedOut = true;
+                    child.Kill();
+                    result.status = child.Wait();
+                }
+            }
+            else
+            {
+                result.status = child.Wait();
+            }
+
+            outThread.join();
+            errThread.join();
+            result.combinedOutput = outText;
+            if (!errText.empty())
+            {
+                if (!result.combinedOutput.empty())
+                {
+                    result.combinedOutput += '\n';
+                }
+                result.combinedOutput += errText;
+            }
+            return result;
+        }
+
+        ChildOptions
+        ShellCommandOptions(const std::string &command,
+                            const std::filesystem::path &workingDirectory)
+        {
+            ChildOptions options;
+            options.workingDirectory = workingDirectory;
+            options.searchPath = true;
+#if defined(_WIN32)
+            options.arguments = { "cmd.exe", "/C", command };
+#else
+            options.arguments = { "/bin/sh", "-c", command };
+#endif
+            return options;
+        }
+
+        std::string
+        FirstNonEmptyLine(std::string_view text)
+        {
+            std::size_t start = 0;
+            while (start < text.size())
+            {
+                auto end = text.find('\n', start);
+                if (end == std::string_view::npos)
+                {
+                    end = text.size();
+                }
+                std::string_view line = text.substr(start, end - start);
+                while (!line.empty()
+                       && (line.back() == '\r' || line.back() == ' '
+                           || line.back() == '\t'))
+                {
+                    line.remove_suffix(1);
+                }
+                while (!line.empty()
+                       && (line.front() == ' ' || line.front() == '\t'))
+                {
+                    line.remove_prefix(1);
+                }
+                if (!line.empty())
+                {
+                    return std::string{ line };
+                }
+                start = end < text.size() ? end + 1 : end;
+            }
+            return {};
+        }
+
+        void
+        CollectTargetFiles(const std::vector<std::filesystem::path> &targets,
+                           std::vector<std::filesystem::path> &files,
+                           std::vector<std::string> &errors)
+        {
+            std::set<std::filesystem::path> seen;
+            for (const auto &target : targets)
+            {
+                if (target.empty())
+                {
+                    errors.emplace_back("mutation target path cannot be empty");
+                    continue;
+                }
+                std::error_code error;
+                const auto status
+                    = std::filesystem::symlink_status(target, error);
+                if (error
+                    || status.type() == std::filesystem::file_type::not_found)
+                {
+                    errors.push_back("mutation target '" + PathText(target)
+                                     + "' does not exist");
+                    continue;
+                }
+                if (status.type() == std::filesystem::file_type::symlink)
+                {
+                    errors.push_back("refusing to mutate symbolic link '"
+                                     + PathText(target) + "'");
+                    continue;
+                }
+                if (status.type() == std::filesystem::file_type::regular)
+                {
+                    if (seen.insert(target).second)
+                    {
+                        files.push_back(target);
+                    }
+                    continue;
+                }
+                if (status.type() != std::filesystem::file_type::directory)
+                {
+                    errors.push_back("mutation target '" + PathText(target)
+                                     + "' is neither a regular file nor a "
+                                       "directory");
+                    continue;
+                }
+
+                std::vector<std::filesystem::path> pending{ target };
+                while (!pending.empty())
+                {
+                    const auto dir = std::move(pending.back());
+                    pending.pop_back();
+                    std::error_code dirError;
+                    std::filesystem::directory_iterator it(dir, dirError);
+                    for (const std::filesystem::directory_iterator end;
+                         !dirError && it != end;
+                         it.increment(dirError))
+                    {
+                        std::error_code entryError;
+                        const auto entryStatus = it->symlink_status(entryError);
+                        if (entryError)
+                        {
+                            errors.push_back("failed to inspect '"
+                                             + PathText(it->path())
+                                             + "': " + entryError.message());
+                            continue;
+                        }
+                        if (entryStatus.type()
+                            == std::filesystem::file_type::directory)
+                        {
+                            pending.push_back(it->path());
+                        }
+                        else if (entryStatus.type()
+                                     == std::filesystem::file_type::regular
+                                 && IsCppSourceExtension(it->path())
+                                 && seen.insert(it->path()).second)
+                        {
+                            files.push_back(it->path());
+                        }
+                    }
+                    if (dirError)
+                    {
+                        errors.push_back("failed to scan '" + PathText(dir)
+                                         + "': " + dirError.message());
+                    }
+                }
+            }
+            std::sort(files.begin(), files.end());
+        }
+
+        std::string
+        FormatInputFileContents(const std::vector<std::string> &tests)
+        {
+            std::string contents;
+            for (const auto &name : tests)
+            {
+                contents += '"';
+                for (const char ch : name)
+                {
+                    if (ch == '\\' || ch == '"' || ch == ',' || ch == '['
+                        || ch == ']' || ch == '*' || ch == '~')
+                    {
+                        contents += '\\';
+                    }
+                    contents += ch;
+                }
+                contents += "\"\n";
+            }
+            return contents;
+        }
+    } // namespace
+
+    MutationReport
+    RunMutationTesting(const MutationOptions &options)
+    {
+        MutationReport report;
+        report.dryRun = options.dryRun;
+
+        if (options.targets.empty())
+        {
+            report.errors.emplace_back(
+                "--mutate needs at least one source file or directory");
+            return report;
+        }
+
+        const bool useDefaultBuild = !options.callbacks.build;
+        const bool useDefaultRunner = !options.callbacks.runTests;
+        if (!options.dryRun)
+        {
+            if (useDefaultBuild && options.buildCommand.empty())
+            {
+                report.errors.emplace_back(
+                    "--mutate needs --mutate-build=COMMAND to rebuild each "
+                    "mutant (or pass --mutate-dry-run)");
+                return report;
+            }
+            if (useDefaultRunner && options.testBinary.empty())
+            {
+                report.errors.emplace_back(
+                    "mutation testing needs a test binary path");
+                return report;
+            }
+        }
+
+        std::vector<std::filesystem::path> files;
+        CollectTargetFiles(options.targets, files, report.errors);
+        if (!report.errors.empty())
+        {
+            return report;
+        }
+
+        std::vector<MutantCandidate> discovered;
+        std::map<std::filesystem::path, std::string> originals;
+        for (const auto &file : files)
+        {
+            auto contents = ReadFile(file);
+            if (!contents)
+            {
+                report.errors.push_back(contents.GetError().Message());
+                continue;
+            }
+            auto perFile = DiscoverMutantsInSource(file,
+                                                   *contents,
+                                                   options.coverageMap,
+                                                   options.changedLines);
+            originals.emplace(file, std::move(*contents));
+            discovered.insert(discovered.end(),
+                              std::make_move_iterator(perFile.begin()),
+                              std::make_move_iterator(perFile.end()));
+        }
+        if (!report.errors.empty())
+        {
+            return report;
+        }
+        for (std::size_t index = 0; index < discovered.size(); ++index)
+        {
+            discovered[index].id = "m" + std::to_string(index + 1);
+        }
+
+        if (options.dryRun)
+        {
+            std::size_t listed = 0;
+            for (auto &mutant : discovered)
+            {
+                if (options.coverageMap != nullptr
+                    && mutant.coveringTests.empty())
+                {
+                    ++report.noCoveringTests;
+                    report.outcomes.push_back(
+                        { std::move(mutant),
+                          MutantStatus::kNoCoveringTests,
+                          0,
+                          "no covering test in coverage map" });
+                    continue;
+                }
+                if (options.limit > 0 && listed >= options.limit)
+                {
+                    break;
+                }
+                ++listed;
+                report.outcomes.push_back(
+                    { std::move(mutant), MutantStatus::kPending, 0, {} });
+            }
+            return report;
+        }
+
+        const auto runBuild = [&](std::string &errorOut) -> bool {
+            if (!useDefaultBuild)
+            {
+                return options.callbacks.build(errorOut);
+            }
+            const auto run = RunProcessWithTimeout(
+                ShellCommandOptions(options.buildCommand,
+                                    options.workingDirectory),
+                std::chrono::milliseconds{ 0 });
+            if (!run.started)
+            {
+                errorOut = run.startError;
+                return false;
+            }
+            if (!run.status.Succeeded())
+            {
+                errorOut = FirstNonEmptyLine(run.combinedOutput);
+                if (errorOut.empty())
+                {
+                    errorOut = run.status.Describe();
+                }
+                return false;
+            }
+            return true;
+        };
+
+        {
+            std::string baselineError;
+            if (!runBuild(baselineError))
+            {
+                report.errors.push_back(
+                    "baseline build failed before mutation testing: "
+                    + baselineError);
+                return report;
+            }
+        }
+
+        const auto runTestsForMutant
+            = [&](const MutantCandidate &mutant,
+                  std::string &detail) -> MutantStatus {
+            if (!useDefaultRunner)
+            {
+                return options.callbacks.runTests(mutant, detail);
+            }
+            std::error_code tempError;
+            const auto tempDir
+                = std::filesystem::temp_directory_path(tempError);
+            const auto inputFile
+                = tempDir / ("catch3-mutant-" + UniqueName() + ".input");
+            struct CleanupFile final
+            {
+                std::filesystem::path path;
+                bool active = false;
+                ~CleanupFile()
+                {
+                    if (active)
+                    {
+                        std::error_code ec;
+                        std::filesystem::remove(path, ec);
+                    }
+                }
+            } cleanup{ inputFile, false };
+
+            ChildOptions child;
+            child.workingDirectory = options.workingDirectory;
+            child.arguments.push_back(options.testBinary.string());
+            child.arguments.emplace_back("--no-history");
+            child.arguments.emplace_back("--retries=off");
+            child.arguments.emplace_back("--fail-fast=1");
+            child.arguments.emplace_back("--color=never");
+            if (options.timeout.count() > 0)
+            {
+                const double seconds
+                    = static_cast<double>(options.timeout.count()) / 1000.0;
+                char buffer[32];
+                std::snprintf(buffer, sizeof(buffer), "%.3f", seconds);
+                child.arguments.push_back(std::string{ "--timeout=" } + buffer);
+            }
+            if (!mutant.coveringTests.empty())
+            {
+                const auto wrote = WriteFileAtomically(
+                    inputFile,
+                    FormatInputFileContents(mutant.coveringTests));
+                if (!wrote)
+                {
+                    detail = wrote.GetError().Message();
+                    return MutantStatus::kBuildError;
+                }
+                cleanup.active = true;
+                child.arguments.push_back("--input-file=" + inputFile.string());
+            }
+
+            const auto processTimeout
+                = options.timeout.count() > 0
+                      ? options.timeout + std::chrono::milliseconds{ 5000 }
+                      : std::chrono::milliseconds{ 0 };
+            const auto run = RunProcessWithTimeout(child, processTimeout);
+            if (!run.started)
+            {
+                detail = run.startError;
+                return MutantStatus::kBuildError;
+            }
+            if (run.timedOut)
+            {
+                detail = "test execution timed out";
+                return MutantStatus::kTimedOut;
+            }
+            if (run.status.Succeeded())
+            {
+                detail = mutant.coveringTests.empty()
+                             ? "all tests passed"
+                             : "all "
+                                   + std::to_string(mutant.coveringTests.size())
+                                   + " covering test(s) passed";
+                return MutantStatus::kSurvived;
+            }
+            detail = FirstNonEmptyLine(run.combinedOutput);
+            if (detail.empty())
+            {
+                detail = run.status.Describe();
+            }
+            return MutantStatus::kKilled;
+        };
+
+        std::size_t evaluated = 0;
+        for (auto &mutant : discovered)
+        {
+            if (options.coverageMap != nullptr && mutant.coveringTests.empty())
+            {
+                ++report.noCoveringTests;
+                report.outcomes.push_back(
+                    { std::move(mutant),
+                      MutantStatus::kNoCoveringTests,
+                      0,
+                      "no covering test in coverage map" });
+                continue;
+            }
+            if (options.limit > 0 && evaluated >= options.limit)
+            {
+                break;
+            }
+            ++evaluated;
+
+            const auto started = std::chrono::steady_clock::now();
+            const std::string &originalText = originals.at(mutant.file);
+            FileRestoreGuard guard{ mutant.file, originalText };
+
+            const std::string mutatedText
+                = ApplyMutantToSource(originalText, mutant);
+            if (auto wrote = WriteFileAtomically(mutant.file, mutatedText);
+                !wrote)
+            {
+                report.errors.push_back(wrote.GetError().Message());
+                break;
+            }
+            guard.MarkDirty();
+
+            MutantStatus status = MutantStatus::kPending;
+            std::string detail;
+            if (!runBuild(detail))
+            {
+                status = MutantStatus::kBuildError;
+                ++report.buildErrors;
+            }
+            else
+            {
+                status = runTestsForMutant(mutant, detail);
+                if (status == MutantStatus::kKilled)
+                {
+                    ++report.killed;
+                }
+                else if (status == MutantStatus::kSurvived)
+                {
+                    ++report.survived;
+                }
+                else if (status == MutantStatus::kTimedOut)
+                {
+                    ++report.timedOut;
+                }
+                else if (status == MutantStatus::kBuildError)
+                {
+                    ++report.buildErrors;
+                }
+            }
+
+            if (!guard.Restore())
+            {
+                report.errors.push_back("failed to restore original file '"
+                                        + PathText(mutant.file) + "'");
+                break;
+            }
+
+            const auto elapsed
+                = std::chrono::duration_cast<std::chrono::microseconds>(
+                      std::chrono::steady_clock::now() - started)
+                      .count();
+            report.outcomes.push_back(
+                { std::move(mutant), status, elapsed, std::move(detail) });
+        }
+
+        if (evaluated > 0 && report.errors.empty())
+        {
+            std::string restoreBuildError;
+            (void)runBuild(restoreBuildError);
+        }
+
+        return report;
+    }
+
+    std::string
+    FormatMutationSummary(const MutationReport &report)
+    {
+        std::string text;
+        if (report.dryRun)
+        {
+            std::size_t pending = 0;
+            for (const auto &outcome : report.outcomes)
+            {
+                if (outcome.status != MutantStatus::kPending)
+                {
+                    continue;
+                }
+                ++pending;
+                text += "MUTANT [" + outcome.mutant.id + "] "
+                        + PathText(outcome.mutant.file) + ':'
+                        + std::to_string(outcome.mutant.line) + ':'
+                        + std::to_string(outcome.mutant.column) + " ("
+                        + std::string{ MutantKindName(outcome.mutant.kind) }
+                        + "): '" + outcome.mutant.original + "' -> '"
+                        + outcome.mutant.replacement + '\'';
+                if (!outcome.mutant.coveringTests.empty())
+                {
+                    text
+                        += " ["
+                           + std::to_string(outcome.mutant.coveringTests.size())
+                           + " covering test(s)]";
+                }
+                text += '\n';
+            }
+            text += "Mutation dry run: " + std::to_string(pending)
+                    + " candidate mutant(s)";
+            if (report.noCoveringTests > 0)
+            {
+                text += ", " + std::to_string(report.noCoveringTests)
+                        + " uncovered skipped";
+            }
+            text += '\n';
+            return text;
+        }
+
+        for (const auto &outcome : report.outcomes)
+        {
+            if (outcome.status != MutantStatus::kSurvived)
+            {
+                continue;
+            }
+            text += "SURVIVED [" + outcome.mutant.id + "] "
+                    + PathText(outcome.mutant.file) + ':'
+                    + std::to_string(outcome.mutant.line) + ':'
+                    + std::to_string(outcome.mutant.column) + " ("
+                    + std::string{ MutantKindName(outcome.mutant.kind) }
+                    + "): '" + outcome.mutant.original + "' -> '"
+                    + outcome.mutant.replacement + '\'';
+            if (!outcome.detail.empty())
+            {
+                text += " -- " + outcome.detail;
+            }
+            text += '\n';
+        }
+
+        char scoreBuffer[32];
+        std::snprintf(scoreBuffer,
+                      sizeof(scoreBuffer),
+                      "%.1f%%",
+                      report.MutationScore());
+        text += "Mutation testing: " + std::to_string(report.killed)
+                + " killed, " + std::to_string(report.survived) + " survived, "
+                + std::to_string(report.timedOut) + " timed out, "
+                + std::to_string(report.buildErrors) + " build error(s), "
+                + std::to_string(report.noCoveringTests)
+                + " uncovered (score: " + scoreBuffer + ")\n";
+        return text;
+    }
+
+    std::string
+    FormatMutationJson(const MutationReport &report)
+    {
+        JsonValue root = JsonValue::Object();
+        root.Set("format", "catch3-mutation");
+        root.Set("version", 1);
+        root.Set("dryRun", report.dryRun);
+
+        JsonValue summary = JsonValue::Object();
+        summary.Set("killed", static_cast<std::uint64_t>(report.killed));
+        summary.Set("survived", static_cast<std::uint64_t>(report.survived));
+        summary.Set("timedOut", static_cast<std::uint64_t>(report.timedOut));
+        summary.Set("buildErrors",
+                    static_cast<std::uint64_t>(report.buildErrors));
+        summary.Set("noCoveringTests",
+                    static_cast<std::uint64_t>(report.noCoveringTests));
+        summary.Set("viable", static_cast<std::uint64_t>(report.Viable()));
+        summary.Set("score", report.MutationScore());
+        root.Set("summary", std::move(summary));
+
+        JsonValue mutants = JsonValue::Array();
+        for (const auto &outcome : report.outcomes)
+        {
+            JsonValue item = JsonValue::Object();
+            item.Set("id", outcome.mutant.id);
+            item.Set("file", PathText(outcome.mutant.file));
+            item.Set("line", static_cast<std::uint64_t>(outcome.mutant.line));
+            item.Set("column",
+                     static_cast<std::uint64_t>(outcome.mutant.column));
+            item.Set("kind", MutantKindName(outcome.mutant.kind));
+            item.Set("original", outcome.mutant.original);
+            item.Set("replacement", outcome.mutant.replacement);
+            item.Set("status", MutantStatusName(outcome.status));
+            item.Set("durationMicroseconds", outcome.durationMicroseconds);
+            if (!outcome.detail.empty())
+            {
+                item.Set("detail", outcome.detail);
+            }
+            JsonValue covering = JsonValue::Array();
+            for (const auto &name : outcome.mutant.coveringTests)
+            {
+                covering.Append(name);
+            }
+            item.Set("coveringTests", std::move(covering));
+            mutants.Append(std::move(item));
+        }
+        root.Set("mutants", std::move(mutants));
+
+        JsonValue errors = JsonValue::Array();
+        for (const auto &message : report.errors)
+        {
+            errors.Append(message);
+        }
+        root.Set("errors", std::move(errors));
+        return root.ToPrettyString();
+    }
+} // namespace Canonique::Catch3::Runner
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+namespace Canonique::Catch3::Runner
+{
+    namespace
+    {
+        using Progmasoft::Catch3::Runner::SameSourceFile;
+
+        enum class TokenKind : std::uint8_t
+        {
+            kIdentifier,
+            kNumber,
+            kOperator,
+            kPunct,
+            kString,
+            kChar,
+        };
+
+        struct Token final
+        {
+            TokenKind kind = TokenKind::kPunct;
+            std::size_t offset = 0;
+            std::size_t length = 0;
+            std::size_t line = 1;
+            std::size_t column = 1;
+            std::string_view text;
+        };
+
+        bool
+        IsIdentStart(char ch) noexcept
+        {
+            const auto uch = static_cast<unsigned char>(ch);
+            return std::isalpha(uch) != 0 || ch == '_';
+        }
+
+        bool
+        IsIdentChar(char ch) noexcept
+        {
+            const auto uch = static_cast<unsigned char>(ch);
+            return std::isalnum(uch) != 0 || ch == '_';
+        }
+
+        bool
+        IsDigit(char ch) noexcept
+        {
+            return ch >= '0' && ch <= '9';
+        }
+
+        bool
+        HasPrefix(std::string_view text, std::string_view prefix) noexcept
+        {
+            return text.size() >= prefix.size()
+                   && text.substr(0, prefix.size()) == prefix;
+        }
+
+        struct LexerCursor final
+        {
+            std::string_view source;
+            std::size_t pos = 0;
+            std::size_t line = 1;
+            std::size_t column = 1;
+            bool atLineStart = true;
+
+            void
+            Advance() noexcept
+            {
+                if (pos >= source.size())
+                {
+                    return;
+                }
+                if (source[pos] == '\n')
+                {
+                    ++line;
+                    column = 1;
+                    atLineStart = true;
+                }
+                else
+                {
+                    if (source[pos] != ' ' && source[pos] != '\t'
+                        && source[pos] != '\r')
+                    {
+                        atLineStart = false;
+                    }
+                    ++column;
+                }
+                ++pos;
+            }
+        };
+
+        /// Lexical scanner for C/C++ source code that skips comments,
+        /// preprocessor directives, and string/character contents while
+        /// preserving exact byte offsets and line/column coordinates.
+        std::vector<Token>
+        TokenizeCpp(std::string_view source)
+        {
+            std::vector<Token> tokens;
+            LexerCursor cursor{ source };
+
+            while (cursor.pos < source.size())
+            {
+                const char ch = source[cursor.pos];
+
+                if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n')
+                {
+                    cursor.Advance();
+                    continue;
+                }
+
+                // Line comment.
+                if (ch == '/' && cursor.pos + 1 < source.size()
+                    && source[cursor.pos + 1] == '/')
+                {
+                    while (cursor.pos < source.size()
+                           && source[cursor.pos] != '\n')
+                    {
+                        cursor.Advance();
+                    }
+                    continue;
+                }
+
+                // Block comment.
+                if (ch == '/' && cursor.pos + 1 < source.size()
+                    && source[cursor.pos + 1] == '*')
+                {
+                    cursor.Advance();
+                    cursor.Advance();
+                    while (cursor.pos + 1 < source.size()
+                           && !(source[cursor.pos] == '*'
+                                && source[cursor.pos + 1] == '/'))
+                    {
+                        cursor.Advance();
+                    }
+                    if (cursor.pos + 1 < source.size())
+                    {
+                        cursor.Advance();
+                        cursor.Advance();
+                    }
+                    continue;
+                }
+
+                // Preprocessor directive line (including backslash
+                // continuations).
+                if (ch == '#' && cursor.atLineStart)
+                {
+                    bool escaped = false;
+                    while (cursor.pos < source.size())
+                    {
+                        const char cur = source[cursor.pos];
+                        if (cur == '\n')
+                        {
+                            cursor.Advance();
+                            if (!escaped)
+                            {
+                                break;
+                            }
+                            escaped = false;
+                            continue;
+                        }
+                        if (cur == '\\')
+                        {
+                            escaped = true;
+                        }
+                        else if (cur != '\r' && cur != ' ' && cur != '\t')
+                        {
+                            escaped = false;
+                        }
+                        cursor.Advance();
+                    }
+                    continue;
+                }
+
+                // Raw string literal: R"delim(...)delim".
+                if (ch == 'R' && cursor.pos + 1 < source.size()
+                    && source[cursor.pos + 1] == '"')
+                {
+                    const std::size_t startOffset = cursor.pos;
+                    const std::size_t startLine = cursor.line;
+                    const std::size_t startColumn = cursor.column;
+                    cursor.Advance();
+                    cursor.Advance();
+                    const std::size_t delimStart = cursor.pos;
+                    while (cursor.pos < source.size()
+                           && source[cursor.pos] != '('
+                           && source[cursor.pos] != '\n')
+                    {
+                        cursor.Advance();
+                    }
+                    if (cursor.pos < source.size() && source[cursor.pos] == '(')
+                    {
+                        const std::string_view delim
+                            = source.substr(delimStart,
+                                            cursor.pos - delimStart);
+                        cursor.Advance();
+                        const std::string terminator
+                            = ")" + std::string{ delim } + '"';
+                        while (cursor.pos < source.size()
+                               && !HasPrefix(source.substr(cursor.pos),
+                                             terminator))
+                        {
+                            cursor.Advance();
+                        }
+                        for (std::size_t i = 0; i < terminator.size()
+                                                && cursor.pos < source.size();
+                             ++i)
+                        {
+                            cursor.Advance();
+                        }
+                    }
+                    tokens.push_back(
+                        { TokenKind::kString,
+                          startOffset,
+                          cursor.pos - startOffset,
+                          startLine,
+                          startColumn,
+                          source.substr(startOffset,
+                                        cursor.pos - startOffset) });
+                    continue;
+                }
+
+                // Regular string or character literal.
+                if (ch == '"' || ch == '\'')
+                {
+                    const char quote = ch;
+                    const std::size_t startOffset = cursor.pos;
+                    const std::size_t startLine = cursor.line;
+                    const std::size_t startColumn = cursor.column;
+                    cursor.Advance();
+                    while (cursor.pos < source.size()
+                           && source[cursor.pos] != quote)
+                    {
+                        if (source[cursor.pos] == '\\'
+                            && cursor.pos + 1 < source.size())
+                        {
+                            cursor.Advance();
+                        }
+                        cursor.Advance();
+                    }
+                    if (cursor.pos < source.size()
+                        && source[cursor.pos] == quote)
+                    {
+                        cursor.Advance();
+                    }
+                    tokens.push_back(
+                        { quote == '"' ? TokenKind::kString : TokenKind::kChar,
+                          startOffset,
+                          cursor.pos - startOffset,
+                          startLine,
+                          startColumn,
+                          source.substr(startOffset,
+                                        cursor.pos - startOffset) });
+                    continue;
+                }
+
+                // Identifier or keyword.
+                if (IsIdentStart(ch))
+                {
+                    const std::size_t startOffset = cursor.pos;
+                    const std::size_t startLine = cursor.line;
+                    const std::size_t startColumn = cursor.column;
+                    while (cursor.pos < source.size()
+                           && IsIdentChar(source[cursor.pos]))
+                    {
+                        cursor.Advance();
+                    }
+                    tokens.push_back(
+                        { TokenKind::kIdentifier,
+                          startOffset,
+                          cursor.pos - startOffset,
+                          startLine,
+                          startColumn,
+                          source.substr(startOffset,
+                                        cursor.pos - startOffset) });
+                    continue;
+                }
+
+                // Numeric literal (including hex/float/exponent/suffixes).
+                if (IsDigit(ch))
+                {
+                    const std::size_t startOffset = cursor.pos;
+                    const std::size_t startLine = cursor.line;
+                    const std::size_t startColumn = cursor.column;
+                    while (cursor.pos < source.size())
+                    {
+                        const char cur = source[cursor.pos];
+                        if ((cur == 'e' || cur == 'E' || cur == 'p'
+                             || cur == 'P')
+                            && cursor.pos + 1 < source.size()
+                            && (source[cursor.pos + 1] == '+'
+                                || source[cursor.pos + 1] == '-'))
+                        {
+                            cursor.Advance();
+                            cursor.Advance();
+                            continue;
+                        }
+                        if (IsIdentChar(cur) || cur == '.' || cur == '\'')
+                        {
+                            cursor.Advance();
+                            continue;
+                        }
+                        break;
+                    }
+                    tokens.push_back(
+                        { TokenKind::kNumber,
+                          startOffset,
+                          cursor.pos - startOffset,
+                          startLine,
+                          startColumn,
+                          source.substr(startOffset,
+                                        cursor.pos - startOffset) });
+                    continue;
+                }
+
+                // Multi-character operators (longest match first).
+                const std::size_t startOffset = cursor.pos;
+                const std::size_t startLine = cursor.line;
+                const std::size_t startColumn = cursor.column;
+                const std::string_view rest = source.substr(cursor.pos);
+
+                constexpr std::array<std::string_view, 22> kMultiOps = {
+                    "<<=", ">>=", "<=>", "->*", "==", "!=", "<=", ">=",
+                    "&&",  "||",  "++",  "--",  "->", "::", "<<", ">>",
+                    "+=",  "-=",  "*=",  "/=",  "%=", "&=",
+                };
+                const auto matchedIt
+                    = std::find_if(kMultiOps.begin(),
+                                   kMultiOps.end(),
+                                   [rest](std::string_view op) {
+                                       return HasPrefix(rest, op);
+                                   });
+                if (matchedIt != kMultiOps.end())
+                {
+                    const std::string_view matchedOp = *matchedIt;
+                    for (std::size_t i = 0; i < matchedOp.size(); ++i)
+                    {
+                        cursor.Advance();
+                    }
+                    tokens.push_back({ TokenKind::kOperator,
+                                       startOffset,
+                                       matchedOp.size(),
+                                       startLine,
+                                       startColumn,
+                                       matchedOp });
+                    continue;
+                }
+
+                // Single-character operator or punctuation.
+                cursor.Advance();
+                const bool isSingleOp = ch == '<' || ch == '>' || ch == '+'
+                                        || ch == '-' || ch == '*' || ch == '/'
+                                        || ch == '%' || ch == '=' || ch == '!'
+                                        || ch == '&' || ch == '|' || ch == '^'
+                                        || ch == '~' || ch == '.';
+                tokens.push_back(
+                    { isSingleOp ? TokenKind::kOperator : TokenKind::kPunct,
+                      startOffset,
+                      1,
+                      startLine,
+                      startColumn,
+                      source.substr(startOffset, 1) });
+            }
+            return tokens;
+        }
+
+        bool
+        IsControlOrTypeKeyword(std::string_view word) noexcept
+        {
+            constexpr std::array<std::string_view, 47> kWords = {
+                "alignas",   "alignof",  "auto",     "bool",      "break",
+                "case",      "catch",    "char",     "class",     "co_await",
+                "co_return", "co_yield", "const",    "constexpr", "continue",
+                "decltype",  "default",  "delete",   "do",        "double",
+                "else",      "enum",     "explicit", "extern",    "float",
+                "for",       "friend",   "goto",     "if",        "inline",
+                "int",       "long",     "mutable",  "namespace", "new",
+                "noexcept",  "operator", "return",   "short",     "signed",
+                "sizeof",    "static",   "struct",   "switch",    "template",
+                "throw",     "typename",
+            };
+            return std::find(kWords.begin(), kWords.end(), word)
+                   != kWords.end();
+        }
+
+        bool
+        IsTypeSpecifierKeyword(std::string_view word) noexcept
+        {
+            constexpr std::array<std::string_view, 18> kTypes = {
+                "auto",   "bool",     "char",  "class",    "const", "double",
+                "enum",   "float",    "int",   "long",     "short", "signed",
+                "struct", "typename", "union", "unsigned", "void",  "volatile",
+            };
+            return std::find(kTypes.begin(), kTypes.end(), word)
+                   != kTypes.end();
+        }
+
+        bool
+        IsTemplateCastOrKeyword(std::string_view word) noexcept
+        {
+            return word == "template" || word == "operator"
+                   || word == "static_cast" || word == "dynamic_cast"
+                   || word == "const_cast" || word == "reinterpret_cast"
+                   || word == "bit_cast";
+        }
+
+        bool
+        IsTestFrameworkMacro(std::string_view name) noexcept
+        {
+            constexpr std::array<std::string_view, 19> kPrefixes = {
+                "REQUIRE",  "CHECK", "CATCH_",  "TEST_CASE", "SECTION",
+                "SCENARIO", "GIVEN", "WHEN",    "THEN",      "AND_WHEN",
+                "AND_THEN", "INFO",  "CAPTURE", "SUCCEED",   "FAIL",
+                "SKIP",     "WARN",  "STATIC_", "BENCHMARK",
+            };
+            return std::any_of(kPrefixes.begin(),
+                               kPrefixes.end(),
+                               [name](std::string_view prefix) {
+                                   return HasPrefix(name, prefix);
+                               });
+        }
+
+        /// Heuristically determines whether `<` or `>` at `index` belongs to a
+        /// C++ template parameter/argument list rather than a relational
+        /// comparison.
+        bool
+        LooksLikeTemplateBracket(const std::vector<Token> &tokens,
+                                 std::size_t index) noexcept
+        {
+            if (index == 0)
+            {
+                return true;
+            }
+            const Token &prev = tokens[index - 1];
+            if (prev.text == "operator" || IsTemplateCastOrKeyword(prev.text))
+            {
+                return true;
+            }
+            if (tokens[index].text == "<")
+            {
+                if (prev.kind == TokenKind::kIdentifier && index >= 2
+                    && tokens[index - 2].text == "::")
+                {
+                    return true;
+                }
+                std::size_t depth = 1;
+                std::size_t scan = index + 1;
+                const std::size_t scanLimit
+                    = std::min<std::size_t>(tokens.size(), index + 25);
+                bool sawTypeKeyword = false;
+                while (scan < scanLimit && depth > 0)
+                {
+                    const std::string_view tok = tokens[scan].text;
+                    if (tok == ";" || tok == "{" || tok == "}" || tok == "&&"
+                        || tok == "||" || tok == "==" || tok == "!=")
+                    {
+                        return false;
+                    }
+                    if (tok == "<")
+                    {
+                        ++depth;
+                    }
+                    else if (tok == ">")
+                    {
+                        --depth;
+                    }
+                    else if (tok == ">>")
+                    {
+                        depth = depth > 2 ? depth - 2 : 0;
+                    }
+                    else if (IsTypeSpecifierKeyword(tok) || tok == "::")
+                    {
+                        sawTypeKeyword = true;
+                    }
+                    ++scan;
+                }
+                if (depth == 0 && scan < tokens.size())
+                {
+                    const Token &after = tokens[scan];
+                    if (sawTypeKeyword || after.text == "::"
+                        || after.text == "(" || after.text == "{"
+                        || after.kind == TokenKind::kIdentifier)
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            std::size_t depth = 1;
+            for (std::size_t back = index; back > 0 && index - back <= 24;
+                 --back)
+            {
+                const std::string_view tok = tokens[back - 1].text;
+                if (tok == ";" || tok == "{" || tok == "}" || tok == "&&"
+                    || tok == "||" || tok == "==" || tok == "!=")
+                {
+                    return false;
+                }
+                if (tok == ">")
+                {
+                    ++depth;
+                }
+                else if (tok == "<")
+                {
+                    --depth;
+                    if (depth == 0)
+                    {
+                        return LooksLikeTemplateBracket(tokens, back - 1);
+                    }
+                }
+            }
+            return false;
+        }
+
+        bool
+        LooksLikeBinaryArithmetic(const std::vector<Token> &tokens,
+                                  std::size_t index) noexcept
+        {
+            if (index == 0 || index + 1 >= tokens.size())
+            {
+                return false;
+            }
+            const Token &prev = tokens[index - 1];
+            const Token &next = tokens[index + 1];
+            if (prev.text == "operator")
+            {
+                return false;
+            }
+            const bool prevIsValue = prev.kind == TokenKind::kNumber
+                                     || prev.text == ")" || prev.text == "]"
+                                     || (prev.kind == TokenKind::kIdentifier
+                                         && !IsControlOrTypeKeyword(prev.text)
+                                         && !IsTypeSpecifierKeyword(prev.text));
+            if (!prevIsValue)
+            {
+                return false;
+            }
+            const bool nextIsValue = next.kind == TokenKind::kNumber
+                                     || next.text == "("
+                                     || next.kind == TokenKind::kChar
+                                     || (next.kind == TokenKind::kIdentifier
+                                         && !IsControlOrTypeKeyword(next.text)
+                                         && !IsTypeSpecifierKeyword(next.text));
+            if (!nextIsValue)
+            {
+                return false;
+            }
+            if (tokens[index].text == "*"
+                && prev.kind == TokenKind::kIdentifier)
+            {
+                if (index >= 2 && tokens[index - 2].text == "::")
+                {
+                    return false;
+                }
+                if (next.kind == TokenKind::kIdentifier
+                    && index + 2 < tokens.size()
+                    && (tokens[index + 2].text == "="
+                        || tokens[index + 2].text == ";"
+                        || tokens[index + 2].text == ","
+                        || tokens[index + 2].text == ")"))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        bool
+        IsPlainDecimalInteger(std::string_view text) noexcept
+        {
+            if (text.empty() || text.size() > 10)
+            {
+                return false;
+            }
+            if (text.size() > 1 && text.front() == '0')
+            {
+                return false;
+            }
+            return std::all_of(text.begin(), text.end(), IsDigit);
+        }
+
+        bool
+        ShouldMutateIntegerConstant(const std::vector<Token> &tokens,
+                                    std::size_t index) noexcept
+        {
+            if (!IsPlainDecimalInteger(tokens[index].text))
+            {
+                return false;
+            }
+            if (index > 0)
+            {
+                const std::string_view prev = tokens[index - 1].text;
+                if (prev == "case" || prev == "[" || prev == ":")
+                {
+                    return false;
+                }
+                if (prev == "=" && tokens[index].text == "0" && index >= 2
+                    && (tokens[index - 2].text == ")"
+                        || tokens[index - 2].text == "const"
+                        || tokens[index - 2].text == "noexcept"
+                        || tokens[index - 2].text == "override"))
+                {
+                    return false;
+                }
+            }
+            if (index + 1 < tokens.size() && tokens[index + 1].text == "]")
+            {
+                return false;
+            }
+            return true;
+        }
+
+        /// Matches a standalone statement call `<chain>(...);` starting at
+        /// `index`. Returns the token index of `;`, or `0` on mismatch.
+        std::size_t
+        MatchRemovableCallStatement(const std::vector<Token> &tokens,
+                                    std::size_t index) noexcept
+        {
+            if (index >= tokens.size())
+            {
+                return 0;
+            }
+            if (index > 0)
+            {
+                const std::string_view prev = tokens[index - 1].text;
+                if (prev != ";" && prev != "{" && prev != "}")
+                {
+                    return 0;
+                }
+            }
+            std::size_t cursor = index;
+            if (tokens[cursor].text == "::")
+            {
+                ++cursor;
+            }
+            if (cursor >= tokens.size()
+                || tokens[cursor].kind != TokenKind::kIdentifier
+                || IsControlOrTypeKeyword(tokens[cursor].text)
+                || IsTypeSpecifierKeyword(tokens[cursor].text))
+            {
+                return 0;
+            }
+            std::string_view callee = tokens[cursor].text;
+            ++cursor;
+            while (cursor + 1 < tokens.size()
+                   && (tokens[cursor].text == "." || tokens[cursor].text == "->"
+                       || tokens[cursor].text == "::")
+                   && tokens[cursor + 1].kind == TokenKind::kIdentifier)
+            {
+                callee = tokens[cursor + 1].text;
+                cursor += 2;
+            }
+            if (IsTestFrameworkMacro(callee))
+            {
+                return 0;
+            }
+            if (cursor >= tokens.size() || tokens[cursor].text != "(")
+            {
+                return 0;
+            }
+            std::size_t depth = 1;
+            ++cursor;
+            while (cursor < tokens.size() && depth > 0)
+            {
+                if (tokens[cursor].text == "(")
+                {
+                    ++depth;
+                }
+                else if (tokens[cursor].text == ")")
+                {
+                    --depth;
+                }
+                else if (tokens[cursor].text == "{"
+                         || tokens[cursor].text == "}"
+                         || tokens[cursor].text == ";")
+                {
+                    return 0;
+                }
+                ++cursor;
+            }
+            if (depth != 0 || cursor >= tokens.size()
+                || tokens[cursor].text != ";")
+            {
+                return 0;
+            }
+            return cursor;
+        }
+
+        std::vector<std::string>
+        CoveringTestsForLine(const CoverageImpactMap *coverageMap,
+                             const std::filesystem::path &file,
+                             std::size_t line)
+        {
+            std::vector<std::string> names;
+            if (coverageMap == nullptr)
+            {
+                return names;
+            }
+            for (const auto &test : coverageMap->Tests())
+            {
+                bool hit = false;
+                for (const auto &covered : test.files)
+                {
+                    if (!SameSourceFile(file, covered.file))
+                    {
+                        continue;
+                    }
+                    if (std::binary_search(covered.lines.begin(),
+                                           covered.lines.end(),
+                                           line))
+                    {
+                        hit = true;
+                        break;
+                    }
+                }
+                if (hit)
+                {
+                    names.push_back(test.name);
+                }
+            }
+            std::sort(names.begin(), names.end());
+            names.erase(std::unique(names.begin(), names.end()), names.end());
+            return names;
+        }
+
+        bool
+        LineMatchesChangedFilter(
+            const std::vector<ChangedFileLines> *changedLines,
+            const std::filesystem::path &file,
+            std::size_t line)
+        {
+            if (changedLines == nullptr)
+            {
+                return true;
+            }
+            return std::any_of(
+                changedLines->begin(),
+                changedLines->end(),
+                [&file, line](const ChangedFileLines &changed) {
+                    if (!SameSourceFile(file, changed.file))
+                    {
+                        return false;
+                    }
+                    return changed.wholeFile
+                           || std::binary_search(changed.newLines.begin(),
+                                                 changed.newLines.end(),
+                                                 line)
+                           || std::binary_search(changed.oldLines.begin(),
+                                                 changed.oldLines.end(),
+                                                 line);
+                });
+        }
+    } // namespace
+
+    std::string_view
+    MutantKindName(MutantKind kind) noexcept
+    {
+        switch (kind)
+        {
+            case MutantKind::kComparison:
+                return "comparison";
+            case MutantKind::kLogical:
+                return "logical";
+            case MutantKind::kArithmetic:
+                return "arithmetic";
+            case MutantKind::kConstant:
+                return "constant";
+            case MutantKind::kRemovedCall:
+                return "removed-call";
+        }
+        return "unknown";
+    }
+
+    std::string_view
+    MutantStatusName(MutantStatus status) noexcept
+    {
+        switch (status)
+        {
+            case MutantStatus::kPending:
+                return "pending";
+            case MutantStatus::kKilled:
+                return "killed";
+            case MutantStatus::kSurvived:
+                return "survived";
+            case MutantStatus::kTimedOut:
+                return "timed-out";
+            case MutantStatus::kBuildError:
+                return "build-error";
+            case MutantStatus::kNoCoveringTests:
+                return "no-covering-tests";
+        }
+        return "unknown";
+    }
+
+    std::vector<MutantCandidate>
+    DiscoverMutantsInSource(const std::filesystem::path &file,
+                            std::string_view source,
+                            const CoverageImpactMap *coverageMap,
+                            const std::vector<ChangedFileLines> *changedLines)
+    {
+        const auto tokens = TokenizeCpp(source);
+        std::vector<MutantCandidate> candidates;
+
+        const auto emit = [&](std::size_t offset,
+                              std::size_t length,
+                              std::size_t line,
+                              std::size_t column,
+                              MutantKind kind,
+                              std::string original,
+                              std::string replacement) {
+            if (!LineMatchesChangedFilter(changedLines, file, line))
+            {
+                return;
+            }
+            MutantCandidate candidate;
+            candidate.file = file;
+            candidate.line = line;
+            candidate.column = column;
+            candidate.offset = offset;
+            candidate.length = length;
+            candidate.kind = kind;
+            candidate.original = std::move(original);
+            candidate.replacement = std::move(replacement);
+            candidate.coveringTests
+                = CoveringTestsForLine(coverageMap, file, line);
+            candidates.push_back(std::move(candidate));
+        };
+
+        for (std::size_t index = 0; index < tokens.size(); ++index)
+        {
+            const Token &token = tokens[index];
+
+            if (const std::size_t semiIndex
+                = MatchRemovableCallStatement(tokens, index);
+                semiIndex > index)
+            {
+                const std::size_t startOffset = token.offset;
+                const std::size_t endOffset
+                    = tokens[semiIndex].offset + tokens[semiIndex].length;
+                emit(startOffset,
+                     endOffset - startOffset,
+                     token.line,
+                     token.column,
+                     MutantKind::kRemovedCall,
+                     std::string{
+                         source.substr(startOffset, endOffset - startOffset) },
+                     "(void)0;");
+            }
+
+            if (token.kind == TokenKind::kOperator
+                && (index == 0 || tokens[index - 1].text != "operator"))
+            {
+                if (token.text == "==")
+                {
+                    emit(token.offset,
+                         token.length,
+                         token.line,
+                         token.column,
+                         MutantKind::kComparison,
+                         "==",
+                         "!=");
+                    continue;
+                }
+                if (token.text == "!=")
+                {
+                    emit(token.offset,
+                         token.length,
+                         token.line,
+                         token.column,
+                         MutantKind::kComparison,
+                         "!=",
+                         "==");
+                    continue;
+                }
+                if (token.text == "<=")
+                {
+                    emit(token.offset,
+                         token.length,
+                         token.line,
+                         token.column,
+                         MutantKind::kComparison,
+                         "<=",
+                         "<");
+                    emit(token.offset,
+                         token.length,
+                         token.line,
+                         token.column,
+                         MutantKind::kComparison,
+                         "<=",
+                         ">");
+                    continue;
+                }
+                if (token.text == ">=")
+                {
+                    emit(token.offset,
+                         token.length,
+                         token.line,
+                         token.column,
+                         MutantKind::kComparison,
+                         ">=",
+                         ">");
+                    emit(token.offset,
+                         token.length,
+                         token.line,
+                         token.column,
+                         MutantKind::kComparison,
+                         ">=",
+                         "<");
+                    continue;
+                }
+                if (token.text == "<"
+                    && !LooksLikeTemplateBracket(tokens, index))
+                {
+                    emit(token.offset,
+                         token.length,
+                         token.line,
+                         token.column,
+                         MutantKind::kComparison,
+                         "<",
+                         "<=");
+                    emit(token.offset,
+                         token.length,
+                         token.line,
+                         token.column,
+                         MutantKind::kComparison,
+                         "<",
+                         ">=");
+                    continue;
+                }
+                if (token.text == ">"
+                    && !LooksLikeTemplateBracket(tokens, index))
+                {
+                    emit(token.offset,
+                         token.length,
+                         token.line,
+                         token.column,
+                         MutantKind::kComparison,
+                         ">",
+                         ">=");
+                    emit(token.offset,
+                         token.length,
+                         token.line,
+                         token.column,
+                         MutantKind::kComparison,
+                         ">",
+                         "<=");
+                    continue;
+                }
+                if (token.text == "&&")
+                {
+                    emit(token.offset,
+                         token.length,
+                         token.line,
+                         token.column,
+                         MutantKind::kLogical,
+                         "&&",
+                         "||");
+                    continue;
+                }
+                if (token.text == "||")
+                {
+                    emit(token.offset,
+                         token.length,
+                         token.line,
+                         token.column,
+                         MutantKind::kLogical,
+                         "||",
+                         "&&");
+                    continue;
+                }
+                if ((token.text == "+" || token.text == "-" || token.text == "*"
+                     || token.text == "/")
+                    && LooksLikeBinaryArithmetic(tokens, index))
+                {
+                    std::string flipped;
+                    if (token.text == "+")
+                    {
+                        flipped = "-";
+                    }
+                    else if (token.text == "-")
+                    {
+                        flipped = "+";
+                    }
+                    else if (token.text == "*")
+                    {
+                        flipped = "/";
+                    }
+                    else
+                    {
+                        flipped = "*";
+                    }
+                    emit(token.offset,
+                         token.length,
+                         token.line,
+                         token.column,
+                         MutantKind::kArithmetic,
+                         std::string{ token.text },
+                         std::move(flipped));
+                    continue;
+                }
+            }
+
+            if (token.kind == TokenKind::kIdentifier
+                && (token.text == "true" || token.text == "false"))
+            {
+                emit(token.offset,
+                     token.length,
+                     token.line,
+                     token.column,
+                     MutantKind::kConstant,
+                     std::string{ token.text },
+                     token.text == "true" ? "false" : "true");
+                continue;
+            }
+            if (token.kind == TokenKind::kNumber
+                && ShouldMutateIntegerConstant(tokens, index))
+            {
+                std::string replacement = "0";
+                if (token.text == "0")
+                {
+                    replacement = "1";
+                }
+                emit(token.offset,
+                     token.length,
+                     token.line,
+                     token.column,
+                     MutantKind::kConstant,
+                     std::string{ token.text },
+                     std::move(replacement));
+            }
+        }
+
+        for (std::size_t i = 0; i < candidates.size(); ++i)
+        {
+            candidates[i].id = "m" + std::to_string(i + 1);
+        }
+        return candidates;
+    }
+
+    std::string
+    ApplyMutantToSource(std::string_view source, const MutantCandidate &mutant)
+    {
+        if (mutant.offset > source.size()
+            || mutant.length > source.size() - mutant.offset)
+        {
+            return std::string{ source };
+        }
+        std::string mutated;
+        mutated.reserve(source.size() - mutant.length
+                        + mutant.replacement.size());
+        mutated.append(source.substr(0, mutant.offset));
+        mutated.append(mutant.replacement);
+        mutated.append(source.substr(mutant.offset + mutant.length));
+        return mutated;
     }
 } // namespace Canonique::Catch3::Runner

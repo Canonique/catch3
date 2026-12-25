@@ -7,6 +7,8 @@
 [Running](#running)<br>
 [How tests behave](#how-tests-behave)<br>
 [History and analysis](#history-and-analysis)<br>
+[Approvals](#approvals)<br>
+[Mutation testing](#mutation-testing)<br>
 [Output](#output)<br>
 [Configuration](#configuration)<br>
 [Information](#information)<br>
@@ -119,6 +121,18 @@ Without a spec, every test runs except hidden ones, whose tags start with
 | --- | --- |
 | `--approve[=DIR]` | rename the `*.received.*` approval files under DIR (default `.`) to `*.approved.*` and exit; takes no test specs |
 | `--approve-dry-run` | with `--approve`, list the pending `*.received.*` files and change nothing |
+
+
+## Mutation testing
+
+| Option | |
+| --- | --- |
+| `--mutate=PATH` | mutate C/C++ source file or directory PATH, rebuild, and run covering tests (repeatable); see [Mutation testing](progmasoft-runner.md#mutation-testing) |
+| `--mutate-build=COMMAND` | build command run after each mutation to rebuild the test binary |
+| `--mutate-limit=N` | maximum number of mutants to evaluate (`0` for unlimited) |
+| `--mutate-timeout=SECONDS` | per-mutant test timeout in seconds; `0` for none (default `10`) |
+| `--mutate-dry-run` | with `--mutate`, list candidate mutants without modifying files or rebuilding |
+| `--mutate-json=FILE` | write a version 1 `"format": "catch3-mutation"` JSON report to FILE |
 
 
 ## Output

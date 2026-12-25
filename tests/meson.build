@@ -93,6 +93,7 @@ progmasoft_property_tests = executable(
     'Canonique/ChangeImpact.tests.cpp',
     'Canonique/Fixture.tests.cpp',
     'Canonique/IsolatedFilesystem.tests.cpp',
+    'Canonique/Mutation.tests.cpp',
     'Progmasoft/VirtualClock.tests.cpp',
     'Progmasoft/Death.tests.cpp',
     'Progmasoft/Stateful.tests.cpp',

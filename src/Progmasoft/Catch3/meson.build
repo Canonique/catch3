@@ -278,6 +278,8 @@ runner_sources = files(
   '../Runner/Analysis.cpp',
   '../../Canonique/Runner/ApprovalPromotion.cpp',
   '../../Canonique/Runner/ChangeImpact.cpp',
+  '../../Canonique/Runner/Mutation.cpp',
+  '../../Canonique/Runner/MutationDiscovery.cpp',
   '../Runner/Catalog.cpp',
   '../Runner/Console.cpp',
   '../Runner/Execution.cpp',
