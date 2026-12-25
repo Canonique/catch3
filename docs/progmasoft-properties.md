@@ -22,7 +22,7 @@ tests usually stop being practical:
   the engine never throws.
 
 The older `CheckProperty` and `Generator` API of
-[Progmasoft Catch3 additions](progmasoft-catch3.md#top) remains supported
+[Catch3 additions](progmasoft-catch3.md#top) remains supported
 and unchanged.
 
 ## A first property

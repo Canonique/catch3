@@ -1,8 +1,8 @@
 <a id="top"></a>
 
-![Progmasoft Catch3](data/artwork/catch3-logo-full-with-background.svg)
+![Catch3](data/artwork/catch3-logo-full-with-background.svg)
 
-# Progmasoft Catch3
+# Catch3
 
 An independently maintained C++ test framework: Catch3 keeps the practical,
 expressive test-writing model that developers expect, while adding a separately
@@ -12,15 +12,19 @@ serialization.
 The site of Catch3 is [catch3.uk](https://catch3.uk).
 
 > Catch3 is not an official Catch2 release and is not endorsed by Catch2's
-> maintainers. Its current compatibility engine is based on Catch2 3.16.1;
-> upstream-originated files keep their upstream license, the Boost Software
-> License 1.0. Progmasoft-authored additions are under LGPL-3.0-or-later. See
-> [the project scope and compatibility notes](https://catch3.uk/docs/why-catch3/).
+> maintainers. Catch3 began as a fork of Catch2 3.16.1; it keeps the test
+> macros and the `Catch::` names, but does not guarantee compatibility with
+> Catch2. [The release notes](docs/release-notes.md#top) list every difference.
+> Upstream-originated files keep their upstream license, the Boost Software
+> License 1.0; Catch3's own files are under LGPL-3.0-or-later. See
+> [Why Catch3](https://catch3.uk/docs/why-catch3/).
 
 ## What Catch3 provides
 
-- **Familiar test authoring.** Catch2's test cases, assertions, sections,
-  matchers, generators, listeners and benchmarks keep working unchanged.
+- **Familiar test authoring.** Catch3 keeps the test macros (`TEST_CASE`,
+  `SECTION`, `REQUIRE`, `CHECK`) and the `Catch::` names, while evolving
+  independently from Catch2; [the release notes](docs/release-notes.md#top)
+  list every difference.
 - **A runner of its own.** The [Catch3 runner](https://catch3.uk/docs/progmasoft-runner/)
   runs tests in parallel worker processes, survives crashes and hangs, retries
   failures to tell flaky and order-dependent tests apart, quarantines flaky
@@ -92,7 +96,7 @@ the [property-testing guide](https://catch3.uk/docs/progmasoft-properties/)
 for strategies, shrinking, targeted search, the example database and
 coverage requirements. The older single-generator `CATCH3_CHECK_PROPERTY` API
 remains supported; it is described in
-[Progmasoft Catch3 additions](https://catch3.uk/docs/progmasoft-catch3/#property-testing).
+[Catch3 additions](https://catch3.uk/docs/progmasoft-catch3/#property-testing).
 
 ## Build and test
 
@@ -133,20 +137,20 @@ their package, target, header and pkg-config names differ.
 - [Catch2-compatible API reference](https://catch3.uk/docs/)
 - [Catch2 upstream project and source history](https://github.com/catchorg/Catch2)
 
-Issues and feature requests for Progmasoft Catch3 belong in the
+Issues and feature requests for Catch3 belong in the
 [Canonique/Catch3 issue tracker](https://github.com/Canonique/catch3/issues).
 
 ## License
 
 Catch2-originated files keep the Boost Software License 1.0
-([LICENSE.txt](LICENSE.txt)). Progmasoft-authored files are under the GNU Lesser
-General Public License, version 3 or later
+([LICENSE.txt](LICENSE.txt)). Catch3's own files, by Progmasoft and Canonique,
+are under the GNU Lesser General Public License, version 3 or later
 ([LICENSES/LGPL-3.0-or-later.txt](LICENSES/LGPL-3.0-or-later.txt), with the
 GPL-3.0 text it builds on beside it). Vendored libraries in `third_party/` keep
 their own licenses. [LICENSES/README.md](LICENSES/README.md) maps which file is
 under which license; releases before 0.5.0 keep the license they were published
-under. Progmasoft-authored code is also covered by the [Progmasoft Patent Grant
-1.1](PATENTS.md); Catch2-originated files are not.
+under. Catch3's own code is also covered by [a patent grant](PATENTS.md) of its
+owner, Progmasoft or Canonique; Catch2-originated files are not.
 
 Catch3 as a whole is therefore not under the Boost Software License: whoever
 uses the library uses its LGPL files, and the BSL-1.0 of the Catch2-originated

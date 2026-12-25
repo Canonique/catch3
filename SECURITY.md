@@ -1,6 +1,6 @@
 # Security policy
 
-Progmasoft Catch3 is an independent fork, not an official Catch2 release. Security reports for this repository must go to Canonique, not to upstream Catch2 maintainers.
+Catch3 is an independent fork, not an official Catch2 release. Security reports for this repository must go to Canonique, not to upstream Catch2 maintainers.
 
 ## Supported code
 

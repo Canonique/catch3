@@ -1,13 +1,13 @@
-# Progmasoft Catch3 additions
+# Catch3 additions
 
-Progmasoft Catch3 keeps Catch2's API for writing tests, its macros and the
+Catch3 keeps Catch2's API for writing tests, its macros and the
 `Catch::` namespace, and replaces Catch2's runner with its own. The
 [Catch3 runner](progmasoft-runner.md#top) runs tests in parallel worker
 processes and adds retries, flaky-test detection, quarantine, history,
 predictive ordering, test selection, sharding, time limits and failure
 analysis. The headers from before the rename to Canonique are in the
 `Progmasoft/Catch3` include tree; the files of the engine that come from Catch2
-keep its BSL-1.0 license, and Progmasoft's own API there is in the
+keep its BSL-1.0 license, and Catch3's own API there is in the
 `Progmasoft::Catch3` namespace.
 
 Features added since the rename are in the `Canonique/Catch3` include tree and
@@ -27,7 +27,7 @@ metamorphic oracles. New tests should use it. The value-shrinking
 [The roadmap](progmasoft-roadmap.md#top) lists what comes next.
 
 `<Progmasoft/Catch3.hpp>` is the umbrella header. It brings in the engine's
-`Progmasoft/Catch3/All.hpp` as well as the Progmasoft extensions, so it is convenient but
+`Progmasoft/Catch3/All.hpp` as well as Catch3's own extensions, so it is convenient but
 increases compile time. Include individual headers when a translation unit only
 needs a narrow part of the API.
 
@@ -458,7 +458,7 @@ Xmake and Premake materialize the default generated configuration header,
 C++17 test target.
 
 For project history, compatibility intent, license split, and current feature
-limits, read [Why Progmasoft Catch3?](why-catch3.md).
+limits, read [Why Catch3?](why-catch3.md).
 
 ## Build quick start
 
@@ -499,11 +499,10 @@ macOS can select Apple Clang with `CC=clang CXX=clang++` before configuration.
 
 ## Compatibility and licensing boundary
 
-Do not rename or rewrite Catch2 headers, `Catch` symbols, macros, runner options,
-or upstream coding style as part of this extension. New functionality belongs
-in separately licensed headers under `Canonique/Catch3` and uses PascalCase C++
-types/functions and project naming conventions. Catch2-originated source files
-remain under BSL-1.0; Progmasoft-authored source files are under
+The test macros and the `Catch::` names stay as they are. New functionality
+belongs in headers of its own under `Canonique/Catch3` and uses PascalCase C++
+types and functions. Catch2-originated source files remain under BSL-1.0;
+Catch3's own source files, by Progmasoft and Canonique, are under
 LGPL-3.0-or-later, as their headers say. The two
 areas are not relicensed as a whole. Any proposed upstream PR must be prepared
 under Catch2's contribution rules as a separate contribution, rather than

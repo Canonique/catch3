@@ -2,17 +2,19 @@
 # Catch3 documentation
 
 Catch3 keeps Catch2's API for writing tests, runs them with
-[its own runner](progmasoft-runner.md#top) and adds Progmasoft's C++17
-extensions. Start with the [tutorial](tutorial.md#top), then read
+[its own runner](progmasoft-runner.md#top) and adds C++17
+extensions of its own. Start with the [tutorial](tutorial.md#top), then read
 [the runner](progmasoft-runner.md#top), [what Catch3 adds](progmasoft-catch3.md),
 [native property testing](progmasoft-properties.md), [the roadmap](progmasoft-roadmap.md) and
 [why Catch3 exists](why-catch3.md).
 
 Every header is under `Progmasoft/Catch3/`, and the library is
-`Catch3::Catch3` (`find_package(Catch3)`, `//:catch3` in Bazel). The pages
-marked as compatibility references describe the test-writing API Catch3
-shares with Catch2: the macros and the `Catch::` namespace. Progmasoft's own
-API lives in the `Progmasoft::Catch3` namespace. Catch3 is not an official
+`Catch3::Catch3` (`find_package(Catch3)`, `//:catch3` in Bazel). Catch3 began
+as a fork of Catch2 3.16.1; it keeps the test macros and the `Catch::` names,
+but does not guarantee compatibility with Catch2, and
+[the release notes](release-notes.md#top) list every difference. Catch3's own
+API is in the `Progmasoft::Catch3` namespace, and what was added since the
+project moved to Canonique in `Canonique::Catch3`. Catch3 is not an official
 Catch2 release.
 
 ## Reference
