@@ -276,15 +276,36 @@ to exclude, a comma for "or". `--input-file` reads exact names from a file.
 | --- | --- |
 | `all` | every matching test (default) |
 | `failed` | tests that failed, crashed, timed out or flaked last time |
-| `changed` | tests defined in files Git reports as changed since `--changes-since` (default `HEAD`), staged or not, and untracked files |
+| `changed` | tests whose covered lines (with `--coverage-map`) or own source file Git reports as changed since `--changes-since` (default `HEAD`), staged or not, plus untracked files |
 | `new` | tests without a recorded result |
 | `smart` | changed, failed and new tests, those in quarantine, and those at least 50% likely to fail |
 
-Each selected test carries the reason it was selected into the reports.
+Each selected test carries the reason it was selected into the reports, and any
+narrowing `--select` prints a selection summary note with the breakdown and a
+reminder that `--select=all` runs the full suite.
 
-`--order=priority` (default) orders by the prediction above; `declared`,
-`name` and `random` are also available. Every test is seeded with the
-run's seed, wherever it runs, so the order does not change its random
+Pass `--coverage-map=PATH` (either a `coverage.json` file or a `--coverage=DIR`
+directory) to enable line-level change-impact selection and prioritization:
+
+```sh
+./tests --coverage=coverage
+# edit a function, then run only impacted tests first:
+./tests --select=changed --coverage-map=coverage
+# or run the full suite with impacted tests prioritized first:
+./tests --select=all --coverage-map=coverage
+```
+
+With `--coverage-map`, the runner parses Git's line-level unified diff
+(`--changes-since`, default `HEAD`), matches changed lines (and adjacent anchor
+lines around pure insertions or deletions) against each test's covered lines,
+and falls back to source-file matching for tests absent from the map (such as
+newly added tests).
+
+`--order=priority` (default) combines failure history, test duration and
+coverage of the change so that tests touching changed lines and likely to fail
+run fastest-first; untouched tests follow longest-first to keep workers busy.
+`declared`, `name` and `random` are also available. Every test is seeded with
+the run's seed, wherever it runs, so the order does not change its random
 numbers.
 
 `--shard=INDEX/COUNT` runs one of COUNT shards. A test goes to the shard a
@@ -518,7 +539,7 @@ as on the command line, with the key named in the message:
 | a whole number | `jobs`, `repeat`, `fail-fast`, `slowest`, `benchmark-samples`, `benchmark-resamples`, `benchmark-warmup-time` |
 | a whole number or a string | `retries` (`"auto"`, `"off"`), `seed` (`"random"`) |
 | a number | `timeout` (seconds), `benchmark-confidence-interval` |
-| a path, relative to the file | `junit`, `json`, `trace`, `shard-durations`; `history`, or `false` for none |
+| a path, relative to the file | `coverage-map`, `junit`, `json`, `trace`, `shard-durations`; `history`, or `false` for none |
 | an array of paths, each relative to the file | `incremental-input` |
 | an array of strings | `tests` (test specs), `warn`, `pass-env`, `incremental-env` |
 | `"quiet"`, `"normal"` or `"verbose"` | `verbosity` |

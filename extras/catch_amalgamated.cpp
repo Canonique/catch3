@@ -186,8 +186,161 @@ namespace Progmasoft::Catch3::Runner
     };
 } // namespace Progmasoft::Catch3::Runner
 
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
+#include <map>
+#include <string_view>
 #include <vector>
+
+namespace Canonique::Catch3::Runner
+{
+    /// Changed lines of one file reported by Git since a base revision.
+    struct ChangedFileLines final
+    {
+        /// Absolute path to the changed file (resolved against the checkout
+        /// root when available).
+        std::filesystem::path file;
+        /// Sorted, deduplicated 1-based line numbers in the base revision
+        /// affected by modifications or deletions, plus adjacent anchor lines
+        /// around pure insertions.
+        std::vector<std::size_t> oldLines;
+        /// Sorted, deduplicated 1-based line numbers in the working tree
+        /// affected by modifications or insertions, plus adjacent anchor lines
+        /// around pure deletions.
+        std::vector<std::size_t> newLines;
+        /// True when line-level hunks are unavailable (such as untracked or
+        /// binary files); any test covering the file is considered impacted.
+        bool wholeFile = false;
+    };
+
+    /// Covered lines of one source file for a single test case.
+    struct CoveredFileLines final
+    {
+        std::filesystem::path file;
+        /// Sorted, deduplicated 1-based executed line numbers.
+        std::vector<std::size_t> lines;
+    };
+
+    /// Per-test coverage record loaded from a version 1 `coverage.json` map.
+    struct TestCoverageEntry final
+    {
+        std::string name;
+        std::vector<CoveredFileLines> files;
+    };
+
+    /// Per-test coverage map used to match Git changes to impacted tests.
+    class CoverageImpactMap final
+    {
+    public:
+        /// Adds or merges one test's covered files and executed lines.
+        void
+        AddTest(TestCoverageEntry entry);
+
+        /// Returns the coverage entry for `testName`, or `nullptr` if absent.
+        [[nodiscard]] const TestCoverageEntry *
+        FindTest(const std::string &testName) const noexcept;
+
+        /// All test coverage entries in insertion order.
+        [[nodiscard]] const std::vector<TestCoverageEntry> &
+        Tests() const noexcept
+        {
+            return tests_;
+        }
+
+        [[nodiscard]] bool
+        Empty() const noexcept
+        {
+            return tests_.empty();
+        }
+
+    private:
+        std::vector<TestCoverageEntry> tests_;
+        std::map<std::string, std::size_t> indexByName_;
+    };
+
+    /// Overlap between one test's covered lines and a set of Git changes.
+    struct ImpactMatch final
+    {
+        /// Changed lines (or insertion/deletion anchor lines) hit by the test.
+        std::size_t changedLinesHit = 0;
+        /// Distinct changed files impacted by the test.
+        std::size_t changedFilesHit = 0;
+        /// True when impact matched via a whole-file change without line hunks.
+        bool wholeFileFallback = false;
+        /// First matched changed file, for human-readable selection reasons.
+        std::filesystem::path matchedFile;
+
+        [[nodiscard]] bool
+        Impacted() const noexcept
+        {
+            return changedLinesHit > 0 || wholeFileFallback;
+        }
+    };
+
+    /// Counts recorded while selecting and prioritizing tests for a run.
+    struct SelectionSummary final
+    {
+        std::string selectionMode;
+        std::size_t candidates = 0;
+        std::size_t selected = 0;
+        std::size_t byCoverage = 0;
+        std::size_t bySourceFile = 0;
+        std::size_t byHistory = 0;
+        std::size_t byDependency = 0;
+        std::size_t prioritizedByImpact = 0;
+    };
+
+    /// Parses unified diff output (`git diff --unified=0 --no-renames`) into
+    /// per-file changed line ranges resolved against `repoRoot`.
+    [[nodiscard]] std::vector<ChangedFileLines>
+    ParseUnifiedDiff(std::string_view diffText,
+                     const std::filesystem::path &repoRoot = {});
+
+    /// Loads a version 1 per-test coverage map from either a `coverage.json`
+    /// file or a `--coverage=DIR` directory containing `coverage.json`.
+    [[nodiscard]] Progmasoft::Catch3::Runner::Expected<CoverageImpactMap>
+    LoadCoverageImpactMap(const std::filesystem::path &path);
+
+    /// Evaluates how strongly `changedFiles` impact the test described by
+    /// `coverage`.
+    [[nodiscard]] ImpactMatch
+    EvaluateTestImpact(const TestCoverageEntry &coverage,
+                       const std::vector<ChangedFileLines> &changedFiles);
+
+    /// Formats a human-readable selection reason for a test matched by
+    /// coverage of changed lines. Returns empty when `!impact.Impacted()`.
+    [[nodiscard]] std::string
+    FormatImpactReason(const ImpactMatch &impact);
+
+    /// Combines historical failure probability with change impact into an
+    /// effective failure probability in `[0.0, 1.0]`. When there is no change
+    /// impact, returns `historicalProbability` unchanged.
+    [[nodiscard]] double
+    EffectiveFailureProbability(double historicalProbability,
+                                const ImpactMatch &impact,
+                                bool sourceFileChanged) noexcept;
+
+    /// Computes failures-per-second priority score from effective failure
+    /// probability and predicted test duration.
+    [[nodiscard]] double
+    PrioritizationScore(double effectiveProbability,
+                        std::int64_t predictedMicroseconds) noexcept;
+
+    /// Formats the always-reported selection summary note for non-`all`
+    /// selections, reminding the user that `--select=all` runs the full suite.
+    [[nodiscard]] std::string
+    FormatSelectionSummary(const SelectionSummary &summary);
+
+    /// Formats the prioritization note when a full run (`--select=all`) orders
+    /// change-impacted tests ahead of untouched tests.
+    [[nodiscard]] std::string
+    FormatPrioritizationSummary(std::size_t prioritizedByImpact,
+                                std::size_t totalTests);
+} // namespace Canonique::Catch3::Runner
 
 namespace Progmasoft::Catch3::Runner
 {
@@ -199,6 +352,9 @@ namespace Progmasoft::Catch3::Runner
         /// Changed since the revision, staged or not, and untracked files;
         /// absolute paths.
         std::vector<std::filesystem::path> files;
+        /// Per-file changed line ranges parsed from the Git diff, plus
+        /// whole-file entries for untracked or binary files.
+        std::vector<Canonique::Catch3::Runner::ChangedFileLines> lineChanges;
     };
 
     /// The changes since `revision` (HEAD when empty) in the checkout that
@@ -224,8 +380,6 @@ namespace Progmasoft::Catch3::Runner
 // Copyright (c) 2026 Progmasoft.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-#include <cstddef>
-#include <cstdint>
 
 namespace Progmasoft::Catch3
 {
@@ -500,7 +654,6 @@ namespace Progmasoft::Catch3
     IsFailure(Outcome outcome) noexcept;
 } // namespace Progmasoft::Catch3
 #include <chrono>
-#include <map>
 
 // Copyright (c) 2026 Progmasoft.
 // SPDX-License-Identifier: LGPL-3.0-or-later
@@ -508,7 +661,6 @@ namespace Progmasoft::Catch3
 
 #include <initializer_list>
 #include <memory>
-#include <string_view>
 
 namespace Progmasoft::Catch3::Runner
 {
@@ -1080,6 +1232,9 @@ namespace Progmasoft::Catch3::Runner
         std::vector<std::string> paths;
         Selection selection = Selection::kAll;
         std::string changesSince;
+        /// Per-test coverage map (coverage.json or --coverage directory) used
+        /// for change-impact test selection and priority ordering.
+        std::string coverageMap;
         bool incremental = false;
         /// Files and directories the tests read: an incremental run keeps
         /// a result only while their contents are unchanged.
@@ -1240,6 +1395,9 @@ namespace Progmasoft::Catch3::Runner
         const History *history = nullptr;
         /// Present when Git answered.
         const Changes *changes = nullptr;
+        /// Present when a per-test coverage map was loaded (`--coverage-map`).
+        const Canonique::Catch3::Runner::CoverageImpactMap *coverageMap =
+            nullptr;
         /// A digest of the test binary.
         std::string binaryFingerprint;
         /// A digest of the declared inputs, DeclaredInputsDigest; empty when
@@ -13078,17 +13236,46 @@ namespace Progmasoft::Catch3::Runner
         {
             return changed.GetError();
         }
+        auto diff = Git(changes.root,
+                        {"diff",
+                         "--unified=0",
+                         "--no-renames",
+                         "--no-ext-diff",
+                         "--src-prefix=a/",
+                         "--dst-prefix=b/",
+                         base});
         auto untracked = Git(changes.root,
                              {"ls-files", "--others", "--exclude-standard"});
         for (const auto &line : Lines(*changed))
         {
             changes.files.push_back(changes.root / line);
         }
+        if (diff)
+        {
+            changes.lineChanges =
+                Canonique::Catch3::Runner::ParseUnifiedDiff(*diff,
+                                                            changes.root);
+        }
+        else
+        {
+            for (const auto &file : changes.files)
+            {
+                Canonique::Catch3::Runner::ChangedFileLines entry;
+                entry.file = file;
+                entry.wholeFile = true;
+                changes.lineChanges.push_back(std::move(entry));
+            }
+        }
         if (untracked)
         {
             for (const auto &line : Lines(*untracked))
             {
-                changes.files.push_back(changes.root / line);
+                const auto path = changes.root / line;
+                changes.files.push_back(path);
+                Canonique::Catch3::Runner::ChangedFileLines entry;
+                entry.file = path;
+                entry.wholeFile = true;
+                changes.lineChanges.push_back(std::move(entry));
             }
         }
         return changes;
@@ -14667,6 +14854,22 @@ namespace Progmasoft::Catch3::Runner
                      options.changesSince = *value;
                      return Status::Ok();
                  }},
+                {"coverage-map",
+                 '\0',
+                 Takes::kValue,
+                 "PATH",
+                 "Selecting tests",
+                 "per-test coverage.json (or --coverage directory) for "
+                 "change-impact selection and priority ordering",
+                 [](Options &options, const std::optional<std::string> &value) {
+                     if (value->empty())
+                     {
+                         return Status{Error{
+                             "--coverage-map needs a file or directory"}};
+                     }
+                     options.coverageMap = *value;
+                     return Status::Ok();
+                 }},
                 {"incremental",
                  '\0',
                  Takes::kNothing,
@@ -15797,6 +16000,53 @@ namespace Progmasoft::Catch3::Runner
             }
             return index;
         }
+
+        std::string
+        SelectionName(Selection selection)
+        {
+            switch (selection)
+            {
+                case Selection::kAll:
+                    return "all";
+                case Selection::kFailed:
+                    return "failed";
+                case Selection::kChanged:
+                    return "changed";
+                case Selection::kNew:
+                    return "new";
+                case Selection::kSmart:
+                    return "smart";
+            }
+            return "all";
+        }
+
+        bool
+        LineInSorted(const std::vector<std::size_t> &lines, std::size_t line)
+        {
+            return std::binary_search(lines.begin(), lines.end(), line);
+        }
+
+        bool
+        SourceLineChanged(
+            const std::string &file,
+            std::size_t line,
+            const std::vector<Canonique::Catch3::Runner::ChangedFileLines>
+                &changedFiles)
+        {
+            for (const auto &changed : changedFiles)
+            {
+                if (!SameSourceFile(changed.file, file))
+                {
+                    continue;
+                }
+                if (changed.wholeFile || LineInSorted(changed.oldLines, line) ||
+                    LineInSorted(changed.newLines, line))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
     } // namespace
 
     unsigned
@@ -15829,6 +16079,72 @@ namespace Progmasoft::Catch3::Runner
             tests.size());
         std::vector<std::optional<std::uint32_t>> replaySeeds(tests.size());
 
+        namespace ChangeImpact = Canonique::Catch3::Runner;
+        std::vector<ChangeImpact::ChangedFileLines> effectiveLineChanges;
+        bool hasLineGranularity = false;
+        if (inputs.changes != nullptr)
+        {
+            if (!inputs.changes->lineChanges.empty())
+            {
+                effectiveLineChanges = inputs.changes->lineChanges;
+                hasLineGranularity = true;
+            }
+            else if (!inputs.changes->files.empty())
+            {
+                effectiveLineChanges.reserve(inputs.changes->files.size());
+                for (const auto &file : inputs.changes->files)
+                {
+                    ChangeImpact::ChangedFileLines entry;
+                    entry.file = file;
+                    entry.wholeFile = true;
+                    effectiveLineChanges.push_back(std::move(entry));
+                }
+            }
+        }
+
+        std::vector<ChangeImpact::ImpactMatch> impacts(tests.size());
+        std::vector<bool> sourceChanged(tests.size(), false);
+        for (const std::size_t index : inputs.matched)
+        {
+            if (inputs.changes == nullptr)
+            {
+                continue;
+            }
+            const TestEntry &entry = tests[index];
+            bool fileChanged = false;
+            for (const auto &file : inputs.changes->files)
+            {
+                if (SameSourceFile(file, entry.file))
+                {
+                    fileChanged = true;
+                    break;
+                }
+            }
+            if (inputs.coverageMap != nullptr)
+            {
+                if (const auto *covered =
+                        inputs.coverageMap->FindTest(entry.name))
+                {
+                    impacts[index] = ChangeImpact::EvaluateTestImpact(
+                        *covered, effectiveLineChanges);
+                    if (!impacts[index].Impacted() && fileChanged)
+                    {
+                        sourceChanged[index] =
+                            !hasLineGranularity ||
+                            SourceLineChanged(entry.file,
+                                              entry.line,
+                                              effectiveLineChanges);
+                    }
+                    continue;
+                }
+            }
+            sourceChanged[index] = fileChanged;
+        }
+
+        ChangeImpact::SelectionSummary summary;
+        summary.selectionMode = SelectionName(options.selection);
+        summary.candidates = inputs.matched.size();
+
         // 1. Selection.
         if (options.replayFailures)
         {
@@ -15858,15 +16174,6 @@ namespace Progmasoft::Catch3::Runner
         }
         else
         {
-            const bool needsChanges =
-                options.selection == Selection::kChanged ||
-                options.selection == Selection::kSmart;
-            if (needsChanges && inputs.changes == nullptr)
-            {
-                plan.notes.emplace_back(
-                    "Git could not list the changed files, so no test is "
-                    "selected for a change");
-            }
             for (const std::size_t index : inputs.matched)
             {
                 const TestEntry &entry = tests[index];
@@ -15875,24 +16182,19 @@ namespace Progmasoft::Catch3::Runner
                 const bool failedLast =
                     last != nullptr && (IsFailure(last->outcome) || last->flaky);
                 const bool isNew = last == nullptr;
-                bool changed = false;
-                if (inputs.changes != nullptr)
-                {
-                    for (const auto &file : inputs.changes->files)
-                    {
-                        if (SameSourceFile(file, entry.file))
-                        {
-                            changed = true;
-                            break;
-                        }
-                    }
-                }
+                const bool coveredChange = impacts[index].Impacted();
+                const bool changed = sourceChanged[index];
                 const double probability =
                     past == nullptr ? 0.3 : past->FailureProbability();
                 switch (options.selection)
                 {
                     case Selection::kAll:
                         selected[index] = true;
+                        if (coveredChange)
+                        {
+                            reasons[index] =
+                                ChangeImpact::FormatImpactReason(impacts[index]);
+                        }
                         break;
                     case Selection::kFailed:
                         if (failedLast)
@@ -15900,6 +16202,7 @@ namespace Progmasoft::Catch3::Runner
                             selected[index] = true;
                             reasons[index] = last->flaky ? "flaky last run"
                                                          : "failed last run";
+                            ++summary.byHistory;
                         }
                         break;
                     case Selection::kNew:
@@ -15907,36 +16210,56 @@ namespace Progmasoft::Catch3::Runner
                         {
                             selected[index] = true;
                             reasons[index] = "no earlier result";
+                            ++summary.byHistory;
                         }
                         break;
                     case Selection::kChanged:
-                        if (changed)
+                        if (coveredChange)
+                        {
+                            selected[index] = true;
+                            reasons[index] =
+                                ChangeImpact::FormatImpactReason(impacts[index]);
+                            ++summary.byCoverage;
+                        }
+                        else if (changed)
                         {
                             selected[index] = true;
                             reasons[index] = "its source file changed";
+                            ++summary.bySourceFile;
                         }
                         break;
                     case Selection::kSmart:
-                        if (changed)
+                        if (coveredChange)
+                        {
+                            reasons[index] =
+                                ChangeImpact::FormatImpactReason(impacts[index]);
+                            ++summary.byCoverage;
+                        }
+                        else if (changed)
                         {
                             reasons[index] = "its source file changed";
+                            ++summary.bySourceFile;
                         }
                         else if (failedLast)
                         {
                             reasons[index] = "failed last run";
+                            ++summary.byHistory;
                         }
                         else if (isNew)
                         {
                             reasons[index] = "no earlier result";
+                            ++summary.byHistory;
                         }
                         else if (probability >= 0.5)
                         {
                             reasons[index] = "likely to fail (" +
                                              Percent(probability) + ")";
+                            ++summary.byHistory;
                         }
                         else if (past != nullptr && past->quarantine)
                         {
                             reasons[index] = "in quarantine";
+                            ++summary.byHistory;
                         }
                         selected[index] = !reasons[index].empty();
                         break;
@@ -15973,6 +16296,7 @@ namespace Progmasoft::Catch3::Runner
                     selected[dependency->index] = true;
                     reasons[dependency->index] =
                         "needed by '" + tests[index].name + "'";
+                    ++summary.byDependency;
                     pending.push_back(dependency->index);
                 }
             }
@@ -16175,8 +16499,17 @@ namespace Progmasoft::Catch3::Runner
             test.entry = &entry;
             test.selectionReason = reasons[index];
             test.fingerprint = plan.fingerprints[entry.key];
-            test.failureProbability =
+            const double historicalProbability =
                 past == nullptr ? 0.3 : past->FailureProbability();
+            test.failureProbability =
+                ChangeImpact::EffectiveFailureProbability(
+                    historicalProbability,
+                    impacts[index],
+                    sourceChanged[index]);
+            if (impacts[index].Impacted() || sourceChanged[index])
+            {
+                ++summary.prioritizedByImpact;
+            }
             test.flakyHistory = past != nullptr && past->FlakyEvents(20) > 0;
             const auto median =
                 past == nullptr ? std::nullopt : past->DurationPercentile(0.5);
@@ -16258,18 +16591,17 @@ namespace Progmasoft::Catch3::Runner
             }
             case Order::kPriority:
             {
-                // Tests likely to fail go first, the most failures per second
-                // first, so a failing run fails early. The rest go longest
-                // first, which keeps the workers busy until the end.
+                // Tests likely to fail or impacted by a change go first, the
+                // most expected failures per second first, so a failing run
+                // fails early. The rest go longest first, which keeps the
+                // workers busy until the end.
                 const auto risky = [&](std::size_t index) {
                     return planned.at(index).failureProbability >= 0.5;
                 };
                 const auto rate = [&](std::size_t index) {
                     const auto &test = planned.at(index);
-                    const double seconds = std::max(
-                        0.05,
-                        static_cast<double>(test.predictedMicroseconds) / 1e6);
-                    return test.failureProbability / seconds;
+                    return ChangeImpact::PrioritizationScore(
+                        test.failureProbability, test.predictedMicroseconds);
                 };
                 std::stable_sort(
                     order.begin(),
@@ -16325,6 +16657,52 @@ namespace Progmasoft::Catch3::Runner
                 test.replaySequence = std::move(sequence);
             }
             plan.tests.push_back(std::move(test));
+        }
+
+        // 8. Selection and prioritization reporting (never silent).
+        summary.selected = plan.tests.size() + plan.kept.size();
+        if (!options.replayFailures)
+        {
+            if (options.selection != Selection::kAll)
+            {
+                if (options.selection == Selection::kChanged &&
+                    inputs.changes == nullptr)
+                {
+                    plan.notes.emplace_back(
+                        "Git could not list the changed files, so 0 of " +
+                        std::to_string(summary.candidates) +
+                        " test(s) selected (--select=changed; pass "
+                        "--select=all for a full run)");
+                }
+                else
+                {
+                    if (options.selection == Selection::kSmart &&
+                        inputs.changes == nullptr)
+                    {
+                        plan.notes.emplace_back(
+                            "Git could not list the changed files, so no test "
+                            "is selected for a change");
+                    }
+                    plan.notes.push_back(
+                        ChangeImpact::FormatSelectionSummary(summary));
+                }
+            }
+            else if (inputs.coverageMap != nullptr)
+            {
+                if (inputs.changes == nullptr)
+                {
+                    plan.notes.emplace_back(
+                        "--coverage-map: Git could not list the changed files, "
+                        "so change-impact prioritization was skipped");
+                }
+                else if (options.order == Order::kPriority &&
+                         summary.prioritizedByImpact > 0)
+                {
+                    plan.notes.push_back(
+                        ChangeImpact::FormatPrioritizationSummary(
+                            summary.prioritizedByImpact, plan.tests.size()));
+                }
+            }
         }
         return plan;
     }
@@ -17793,6 +18171,7 @@ namespace Progmasoft::Catch3::Runner
                 // Selecting tests.
                 { "select", ValueKind::kWord },
                 { "changes-since", ValueKind::kWord },
+                { "coverage-map", ValueKind::kPath },
                 { "incremental", ValueKind::kFlag },
                 { "incremental-input", ValueKind::kPaths },
                 { "incremental-env", ValueKind::kWords },
@@ -21031,18 +21410,76 @@ namespace Progmasoft::Catch3
                 }
                 return Catch::InvalidTestSpecExitCode;
             }
+            std::optional<Canonique::Catch3::Runner::CoverageImpactMap>
+                coverageMap;
+            if (!options.coverageMap.empty())
+            {
+                auto loaded
+                    = Canonique::Catch3::Runner::LoadCoverageImpactMap(
+                        options.coverageMap);
+                if (!loaded)
+                {
+                    PrintError(loaded.GetError().Message());
+                    return Catch::UnspecifiedErrorExitCode;
+                }
+                coverageMap = std::move(*loaded);
+            }
+
             std::vector<std::string> unmatched;
             auto matched = catalog->Match(config, unmatched);
+            const std::filesystem::path historyFile
+                = HistoryFileOf(options, program, programName);
+            std::optional<Runner::Changes> changes;
+            const auto readChanges = [&] {
+                if (changes)
+                {
+                    return;
+                }
+                auto read = Runner::ReadChanges(SourceDirectory(*catalog),
+                                                options.changesSince);
+                if (read)
+                {
+                    changes = std::move(*read);
+                }
+                else if (options.selection == Runner::Selection::kChanged
+                         || options.selection == Runner::Selection::kSmart)
+                {
+                    notes.push_back(read.GetError().Message());
+                }
+            };
             if (options.mode == Runner::Mode::kListTests
                 || options.mode == Runner::Mode::kListTags)
             {
-                if (options.shard.count > 1)
+                if (options.shard.count > 1
+                    || options.selection != Runner::Selection::kAll)
                 {
-                    // A shard lists the tests it would run, dependencies
-                    // included, in registration order.
+                    // A shard or selection lists the tests it would run,
+                    // dependencies included, in registration order.
+                    Runner::History listHistory;
+                    const bool needsHistory
+                        = options.historyEnabled
+                          && (options.selection == Runner::Selection::kFailed
+                              || options.selection == Runner::Selection::kNew
+                              || options.selection == Runner::Selection::kSmart);
+                    if (needsHistory)
+                    {
+                        if (auto loaded = Runner::History::Load(historyFile))
+                        {
+                            listHistory = std::move(*loaded);
+                        }
+                    }
+                    if (options.selection == Runner::Selection::kChanged
+                        || options.selection == Runner::Selection::kSmart)
+                    {
+                        readChanges();
+                    }
                     Runner::PlanInputs inputs;
                     inputs.catalog = &*catalog;
                     inputs.matched = matched;
+                    inputs.history = needsHistory ? &listHistory : nullptr;
+                    inputs.changes = changes ? &*changes : nullptr;
+                    inputs.coverageMap
+                        = coverageMap ? &*coverageMap : nullptr;
                     Runner::Options listing = options;
                     listing.order = Runner::Order::kDeclared;
                     auto plan = Runner::MakePlan(listing, inputs);
@@ -21061,8 +21498,6 @@ namespace Progmasoft::Catch3
                 return List(options, *catalog, matched, programName);
             }
 
-            const std::filesystem::path historyFile
-                = HistoryFileOf(options, program, programName);
             Runner::History history;
             if (options.historyEnabled
                 || options.mode == Runner::Mode::kAnalytics)
@@ -21090,26 +21525,9 @@ namespace Progmasoft::Catch3
                 binaryFingerprint = digest ? *digest : std::string{};
             }
 
-            std::optional<Runner::Changes> changes;
-            const auto readChanges = [&] {
-                if (changes)
-                {
-                    return;
-                }
-                auto read = Runner::ReadChanges(SourceDirectory(*catalog),
-                                                options.changesSince);
-                if (read)
-                {
-                    changes = std::move(*read);
-                }
-                else if (options.selection == Runner::Selection::kChanged
-                         || options.selection == Runner::Selection::kSmart)
-                {
-                    notes.push_back(read.GetError().Message());
-                }
-            };
             if (options.selection == Runner::Selection::kChanged
-                || options.selection == Runner::Selection::kSmart)
+                || options.selection == Runner::Selection::kSmart
+                || coverageMap.has_value())
             {
                 readChanges();
             }
@@ -21120,6 +21538,7 @@ namespace Progmasoft::Catch3
             inputs.unmatchedSpecs = unmatched;
             inputs.history = options.historyEnabled ? &history : nullptr;
             inputs.changes = changes ? &*changes : nullptr;
+            inputs.coverageMap = coverageMap ? &*coverageMap : nullptr;
             inputs.binaryFingerprint = binaryFingerprint;
             if (options.historyEnabled || options.incremental)
             {
@@ -21255,6 +21674,15 @@ namespace Progmasoft::Catch3
             analysis.changesSince = options.changesSince;
             Runner::Analyze(run, analysis);
             console.RunEnded(run);
+
+            // Include planning notes (such as selection and prioritization
+            // summaries) in machine-readable reports without printing them a
+            // second time to the console.
+            if (!plan->notes.empty())
+            {
+                run.notes.insert(
+                    run.notes.begin(), plan->notes.begin(), plan->notes.end());
+            }
 
             const bool reportMissing
                 = !WriteReports(options, run) || coverageFailed;
@@ -23098,5 +23526,840 @@ namespace Canonique::Catch3::Runner
         }
 
         return result;
+    }
+} // namespace Canonique::Catch3::Runner
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+
+namespace Canonique::Catch3::Runner
+{
+    namespace
+    {
+        using Detail::PathText;
+        using Progmasoft::Catch3::Runner::Error;
+        using Progmasoft::Catch3::Runner::Expected;
+        using Progmasoft::Catch3::Runner::JsonValue;
+        using Progmasoft::Catch3::Runner::ParseJson;
+        using Progmasoft::Catch3::Runner::ReadFile;
+        using Progmasoft::Catch3::Runner::SameSourceFile;
+
+        /// Maximum lines expanded from a single diff hunk before falling back
+        /// to whole-file impact to avoid excessive memory on pathological
+        /// input.
+        constexpr std::size_t kMaxHunkLines = 1000000;
+
+        constexpr std::uint64_t kCoverageMapVersion = 1;
+
+        void
+        SortAndUnique(std::vector<std::size_t> &values)
+        {
+            std::sort(values.begin(), values.end());
+            values.erase(std::unique(values.begin(), values.end()),
+                         values.end());
+        }
+
+        bool
+        StartsWith(std::string_view text, std::string_view prefix) noexcept
+        {
+            return text.size() >= prefix.size()
+                   && text.substr(0, prefix.size()) == prefix;
+        }
+
+        /// Parses a non-negative base-10 integer starting at `position`.
+        bool
+        ParseSize(std::string_view text,
+                  std::size_t &position,
+                  std::size_t &value) noexcept
+        {
+            if (position >= text.size() || text[position] < '0'
+                || text[position] > '9')
+            {
+                return false;
+            }
+            std::size_t result = 0;
+            constexpr std::size_t kLimit
+                = std::numeric_limits<std::size_t>::max() / 10;
+            while (position < text.size() && text[position] >= '0'
+                   && text[position] <= '9')
+            {
+                const auto digit
+                    = static_cast<std::size_t>(text[position] - '0');
+                if (result > kLimit
+                    || (result == kLimit
+                        && digit
+                               > std::numeric_limits<std::size_t>::max() % 10))
+                {
+                    return false;
+                }
+                result = result * 10 + digit;
+                ++position;
+            }
+            value = result;
+            return true;
+        }
+
+        /// Decodes a Git diff path token (either bare or C-quoted `"..."`).
+        std::string
+        UnquoteGitPath(std::string_view raw)
+        {
+            while (!raw.empty() && (raw.front() == ' ' || raw.front() == '\t'))
+            {
+                raw.remove_prefix(1);
+            }
+            if (raw.empty())
+            {
+                return {};
+            }
+            if (raw.front() != '"')
+            {
+                const auto tab = raw.find('\t');
+                if (tab != std::string_view::npos)
+                {
+                    raw = raw.substr(0, tab);
+                }
+                return std::string{ raw };
+            }
+            std::string decoded;
+            decoded.reserve(raw.size());
+            std::size_t index = 1;
+            while (index < raw.size() && raw[index] != '"')
+            {
+                if (raw[index] != '\\' || index + 1 >= raw.size())
+                {
+                    decoded.push_back(raw[index]);
+                    ++index;
+                    continue;
+                }
+                ++index;
+                const char escaped = raw[index];
+                if (escaped >= '0' && escaped <= '7' && index + 2 < raw.size()
+                    && raw[index + 1] >= '0' && raw[index + 1] <= '7'
+                    && raw[index + 2] >= '0' && raw[index + 2] <= '7')
+                {
+                    const unsigned byte
+                        = static_cast<unsigned>(escaped - '0') * 64U
+                          + static_cast<unsigned>(raw[index + 1] - '0') * 8U
+                          + static_cast<unsigned>(raw[index + 2] - '0');
+                    decoded.push_back(static_cast<char>(byte));
+                    index += 3;
+                    continue;
+                }
+                switch (escaped)
+                {
+                    case '\\':
+                    case '"':
+                        decoded.push_back(escaped);
+                        break;
+                    case 't':
+                        decoded.push_back('\t');
+                        break;
+                    case 'r':
+                        decoded.push_back('\r');
+                        break;
+                    case 'n':
+                        decoded.push_back('\n');
+                        break;
+                    default:
+                        decoded.push_back(escaped);
+                        break;
+                }
+                ++index;
+            }
+            return decoded;
+        }
+
+        std::string
+        StripDiffPrefix(std::string path)
+        {
+            if (path == "/dev/null")
+            {
+                return {};
+            }
+            if (StartsWith(path, "a/") || StartsWith(path, "b/"))
+            {
+                path.erase(0, 2);
+            }
+            return path;
+        }
+
+        /// Reads one token (quoted or unquoted) from a `diff --git` header.
+        std::string
+        NextDiffHeaderToken(std::string_view line, std::size_t &position)
+        {
+            while (position < line.size() && line[position] == ' ')
+            {
+                ++position;
+            }
+            if (position >= line.size())
+            {
+                return {};
+            }
+            if (line[position] == '"')
+            {
+                const std::size_t start = position;
+                ++position;
+                while (position < line.size())
+                {
+                    if (line[position] == '\\' && position + 1 < line.size())
+                    {
+                        position += 2;
+                        continue;
+                    }
+                    if (line[position] == '"')
+                    {
+                        ++position;
+                        break;
+                    }
+                    ++position;
+                }
+                return UnquoteGitPath(line.substr(start, position - start));
+            }
+            const std::size_t start = position;
+            while (position < line.size() && line[position] != ' ')
+            {
+                ++position;
+            }
+            return std::string{ line.substr(start, position - start) };
+        }
+
+        /// Extracts the destination path from `diff --git a/<p> b/<p>` as a
+        /// fallback for binary patches that omit `---`/`+++` lines.
+        std::string
+        ParseDiffGitDestination(std::string_view line)
+        {
+            constexpr std::string_view kPrefix = "diff --git ";
+            if (!StartsWith(line, kPrefix))
+            {
+                return {};
+            }
+            const std::string_view rest = line.substr(kPrefix.size());
+            if (!rest.empty() && rest.front() == '"')
+            {
+                std::size_t pos = 0;
+                (void)NextDiffHeaderToken(rest, pos);
+                const std::string second = NextDiffHeaderToken(rest, pos);
+                return StripDiffPrefix(second);
+            }
+            // For unquoted paths (which may contain spaces when Git does not
+            // quote spaces), locate the ` b/` delimiter from the right.
+            const auto marker = rest.rfind(" b/");
+            if (marker != std::string_view::npos)
+            {
+                return std::string{ rest.substr(marker + 3) };
+            }
+            std::size_t pos = 0;
+            (void)NextDiffHeaderToken(rest, pos);
+            return StripDiffPrefix(NextDiffHeaderToken(rest, pos));
+        }
+
+        struct ParsedHunk final
+        {
+            std::size_t oldStart = 0;
+            std::size_t oldCount = 0;
+            std::size_t newStart = 0;
+            std::size_t newCount = 0;
+        };
+
+        std::optional<ParsedHunk>
+        ParseHunkHeader(std::string_view line) noexcept
+        {
+            constexpr std::string_view kPrefix = "@@ -";
+            if (!StartsWith(line, kPrefix))
+            {
+                return std::nullopt;
+            }
+            std::size_t pos = kPrefix.size();
+            ParsedHunk hunk;
+            if (!ParseSize(line, pos, hunk.oldStart))
+            {
+                return std::nullopt;
+            }
+            if (pos < line.size() && line[pos] == ',')
+            {
+                ++pos;
+                if (!ParseSize(line, pos, hunk.oldCount))
+                {
+                    return std::nullopt;
+                }
+            }
+            else
+            {
+                hunk.oldCount = 1;
+            }
+            if (pos + 2 > line.size() || line[pos] != ' '
+                || line[pos + 1] != '+')
+            {
+                return std::nullopt;
+            }
+            pos += 2;
+            if (!ParseSize(line, pos, hunk.newStart))
+            {
+                return std::nullopt;
+            }
+            if (pos < line.size() && line[pos] == ',')
+            {
+                ++pos;
+                if (!ParseSize(line, pos, hunk.newCount))
+                {
+                    return std::nullopt;
+                }
+            }
+            else
+            {
+                hunk.newCount = 1;
+            }
+            if (pos + 3 > line.size() || line.substr(pos, 3) != " @@")
+            {
+                return std::nullopt;
+            }
+            return hunk;
+        }
+
+        void
+        RecordHunkRange(std::vector<std::size_t> &target,
+                        std::size_t start,
+                        std::size_t count,
+                        bool &wholeFile)
+        {
+            if (count > kMaxHunkLines)
+            {
+                wholeFile = true;
+                return;
+            }
+            if (count == 0)
+            {
+                // Pure insertion or deletion: anchor the immediately
+                // surrounding lines so coverage maps captured before or after
+                // the edit still match tests executing across the edit point.
+                if (start > 0)
+                {
+                    target.push_back(start);
+                }
+                target.push_back(start + 1);
+                return;
+            }
+            const std::size_t begin = start == 0 ? 1 : start;
+            for (std::size_t offset = 0; offset < count; ++offset)
+            {
+                target.push_back(begin + offset);
+            }
+        }
+
+        /// Counts common elements between two sorted line lists in linear time.
+        std::size_t
+        CountSortedIntersection(const std::vector<std::size_t> &left,
+                                const std::vector<std::size_t> &right) noexcept
+        {
+            std::size_t count = 0;
+            std::size_t leftIndex = 0;
+            std::size_t rightIndex = 0;
+            while (leftIndex < left.size() && rightIndex < right.size())
+            {
+                if (left[leftIndex] < right[rightIndex])
+                {
+                    ++leftIndex;
+                }
+                else if (right[rightIndex] < left[leftIndex])
+                {
+                    ++rightIndex;
+                }
+                else
+                {
+                    ++count;
+                    ++leftIndex;
+                    ++rightIndex;
+                }
+            }
+            return count;
+        }
+
+        std::optional<std::uint64_t>
+        ReadWholeNumber(const JsonValue &value) noexcept
+        {
+            if (!value.IsNumber())
+            {
+                return std::nullopt;
+            }
+            const double number = value.AsNumber();
+            if (!std::isfinite(number) || number < 0.0
+                || number > std::floor(number) || number > 9007199254740992.0)
+            {
+                return std::nullopt;
+            }
+            return static_cast<std::uint64_t>(number);
+        }
+
+        std::string
+        DisplayFileName(const std::filesystem::path &path)
+        {
+            const auto name = path.filename();
+            return name.empty() ? PathText(path) : PathText(name);
+        }
+    } // namespace
+
+    void
+    CoverageImpactMap::AddTest(TestCoverageEntry entry)
+    {
+        for (auto &file : entry.files)
+        {
+            SortAndUnique(file.lines);
+        }
+        const auto existing = indexByName_.find(entry.name);
+        if (existing == indexByName_.end())
+        {
+            const std::size_t index = tests_.size();
+            indexByName_.emplace(entry.name, index);
+            tests_.push_back(std::move(entry));
+            return;
+        }
+        TestCoverageEntry &target = tests_[existing->second];
+        for (auto &incoming : entry.files)
+        {
+            const auto found
+                = std::find_if(target.files.begin(),
+                               target.files.end(),
+                               [&](const CoveredFileLines &current) {
+                                   return current.file == incoming.file;
+                               });
+            if (found == target.files.end())
+            {
+                target.files.push_back(std::move(incoming));
+            }
+            else
+            {
+                found->lines.insert(found->lines.end(),
+                                    incoming.lines.begin(),
+                                    incoming.lines.end());
+                SortAndUnique(found->lines);
+            }
+        }
+    }
+
+    const TestCoverageEntry *
+    CoverageImpactMap::FindTest(const std::string &testName) const noexcept
+    {
+        const auto found = indexByName_.find(testName);
+        if (found == indexByName_.end())
+        {
+            return nullptr;
+        }
+        return &tests_[found->second];
+    }
+
+    std::vector<ChangedFileLines>
+    ParseUnifiedDiff(std::string_view diffText,
+                     const std::filesystem::path &repoRoot)
+    {
+        std::vector<ChangedFileLines> results;
+        std::map<std::string, std::size_t> indexByPath;
+
+        struct Block final
+        {
+            bool active = false;
+            std::string oldPath;
+            std::string newPath;
+            std::string fallbackPath;
+            std::vector<std::size_t> oldLines;
+            std::vector<std::size_t> newLines;
+            bool wholeFile = false;
+        };
+
+        Block current;
+        const auto flush = [&] {
+            if (!current.active)
+            {
+                return;
+            }
+            std::string chosen;
+            if (!current.newPath.empty())
+            {
+                chosen = current.newPath;
+            }
+            else if (!current.oldPath.empty())
+            {
+                chosen = current.oldPath;
+            }
+            else
+            {
+                chosen = current.fallbackPath;
+            }
+            if (!chosen.empty()
+                && (current.wholeFile || !current.oldLines.empty()
+                    || !current.newLines.empty()))
+            {
+                const auto found = indexByPath.find(chosen);
+                if (found == indexByPath.end())
+                {
+                    ChangedFileLines entry;
+                    const std::filesystem::path relative{ chosen };
+                    entry.file = (repoRoot.empty() || relative.is_absolute())
+                                     ? relative
+                                     : (repoRoot / relative);
+                    entry.oldLines = std::move(current.oldLines);
+                    entry.newLines = std::move(current.newLines);
+                    entry.wholeFile = current.wholeFile;
+                    SortAndUnique(entry.oldLines);
+                    SortAndUnique(entry.newLines);
+                    indexByPath.emplace(chosen, results.size());
+                    results.push_back(std::move(entry));
+                }
+                else
+                {
+                    ChangedFileLines &entry = results[found->second];
+                    entry.oldLines.insert(entry.oldLines.end(),
+                                          current.oldLines.begin(),
+                                          current.oldLines.end());
+                    entry.newLines.insert(entry.newLines.end(),
+                                          current.newLines.begin(),
+                                          current.newLines.end());
+                    entry.wholeFile = entry.wholeFile || current.wholeFile;
+                    SortAndUnique(entry.oldLines);
+                    SortAndUnique(entry.newLines);
+                }
+            }
+            current = Block{};
+        };
+
+        std::size_t start = 0;
+        while (start < diffText.size())
+        {
+            auto end = diffText.find('\n', start);
+            if (end == std::string_view::npos)
+            {
+                end = diffText.size();
+            }
+            std::string_view line = diffText.substr(start, end - start);
+            if (!line.empty() && line.back() == '\r')
+            {
+                line.remove_suffix(1);
+            }
+            start = end < diffText.size() ? end + 1 : end;
+
+            if (StartsWith(line, "diff --git "))
+            {
+                flush();
+                current.active = true;
+                current.fallbackPath = ParseDiffGitDestination(line);
+                continue;
+            }
+            if (StartsWith(line, "--- "))
+            {
+                if (!current.active)
+                {
+                    current.active = true;
+                }
+                current.oldPath
+                    = StripDiffPrefix(UnquoteGitPath(line.substr(4)));
+                continue;
+            }
+            if (StartsWith(line, "+++ "))
+            {
+                if (!current.active)
+                {
+                    current.active = true;
+                }
+                current.newPath
+                    = StripDiffPrefix(UnquoteGitPath(line.substr(4)));
+                continue;
+            }
+            if (StartsWith(line, "Binary files ")
+                || StartsWith(line, "GIT binary patch"))
+            {
+                if (current.active)
+                {
+                    current.wholeFile = true;
+                }
+                continue;
+            }
+            if (StartsWith(line, "@@ -"))
+            {
+                if (const auto hunk = ParseHunkHeader(line))
+                {
+                    RecordHunkRange(current.oldLines,
+                                    hunk->oldStart,
+                                    hunk->oldCount,
+                                    current.wholeFile);
+                    RecordHunkRange(current.newLines,
+                                    hunk->newStart,
+                                    hunk->newCount,
+                                    current.wholeFile);
+                }
+            }
+        }
+        flush();
+        return results;
+    }
+
+    Expected<CoverageImpactMap>
+    LoadCoverageImpactMap(const std::filesystem::path &path)
+    {
+        if (path.empty())
+        {
+            return Error{ "--coverage-map needs a coverage.json file or "
+                          "directory" };
+        }
+        std::filesystem::path file = path;
+        std::error_code error;
+        if (std::filesystem::is_directory(file, error) && !error)
+        {
+            file /= "coverage.json";
+        }
+        auto text = ReadFile(file);
+        if (!text)
+        {
+            return text.GetError();
+        }
+        auto parsed = ParseJson(*text);
+        if (!parsed)
+        {
+            return parsed.GetError().Context(PathText(file));
+        }
+        if (!parsed->IsObject())
+        {
+            return Error{ "coverage map is not a JSON object" }.Context(
+                PathText(file));
+        }
+        const auto version = ReadWholeNumber((*parsed)["version"]);
+        if (!version || *version != kCoverageMapVersion)
+        {
+            return Error{ "coverage map must have \"version\": 1" }.Context(
+                PathText(file));
+        }
+        const JsonValue &tests = (*parsed)["tests"];
+        if (!tests.IsArray())
+        {
+            return Error{ "coverage map is missing a \"tests\" array" }.Context(
+                PathText(file));
+        }
+
+        CoverageImpactMap map;
+        for (const auto &testJson : tests.Items())
+        {
+            if (!testJson.IsObject())
+            {
+                return Error{ "every entry in \"tests\" must be an object" }
+                    .Context(PathText(file));
+            }
+            const JsonValue &nameValue = testJson["name"];
+            if (!nameValue.IsString() || nameValue.AsString().empty())
+            {
+                return Error{ "a test entry in the coverage map is missing "
+                              "its \"name\"" }
+                    .Context(PathText(file));
+            }
+            TestCoverageEntry entry;
+            entry.name = nameValue.AsString();
+            const JsonValue &filesJson = testJson["files"];
+            if (!filesJson.IsNull())
+            {
+                if (!filesJson.IsArray())
+                {
+                    return Error{ "\"files\" of test '" + entry.name
+                                  + "' must be an array" }
+                        .Context(PathText(file));
+                }
+                for (const auto &fileJson : filesJson.Items())
+                {
+                    if (!fileJson.IsObject())
+                    {
+                        return Error{ "every file entry of test '" + entry.name
+                                      + "' must be an object" }
+                            .Context(PathText(file));
+                    }
+                    const JsonValue &filePath = fileJson["file"];
+                    if (!filePath.IsString() || filePath.AsString().empty())
+                    {
+                        continue;
+                    }
+                    CoveredFileLines covered;
+                    covered.file = std::filesystem::path{ filePath.AsString() };
+                    const JsonValue &linesJson = fileJson["lines"];
+                    if (!linesJson.IsNull())
+                    {
+                        if (!linesJson.IsArray())
+                        {
+                            return Error{ "\"lines\" in '" + filePath.AsString()
+                                          + "' must be an array" }
+                                .Context(PathText(file));
+                        }
+                        covered.lines.reserve(linesJson.Items().size());
+                        for (const auto &lineJson : linesJson.Items())
+                        {
+                            const auto number = ReadWholeNumber(lineJson);
+                            if (!number || *number == 0)
+                            {
+                                return Error{ "line numbers in '"
+                                              + filePath.AsString()
+                                              + "' must be positive integers" }
+                                    .Context(PathText(file));
+                            }
+                            covered.lines.push_back(
+                                static_cast<std::size_t>(*number));
+                        }
+                    }
+                    entry.files.push_back(std::move(covered));
+                }
+            }
+            map.AddTest(std::move(entry));
+        }
+        return map;
+    }
+
+    ImpactMatch
+    EvaluateTestImpact(const TestCoverageEntry &coverage,
+                       const std::vector<ChangedFileLines> &changedFiles)
+    {
+        ImpactMatch match;
+        for (const auto &changed : changedFiles)
+        {
+            std::size_t fileHits = 0;
+            bool fileWholeFallback = false;
+            for (const auto &covered : coverage.files)
+            {
+                if (covered.lines.empty()
+                    || !SameSourceFile(changed.file, covered.file))
+                {
+                    continue;
+                }
+                if (changed.wholeFile)
+                {
+                    fileWholeFallback = true;
+                    continue;
+                }
+                const std::size_t oldHits
+                    = CountSortedIntersection(covered.lines, changed.oldLines);
+                const std::size_t newHits
+                    = CountSortedIntersection(covered.lines, changed.newLines);
+                fileHits = std::max({ fileHits, oldHits, newHits });
+            }
+            if (fileHits > 0 || fileWholeFallback)
+            {
+                match.changedLinesHit += fileHits;
+                match.changedFilesHit += 1;
+                if (fileHits == 0 && fileWholeFallback)
+                {
+                    match.wholeFileFallback = true;
+                }
+                if (match.matchedFile.empty())
+                {
+                    match.matchedFile = changed.file;
+                }
+            }
+        }
+        return match;
+    }
+
+    std::string
+    FormatImpactReason(const ImpactMatch &impact)
+    {
+        if (!impact.Impacted())
+        {
+            return {};
+        }
+        const std::string fileName = DisplayFileName(impact.matchedFile);
+        std::string reason;
+        if (impact.changedLinesHit > 0)
+        {
+            reason = "covers " + std::to_string(impact.changedLinesHit)
+                     + " changed line(s) in " + fileName;
+        }
+        else
+        {
+            reason = "covers changed file " + fileName;
+        }
+        if (impact.changedFilesHit > 1)
+        {
+            reason += " and " + std::to_string(impact.changedFilesHit - 1)
+                      + " other file(s)";
+        }
+        return reason;
+    }
+
+    double
+    EffectiveFailureProbability(double historicalProbability,
+                                const ImpactMatch &impact,
+                                bool sourceFileChanged) noexcept
+    {
+        const double historical = std::clamp(historicalProbability, 0.0, 1.0);
+        double changePrior = 0.0;
+        if (impact.changedLinesHit > 0)
+        {
+            const auto lines = static_cast<double>(impact.changedLinesHit);
+            // Monotonic in covered changed lines: 0.66 for 1 line up to ~0.90.
+            changePrior = 0.60 + 0.30 * (lines / (lines + 4.0));
+        }
+        else if (impact.wholeFileFallback || sourceFileChanged)
+        {
+            changePrior = 0.55;
+        }
+        else
+        {
+            return historical;
+        }
+        return 1.0 - (1.0 - historical) * (1.0 - changePrior);
+    }
+
+    double
+    PrioritizationScore(double effectiveProbability,
+                        std::int64_t predictedMicroseconds) noexcept
+    {
+        const double seconds
+            = std::max(0.05, static_cast<double>(predictedMicroseconds) / 1e6);
+        return effectiveProbability / seconds;
+    }
+
+    std::string
+    FormatSelectionSummary(const SelectionSummary &summary)
+    {
+        std::string note = "--select=" + summary.selectionMode + ": selected "
+                           + std::to_string(summary.selected) + " of "
+                           + std::to_string(summary.candidates) + " test(s)";
+        std::vector<std::string> parts;
+        if (summary.byCoverage > 0)
+        {
+            parts.push_back(std::to_string(summary.byCoverage)
+                            + " covering changed lines");
+        }
+        if (summary.bySourceFile > 0)
+        {
+            parts.push_back(std::to_string(summary.bySourceFile)
+                            + " in changed source file(s)");
+        }
+        if (summary.byHistory > 0)
+        {
+            parts.push_back(std::to_string(summary.byHistory)
+                            + " from history");
+        }
+        if (summary.byDependency > 0)
+        {
+            parts.push_back(std::to_string(summary.byDependency)
+                            + " as dependencies");
+        }
+        if (!parts.empty())
+        {
+            note += " (";
+            for (std::size_t index = 0; index < parts.size(); ++index)
+            {
+                if (index > 0)
+                {
+                    note += ", ";
+                }
+                note += parts[index];
+            }
+            note += ')';
+        }
+        note += "; pass --select=all for a full run";
+        return note;
+    }
+
+    std::string
+    FormatPrioritizationSummary(std::size_t prioritizedByImpact,
+                                std::size_t totalTests)
+    {
+        return "--coverage-map: prioritized "
+               + std::to_string(prioritizedByImpact) + " of "
+               + std::to_string(totalTests)
+               + " test(s) impacted by Git changes first";
     }
 } // namespace Canonique::Catch3::Runner

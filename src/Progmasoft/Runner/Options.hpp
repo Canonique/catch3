@@ -132,6 +132,9 @@ namespace Progmasoft::Catch3::Runner
         std::vector<std::string> paths;
         Selection selection = Selection::kAll;
         std::string changesSince;
+        /// Per-test coverage map (coverage.json or --coverage directory) used
+        /// for change-impact test selection and priority ordering.
+        std::string coverageMap;
         bool incremental = false;
         /// Files and directories the tests read: an incremental run keeps
         /// a result only while their contents are unchanged.

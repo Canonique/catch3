@@ -106,17 +106,46 @@ namespace Progmasoft::Catch3::Runner
         {
             return changed.GetError();
         }
+        auto diff = Git(changes.root,
+                        {"diff",
+                         "--unified=0",
+                         "--no-renames",
+                         "--no-ext-diff",
+                         "--src-prefix=a/",
+                         "--dst-prefix=b/",
+                         base});
         auto untracked = Git(changes.root,
                              {"ls-files", "--others", "--exclude-standard"});
         for (const auto &line : Lines(*changed))
         {
             changes.files.push_back(changes.root / line);
         }
+        if (diff)
+        {
+            changes.lineChanges =
+                Canonique::Catch3::Runner::ParseUnifiedDiff(*diff,
+                                                            changes.root);
+        }
+        else
+        {
+            for (const auto &file : changes.files)
+            {
+                Canonique::Catch3::Runner::ChangedFileLines entry;
+                entry.file = file;
+                entry.wholeFile = true;
+                changes.lineChanges.push_back(std::move(entry));
+            }
+        }
         if (untracked)
         {
             for (const auto &line : Lines(*untracked))
             {
-                changes.files.push_back(changes.root / line);
+                const auto path = changes.root / line;
+                changes.files.push_back(path);
+                Canonique::Catch3::Runner::ChangedFileLines entry;
+                entry.file = path;
+                entry.wholeFile = true;
+                changes.lineChanges.push_back(std::move(entry));
             }
         }
         return changes;

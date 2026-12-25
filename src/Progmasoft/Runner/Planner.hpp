@@ -68,6 +68,9 @@ namespace Progmasoft::Catch3::Runner
         const History *history = nullptr;
         /// Present when Git answered.
         const Changes *changes = nullptr;
+        /// Present when a per-test coverage map was loaded (`--coverage-map`).
+        const Canonique::Catch3::Runner::CoverageImpactMap *coverageMap =
+            nullptr;
         /// A digest of the test binary.
         std::string binaryFingerprint;
         /// A digest of the declared inputs, DeclaredInputsDigest; empty when

@@ -277,6 +277,7 @@ runner_sources = files(
   '../XmlWriter.cpp',
   '../Runner/Analysis.cpp',
   '../../Canonique/Runner/ApprovalPromotion.cpp',
+  '../../Canonique/Runner/ChangeImpact.cpp',
   '../Runner/Catalog.cpp',
   '../Runner/Console.cpp',
   '../Runner/Execution.cpp',

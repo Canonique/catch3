@@ -869,18 +869,76 @@ namespace Progmasoft::Catch3
                 }
                 return Catch::InvalidTestSpecExitCode;
             }
+            std::optional<Canonique::Catch3::Runner::CoverageImpactMap>
+                coverageMap;
+            if (!options.coverageMap.empty())
+            {
+                auto loaded
+                    = Canonique::Catch3::Runner::LoadCoverageImpactMap(
+                        options.coverageMap);
+                if (!loaded)
+                {
+                    PrintError(loaded.GetError().Message());
+                    return Catch::UnspecifiedErrorExitCode;
+                }
+                coverageMap = std::move(*loaded);
+            }
+
             std::vector<std::string> unmatched;
             auto matched = catalog->Match(config, unmatched);
+            const std::filesystem::path historyFile
+                = HistoryFileOf(options, program, programName);
+            std::optional<Runner::Changes> changes;
+            const auto readChanges = [&] {
+                if (changes)
+                {
+                    return;
+                }
+                auto read = Runner::ReadChanges(SourceDirectory(*catalog),
+                                                options.changesSince);
+                if (read)
+                {
+                    changes = std::move(*read);
+                }
+                else if (options.selection == Runner::Selection::kChanged
+                         || options.selection == Runner::Selection::kSmart)
+                {
+                    notes.push_back(read.GetError().Message());
+                }
+            };
             if (options.mode == Runner::Mode::kListTests
                 || options.mode == Runner::Mode::kListTags)
             {
-                if (options.shard.count > 1)
+                if (options.shard.count > 1
+                    || options.selection != Runner::Selection::kAll)
                 {
-                    // A shard lists the tests it would run, dependencies
-                    // included, in registration order.
+                    // A shard or selection lists the tests it would run,
+                    // dependencies included, in registration order.
+                    Runner::History listHistory;
+                    const bool needsHistory
+                        = options.historyEnabled
+                          && (options.selection == Runner::Selection::kFailed
+                              || options.selection == Runner::Selection::kNew
+                              || options.selection == Runner::Selection::kSmart);
+                    if (needsHistory)
+                    {
+                        if (auto loaded = Runner::History::Load(historyFile))
+                        {
+                            listHistory = std::move(*loaded);
+                        }
+                    }
+                    if (options.selection == Runner::Selection::kChanged
+                        || options.selection == Runner::Selection::kSmart)
+                    {
+                        readChanges();
+                    }
                     Runner::PlanInputs inputs;
                     inputs.catalog = &*catalog;
                     inputs.matched = matched;
+                    inputs.history = needsHistory ? &listHistory : nullptr;
+                    inputs.changes = changes ? &*changes : nullptr;
+                    inputs.coverageMap
+                        = coverageMap ? &*coverageMap : nullptr;
                     Runner::Options listing = options;
                     listing.order = Runner::Order::kDeclared;
                     auto plan = Runner::MakePlan(listing, inputs);
@@ -899,8 +957,6 @@ namespace Progmasoft::Catch3
                 return List(options, *catalog, matched, programName);
             }
 
-            const std::filesystem::path historyFile
-                = HistoryFileOf(options, program, programName);
             Runner::History history;
             if (options.historyEnabled
                 || options.mode == Runner::Mode::kAnalytics)
@@ -928,26 +984,9 @@ namespace Progmasoft::Catch3
                 binaryFingerprint = digest ? *digest : std::string{};
             }
 
-            std::optional<Runner::Changes> changes;
-            const auto readChanges = [&] {
-                if (changes)
-                {
-                    return;
-                }
-                auto read = Runner::ReadChanges(SourceDirectory(*catalog),
-                                                options.changesSince);
-                if (read)
-                {
-                    changes = std::move(*read);
-                }
-                else if (options.selection == Runner::Selection::kChanged
-                         || options.selection == Runner::Selection::kSmart)
-                {
-                    notes.push_back(read.GetError().Message());
-                }
-            };
             if (options.selection == Runner::Selection::kChanged
-                || options.selection == Runner::Selection::kSmart)
+                || options.selection == Runner::Selection::kSmart
+                || coverageMap.has_value())
             {
                 readChanges();
             }
@@ -958,6 +997,7 @@ namespace Progmasoft::Catch3
             inputs.unmatchedSpecs = unmatched;
             inputs.history = options.historyEnabled ? &history : nullptr;
             inputs.changes = changes ? &*changes : nullptr;
+            inputs.coverageMap = coverageMap ? &*coverageMap : nullptr;
             inputs.binaryFingerprint = binaryFingerprint;
             if (options.historyEnabled || options.incremental)
             {
@@ -1093,6 +1133,15 @@ namespace Progmasoft::Catch3
             analysis.changesSince = options.changesSince;
             Runner::Analyze(run, analysis);
             console.RunEnded(run);
+
+            // Include planning notes (such as selection and prioritization
+            // summaries) in machine-readable reports without printing them a
+            // second time to the console.
+            if (!plan->notes.empty())
+            {
+                run.notes.insert(
+                    run.notes.begin(), plan->notes.begin(), plan->notes.end());
+            }
 
             const bool reportMissing
                 = !WriteReports(options, run) || coverageFailed;

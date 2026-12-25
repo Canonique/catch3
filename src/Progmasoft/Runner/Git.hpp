@@ -4,6 +4,7 @@
 
 #include "Expected.hpp"
 
+#include <Canonique/Runner/ChangeImpact.hpp>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -18,6 +19,9 @@ namespace Progmasoft::Catch3::Runner
         /// Changed since the revision, staged or not, and untracked files;
         /// absolute paths.
         std::vector<std::filesystem::path> files;
+        /// Per-file changed line ranges parsed from the Git diff, plus
+        /// whole-file entries for untracked or binary files.
+        std::vector<Canonique::Catch3::Runner::ChangedFileLines> lineChanges;
     };
 
     /// The changes since `revision` (HEAD when empty) in the checkout that
