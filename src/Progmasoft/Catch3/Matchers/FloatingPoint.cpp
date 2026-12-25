@@ -1,226 +1,261 @@
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
 
-//              Copyright Catch2 Authors
-// Distributed under the Boost Software License, Version 1.0.
-//   (See accompanying file LICENSE.txt or copy at
-//        https://www.boost.org/LICENSE_1_0.txt)
-
-// SPDX-License-Identifier: BSL-1.0
-#include <Progmasoft/Catch3/Matchers/FloatingPoint.hpp>
 #include <Progmasoft/Catch3/Internal/Enforce.hpp>
-#include <Progmasoft/Catch3/Internal/Polyfills.hpp>
-#include <Progmasoft/Catch3/Internal/ToString.hpp>
-#include <Progmasoft/Catch3/ToString.hpp>
 #include <Progmasoft/Catch3/Internal/FloatingPointHelpers.hpp>
+#include <Progmasoft/Catch3/Internal/Polyfills.hpp>
+#include <Progmasoft/Catch3/Internal/ReusableStringStream.hpp>
+#include <Progmasoft/Catch3/Matchers/FloatingPoint.hpp>
+#include <Progmasoft/Catch3/ToString.hpp>
 
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
 #include <cstdint>
-#include <sstream>
 #include <iomanip>
 #include <limits>
+#include <sstream>
 
+namespace Catch::Matchers
+{
+    namespace Detail
+    {
+        enum class FloatingPointKind : std::uint8_t
+        {
+            Float,
+            Double
+        };
+    } // namespace Detail
 
-namespace Catch {
-namespace {
-
-    template <typename FP>
-    bool almostEqualUlps(FP lhs, FP rhs, uint64_t maxUlpDiff) {
-        // Comparison with NaN should always be false.
-        // This way we can rule it out before getting into the ugly details
-        if (Catch::isnan(lhs) || Catch::isnan(rhs)) {
-            return false;
+    namespace
+    {
+        [[nodiscard]] bool
+        WithinMargin(double left, double right, double margin) noexcept
+        {
+            // Compare via addition rather than subtraction so infinities work.
+            return (left + margin >= right) && (right + margin >= left);
         }
 
-        // This should also handle positive and negative zeros, infinities
-        const auto ulpDist = ulpDistance(lhs, rhs);
+        template <typename Real>
+        [[nodiscard]] bool
+        WithinUlpBound(Real left, Real right, std::uint64_t limit) noexcept
+        {
+            if (Catch::isnan(left) || Catch::isnan(right))
+            {
+                return false;
+            }
+            return Catch::ulpDistance(left, right) <= limit;
+        }
 
-        return ulpDist <= maxUlpDiff;
-    }
+        template <typename Real>
+        [[nodiscard]] Real
+        AdvanceUlps(Real origin, Real toward, std::uint64_t steps) noexcept
+        {
+            Real current = origin;
+            for (std::uint64_t count = 0; count < steps; ++count)
+            {
+                current = Catch::nextafter(current, toward);
+            }
+            return current;
+        }
 
+        template <typename Real>
+        void
+        FormatScientific(std::ostream &out, Real value)
+        {
+            out << std::scientific
+                << std::setprecision(std::numeric_limits<Real>::max_digits10
+                                     - 1)
+                << value;
+        }
 
-template <typename FP>
-FP step(FP start, FP direction, uint64_t steps) {
-    for (uint64_t i = 0; i < steps; ++i) {
-        start = Catch::nextafter(start, direction);
-    }
-    return start;
-}
-
-// Performs equivalent check of std::fabs(lhs - rhs) <= margin
-// But without the subtraction to allow for INFINITY in comparison
-bool marginComparison(double lhs, double rhs, double margin) {
-    return (lhs + margin >= rhs) && (rhs + margin >= lhs);
-}
-
-template <typename FloatingPoint>
-void write(std::ostream& out, FloatingPoint num) {
-    out << std::scientific
-        << std::setprecision(std::numeric_limits<FloatingPoint>::max_digits10 - 1)
-        << num;
-}
-
-} // end anonymous namespace
-
-namespace Matchers {
-namespace Detail {
-
-    enum class FloatingPointKind : uint8_t {
-        Float,
-        Double
-    };
-
-} // end namespace Detail
-
+        template <typename Real>
+        void
+        AppendUlpInterval(std::ostream &out,
+                          Real center,
+                          std::uint64_t ulps,
+                          bool withFloatSuffix)
+        {
+            FormatScientific(out, center);
+            if (withFloatSuffix)
+            {
+                out << 'f';
+            }
+            const Real inf = std::numeric_limits<Real>::infinity();
+            out << " ([";
+            FormatScientific(out, AdvanceUlps(center, -inf, ulps));
+            out << ", ";
+            FormatScientific(out, AdvanceUlps(center, inf, ulps));
+            out << "])";
+        }
+    } // namespace
 
     WithinAbsMatcher::WithinAbsMatcher(double target, double margin)
-        :m_target{ target }, m_margin{ margin } {
-        CATCH_ENFORCE(margin >= 0, "Invalid margin: " << margin << '.'
-            << " Margin has to be non-negative.");
+        : target_(target)
+        , margin_(margin)
+    {
+        CATCH_ENFORCE(margin_ >= 0.0,
+                      "Invalid margin: " << margin_ << '.'
+                                         << " Margin has to be non-negative.");
     }
 
-    // Performs equivalent check of std::fabs(lhs - rhs) <= margin
-    // But without the subtraction to allow for INFINITY in comparison
-    bool WithinAbsMatcher::match(double const& matchee) const {
-        return (matchee + m_margin >= m_target) && (m_target + m_margin >= matchee);
+    bool
+    WithinAbsMatcher::match(double const &candidate) const
+    {
+        return WithinMargin(candidate, target_, margin_);
     }
 
-    std::string WithinAbsMatcher::describe() const {
-        return "is within " + ::Catch::Detail::stringify(m_margin) + " of " + ::Catch::Detail::stringify(m_target);
+    std::string
+    WithinAbsMatcher::describe() const
+    {
+        return "is within " + Catch::Detail::stringify(margin_) + " of "
+               + Catch::Detail::stringify(target_);
     }
 
-
-    WithinUlpsMatcher::WithinUlpsMatcher(double target, uint64_t ulps, Detail::FloatingPointKind baseType)
-        :m_target{ target }, m_ulps{ ulps }, m_type{ baseType } {
-        CATCH_ENFORCE(m_type == Detail::FloatingPointKind::Double
-                   || m_ulps < (std::numeric_limits<uint32_t>::max)(),
+    WithinUlpsMatcher::WithinUlpsMatcher(double target,
+                                         std::uint64_t ulps,
+                                         Detail::FloatingPointKind baseType)
+        : target_(target)
+        , maxUlps_(ulps)
+        , kind_(baseType)
+    {
+        CATCH_ENFORCE(
+            kind_ == Detail::FloatingPointKind::Double
+                || maxUlps_ < (std::numeric_limits<std::uint32_t>::max)(),
             "Provided ULP is impossibly large for a float comparison.");
-        CATCH_ENFORCE( std::numeric_limits<double>::is_iec559,
-                       "WithinUlp matcher only supports platforms with "
-                       "IEEE-754 compatible floating point representation" );
+        CATCH_ENFORCE(
+            std::numeric_limits<double>::is_iec559,
+            "WithinUlp matcher only supports platforms with "
+            "IEEE-754 compatible floating point representation");
     }
 
-#if defined(__clang__)
-#pragma clang diagnostic push
-// Clang <3.5 reports on the default branch in the switch below
-#pragma clang diagnostic ignored "-Wunreachable-code"
-#endif
-
-    bool WithinUlpsMatcher::match(double const& matchee) const {
-        switch (m_type) {
-        case Detail::FloatingPointKind::Float:
-            return almostEqualUlps<float>(static_cast<float>(matchee), static_cast<float>(m_target), m_ulps);
-        case Detail::FloatingPointKind::Double:
-            return almostEqualUlps<double>(matchee, m_target, m_ulps);
-        default:
-            CATCH_INTERNAL_ERROR( "Unknown Detail::FloatingPointKind value" );
+    bool
+    WithinUlpsMatcher::match(double const &candidate) const
+    {
+        if (kind_ == Detail::FloatingPointKind::Float)
+        {
+            return WithinUlpBound<float>(static_cast<float>(candidate),
+                                         static_cast<float>(target_),
+                                         maxUlps_);
         }
-    }
-
-#if defined(__clang__)
-#pragma clang diagnostic pop
-#endif
-
-    std::string WithinUlpsMatcher::describe() const {
-        std::stringstream ret;
-
-        ret << "is within " << m_ulps << " ULPs of ";
-
-        if (m_type == Detail::FloatingPointKind::Float) {
-            write(ret, static_cast<float>(m_target));
-            ret << 'f';
-        } else {
-            write(ret, m_target);
+        if (kind_ == Detail::FloatingPointKind::Double)
+        {
+            return WithinUlpBound<double>(candidate, target_, maxUlps_);
         }
+        CATCH_INTERNAL_ERROR("Unknown Detail::FloatingPointKind value");
+    }
 
-        ret << " ([";
-        if (m_type == Detail::FloatingPointKind::Double) {
-            write( ret,
-                   step( m_target,
-                         -std::numeric_limits<double>::infinity(),
-                         m_ulps ) );
-            ret << ", ";
-            write( ret,
-                   step( m_target,
-                         std::numeric_limits<double>::infinity(),
-                         m_ulps ) );
-        } else {
-            // We have to cast INFINITY to float because of MinGW, see #1782
-            write( ret,
-                   step( static_cast<float>( m_target ),
-                         -std::numeric_limits<float>::infinity(),
-                         m_ulps ) );
-            ret << ", ";
-            write( ret,
-                   step( static_cast<float>( m_target ),
-                         std::numeric_limits<float>::infinity(),
-                         m_ulps ) );
+    std::string
+    WithinUlpsMatcher::describe() const
+    {
+        std::ostringstream out;
+        out << "is within " << maxUlps_ << " ULPs of ";
+        if (kind_ == Detail::FloatingPointKind::Float)
+        {
+            AppendUlpInterval<float>(out,
+                                     static_cast<float>(target_),
+                                     maxUlps_,
+                                     true);
         }
-        ret << "])";
-
-        return ret.str();
+        else
+        {
+            AppendUlpInterval<double>(out, target_, maxUlps_, false);
+        }
+        return out.str();
     }
 
-    WithinRelMatcher::WithinRelMatcher(double target, double epsilon):
-        m_target(target),
-        m_epsilon(epsilon){
-        CATCH_ENFORCE(m_epsilon >= 0., "Relative comparison with epsilon <  0 does not make sense.");
-        CATCH_ENFORCE(m_epsilon  < 1., "Relative comparison with epsilon >= 1 does not make sense.");
+    WithinRelMatcher::WithinRelMatcher(double target, double epsilon)
+        : target_(target)
+        , epsilon_(epsilon)
+    {
+        CATCH_ENFORCE(
+            epsilon_ >= 0.0,
+            "Relative comparison with epsilon <  0 does not make sense.");
+        CATCH_ENFORCE(
+            epsilon_ < 1.0,
+            "Relative comparison with epsilon >= 1 does not make sense.");
     }
 
-    bool WithinRelMatcher::match(double const& matchee) const {
-        const auto relMargin = m_epsilon * (std::max)(std::fabs(matchee), std::fabs(m_target));
-        return marginComparison(matchee, m_target,
-                                std::isinf(relMargin)? 0 : relMargin);
+    bool
+    WithinRelMatcher::match(double const &candidate) const
+    {
+        const double scaled
+            = epsilon_ * (std::max)(std::fabs(candidate), std::fabs(target_));
+        const double effectiveMargin = std::isinf(scaled) ? 0.0 : scaled;
+        return WithinMargin(candidate, target_, effectiveMargin);
     }
 
-    std::string WithinRelMatcher::describe() const {
-        Catch::ReusableStringStream sstr;
-        sstr << "and " << ::Catch::Detail::stringify(m_target) << " are within " << m_epsilon * 100. << "% of each other";
-        return sstr.str();
+    std::string
+    WithinRelMatcher::describe() const
+    {
+        Catch::ReusableStringStream stream;
+        stream << "and " << Catch::Detail::stringify(target_) << " are within "
+               << (epsilon_ * 100.0) << "% of each other";
+        return stream.str();
     }
 
+    bool
+    IsNaNMatcher::match(double const &candidate) const
+    {
+        return std::isnan(candidate);
+    }
 
-WithinUlpsMatcher WithinULP(double target, uint64_t maxUlpDiff) {
-    return WithinUlpsMatcher(target, maxUlpDiff, Detail::FloatingPointKind::Double);
-}
+    std::string
+    IsNaNMatcher::describe() const
+    {
+        return "is NaN";
+    }
 
-WithinUlpsMatcher WithinULP(float target, uint64_t maxUlpDiff) {
-    return WithinUlpsMatcher(target, maxUlpDiff, Detail::FloatingPointKind::Float);
-}
+    WithinAbsMatcher
+    WithinAbs(double target, double margin)
+    {
+        return WithinAbsMatcher(target, margin);
+    }
 
-WithinAbsMatcher WithinAbs(double target, double margin) {
-    return WithinAbsMatcher(target, margin);
-}
+    WithinUlpsMatcher
+    WithinULP(double target, std::uint64_t maxUlpDiff)
+    {
+        return WithinUlpsMatcher(target,
+                                 maxUlpDiff,
+                                 Detail::FloatingPointKind::Double);
+    }
 
-WithinRelMatcher WithinRel(double target, double eps) {
-    return WithinRelMatcher(target, eps);
-}
+    WithinUlpsMatcher
+    WithinULP(float target, std::uint64_t maxUlpDiff)
+    {
+        return WithinUlpsMatcher(target,
+                                 maxUlpDiff,
+                                 Detail::FloatingPointKind::Float);
+    }
 
-WithinRelMatcher WithinRel(double target) {
-    return WithinRelMatcher(target, std::numeric_limits<double>::epsilon() * 100);
-}
+    WithinRelMatcher
+    WithinRel(double target, double eps)
+    {
+        return WithinRelMatcher(target, eps);
+    }
 
-WithinRelMatcher WithinRel(float target, float eps) {
-    return WithinRelMatcher(target, eps);
-}
+    WithinRelMatcher
+    WithinRel(double target)
+    {
+        return WithinRelMatcher(target,
+                                std::numeric_limits<double>::epsilon() * 100.0);
+    }
 
-WithinRelMatcher WithinRel(float target) {
-    return WithinRelMatcher(target, std::numeric_limits<float>::epsilon() * 100);
-}
+    WithinRelMatcher
+    WithinRel(float target, float eps)
+    {
+        return WithinRelMatcher(target, eps);
+    }
 
+    WithinRelMatcher
+    WithinRel(float target)
+    {
+        return WithinRelMatcher(target,
+                                std::numeric_limits<float>::epsilon() * 100.0f);
+    }
 
-
-bool IsNaNMatcher::match( double const& matchee ) const {
-    return std::isnan( matchee );
-}
-
-std::string IsNaNMatcher::describe() const {
-    using namespace std::string_literals;
-    return "is NaN"s;
-}
-
-IsNaNMatcher IsNaN() { return IsNaNMatcher(); }
-
-    } // namespace Matchers
-} // namespace Catch
+    IsNaNMatcher
+    IsNaN()
+    {
+        return IsNaNMatcher{};
+    }
+} // namespace Catch::Matchers

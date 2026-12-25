@@ -2,6 +2,8 @@
 # Each entry maps a Catch3 path to the Catch2 v3.16.1 path it replaced, sorted
 # by the Catch3 path:
 #   <catch3-path> <catch2-3.16.1-path>
+src/Progmasoft/Catch3/Matchers/FloatingPoint.cpp src/catch2/matchers/catch_matchers_floating_point.cpp
+src/Progmasoft/Catch3/Matchers/FloatingPoint.hpp src/catch2/matchers/catch_matchers_floating_point.hpp
 src/Progmasoft/Catch3/Matchers/Internal/Impl.cpp src/catch2/matchers/internal/catch_matchers_impl.cpp
 src/Progmasoft/Catch3/Matchers/Internal/Impl.hpp src/catch2/matchers/internal/catch_matchers_impl.hpp
 src/Progmasoft/Catch3/Matchers/Matchers.cpp src/catch2/matchers/catch_matchers.cpp

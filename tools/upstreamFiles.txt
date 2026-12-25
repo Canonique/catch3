@@ -192,8 +192,6 @@ src/Progmasoft/Catch3/Matchers/ContainerProperties.hpp
 src/Progmasoft/Catch3/Matchers/Contains.hpp
 src/Progmasoft/Catch3/Matchers/Exception.cpp
 src/Progmasoft/Catch3/Matchers/Exception.hpp
-src/Progmasoft/Catch3/Matchers/FloatingPoint.cpp
-src/Progmasoft/Catch3/Matchers/FloatingPoint.hpp
 src/Progmasoft/Catch3/Matchers/Predicate.cpp
 src/Progmasoft/Catch3/Matchers/Predicate.hpp
 src/Progmasoft/Catch3/Matchers/Quantifiers.cpp
