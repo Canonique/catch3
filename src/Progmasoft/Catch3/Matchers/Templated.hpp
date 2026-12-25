@@ -4,6 +4,7 @@
 
 #include <Progmasoft/Catch3/Internal/LifetimeBound.hpp>
 #include <Progmasoft/Catch3/Matchers/Matchers.hpp>
+#include <array> // Not used here: tests written for Catch2 get it this way.
 #include <string>
 #include <tuple>
 #include <type_traits>

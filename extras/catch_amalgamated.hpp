@@ -9647,6 +9647,7 @@ namespace Catch::Matchers
 
 #endif
 // clang-format on
+#include <array> // Not used here: tests written for Catch2 get it this way.
 
 namespace Catch::Matchers
 {
