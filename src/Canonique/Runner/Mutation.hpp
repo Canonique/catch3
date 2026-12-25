@@ -82,10 +82,16 @@ namespace Canonique::Catch3::Runner
         /// true on success; on failure, writes diagnostics to `errorOutput`.
         std::function<bool(std::string &errorOutput)> build;
         /// Runs the covering tests (or full suite) for `mutant` and returns
-        /// `kKilled`, `kSurvived`, or `kTimedOut`.
+        /// `kKilled`, `kSurvived`, or `kTimedOut`. Also invoked once before
+        /// mutating any files with `mutant.id == "baseline"` to verify that
+        /// the unmodified suite passes.
         std::function<MutantStatus(const MutantCandidate &mutant,
                                    std::string &detail)>
             runTests;
+        /// Optional interruption predicate polled before each mutation step
+        /// and while waiting on child processes (in addition to
+        /// SIGINT/SIGTERM).
+        std::function<bool()> isInterrupted;
     };
 
     /// Configuration for a mutation testing run.

@@ -9,6 +9,7 @@
 #include <array>
 #include <cctype>
 #include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <iterator>
 #include <map>
@@ -32,6 +33,64 @@ namespace Canonique::Catch3::Runner
         using Progmasoft::Catch3::Runner::WriteFileAtomically;
 
         constexpr std::size_t kMaxCapturedDetailBytes = 4096;
+        constexpr int kCatchTestFailureExitCode = 42;
+
+        // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables):
+        // async-signal-safe interrupt flag
+        volatile std::sig_atomic_t gMutationInterrupted = 0;
+
+        extern "C"
+        {
+            static void
+            HandleMutationSignal(int /*signalNumber*/) noexcept
+            {
+                gMutationInterrupted = 1;
+            }
+        }
+
+        /// Scoped signal handler guard for SIGINT/SIGTERM that sets the
+        /// async-signal-safe interrupt flag and restores previous handlers on
+        /// scope exit.
+        class ScopedInterruptGuard final
+        {
+        public:
+            ScopedInterruptGuard() noexcept
+                : previousSigInt_{ std::signal(SIGINT, HandleMutationSignal) }
+                , previousSigTerm_{ std::signal(SIGTERM, HandleMutationSignal) }
+            {
+                gMutationInterrupted = 0;
+            }
+
+            ScopedInterruptGuard(const ScopedInterruptGuard &) = delete;
+            ScopedInterruptGuard &
+            operator=(const ScopedInterruptGuard &) = delete;
+
+            ~ScopedInterruptGuard()
+            {
+                (void)std::signal(SIGINT, previousSigInt_);
+                (void)std::signal(SIGTERM, previousSigTerm_);
+                gMutationInterrupted = 0;
+            }
+
+        private:
+            void (*previousSigInt_)(int) = SIG_DFL;
+            void (*previousSigTerm_)(int) = SIG_DFL;
+        };
+
+        struct CleanupFile final
+        {
+            std::filesystem::path path;
+            bool active = false;
+
+            ~CleanupFile()
+            {
+                if (active)
+                {
+                    std::error_code ec;
+                    std::filesystem::remove(path, ec);
+                }
+            }
+        };
 
         bool
         IsCppSourceExtension(const std::filesystem::path &path)
@@ -50,7 +109,8 @@ namespace Canonique::Catch3::Runner
         }
 
         /// RAII guard guaranteeing a mutated file is restored to its exact
-        /// original bytes on scope exit.
+        /// original bytes on scope exit unless an external concurrent edit
+        /// modified the file on disk.
         class FileRestoreGuard final
         {
         public:
@@ -66,15 +126,26 @@ namespace Canonique::Catch3::Runner
 
             ~FileRestoreGuard()
             {
-                Restore();
+                std::string ignoredError;
+                (void)Restore(ignoredError);
             }
 
             bool
-            Restore()
+            Restore(std::string &errorOut)
             {
                 if (!dirty_)
                 {
                     return true;
+                }
+                const auto current = ReadFile(path_);
+                if (current && *current != expectedMutated_
+                    && *current != original_)
+                {
+                    dirty_ = false;
+                    errorOut = "source file '" + PathText(path_)
+                               + "' was modified externally during mutation; "
+                                 "refusing to overwrite";
+                    return false;
                 }
                 const auto status = WriteFileAtomically(path_, original_);
                 if (status)
@@ -82,18 +153,22 @@ namespace Canonique::Catch3::Runner
                     dirty_ = false;
                     return true;
                 }
+                errorOut = "failed to restore original file '" + PathText(path_)
+                           + "': " + status.GetError().Message();
                 return false;
             }
 
             void
-            MarkDirty() noexcept
+            MarkDirty(std::string expectedMutated) noexcept
             {
+                expectedMutated_ = std::move(expectedMutated);
                 dirty_ = true;
             }
 
         private:
             std::filesystem::path path_;
             std::string original_;
+            std::string expectedMutated_;
             bool dirty_ = false;
         };
 
@@ -124,6 +199,7 @@ namespace Canonique::Catch3::Runner
         {
             bool started = false;
             bool timedOut = false;
+            bool interrupted = false;
             ExitStatus status;
             std::string combinedOutput;
             std::string startError;
@@ -131,9 +207,15 @@ namespace Canonique::Catch3::Runner
 
         ProcessRunResult
         RunProcessWithTimeout(const ChildOptions &options,
-                              std::chrono::milliseconds timeout)
+                              std::chrono::milliseconds timeout,
+                              const std::function<bool()> &isInterrupted)
         {
             ProcessRunResult result;
+            if (isInterrupted && isInterrupted())
+            {
+                result.interrupted = true;
+                return result;
+            }
             auto started = ChildProcess::Start(options);
             if (!started)
             {
@@ -153,22 +235,41 @@ namespace Canonique::Catch3::Runner
                 DrainPipe(child.Errors(), errText);
             });
 
-            if (timeout.count() > 0)
+            const bool hasTimeout = timeout.count() > 0;
+            const auto startedAt = std::chrono::steady_clock::now();
+            while (true)
             {
-                if (const auto status = child.WaitFor(timeout))
+                if (isInterrupted && isInterrupted())
                 {
-                    result.status = *status;
-                }
-                else
-                {
-                    result.timedOut = true;
+                    result.interrupted = true;
                     child.Kill();
                     result.status = child.Wait();
+                    break;
                 }
-            }
-            else
-            {
-                result.status = child.Wait();
+                auto slice = std::chrono::milliseconds{ 25 };
+                if (hasTimeout)
+                {
+                    const auto elapsed
+                        = std::chrono::steady_clock::now() - startedAt;
+                    if (elapsed >= timeout)
+                    {
+                        result.timedOut = true;
+                        child.Kill();
+                        result.status = child.Wait();
+                        break;
+                    }
+                    const auto remaining
+                        = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            timeout - elapsed);
+                    slice = std::min(
+                        slice,
+                        std::max(std::chrono::milliseconds{ 1 }, remaining));
+                }
+                if (const auto status = child.WaitFor(slice))
+                {
+                    result.status = *status;
+                    break;
+                }
             }
 
             outThread.join();
@@ -185,19 +286,42 @@ namespace Canonique::Catch3::Runner
             return result;
         }
 
-        ChildOptions
-        ShellCommandOptions(const std::string &command,
-                            const std::filesystem::path &workingDirectory)
+        ProcessRunResult
+        RunShellCommand(const std::string &command,
+                        const std::filesystem::path &workingDirectory,
+                        const std::function<bool()> &isInterrupted)
         {
             ChildOptions options;
             options.workingDirectory = workingDirectory;
             options.searchPath = true;
 #if defined(_WIN32)
-            options.arguments = { "cmd.exe", "/C", command };
+            // Execute via a temporary .cmd batch file so CreateProcess argument
+            // quoting never mangles embedded double-quotes inside `command`.
+            std::error_code tempError;
+            const auto tempDir
+                = std::filesystem::temp_directory_path(tempError);
+            const auto scriptPath
+                = tempDir / ("catch3-mutate-build-" + UniqueName() + ".cmd");
+            const auto wrote
+                = WriteFileAtomically(scriptPath,
+                                      "@echo off\r\n" + command + "\r\n");
+            if (!wrote)
+            {
+                ProcessRunResult failed;
+                failed.startError = wrote.GetError().Message();
+                return failed;
+            }
+            const CleanupFile cleanup{ scriptPath, true };
+            options.arguments = { "cmd.exe", "/D", "/C", scriptPath.string() };
+            return RunProcessWithTimeout(options,
+                                         std::chrono::milliseconds{ 0 },
+                                         isInterrupted);
 #else
             options.arguments = { "/bin/sh", "-c", command };
+            return RunProcessWithTimeout(options,
+                                         std::chrono::milliseconds{ 0 },
+                                         isInterrupted);
 #endif
-            return options;
         }
 
         std::string
@@ -340,6 +464,67 @@ namespace Canonique::Catch3::Runner
             }
             return contents;
         }
+        /// Separates uncovered mutants (when a coverage map is active) into
+        /// `report` and returns up to `limit` covered/eligible mutants to list
+        /// or evaluate. Shared by dry-run and live execution paths.
+        std::vector<MutantCandidate>
+        SelectMutantsForRun(std::vector<MutantCandidate> &discovered,
+                            bool hasCoverageMap,
+                            std::size_t limit,
+                            MutationReport &report)
+        {
+            std::vector<MutantCandidate> selected;
+            for (auto &mutant : discovered)
+            {
+                if (hasCoverageMap && mutant.coveringTests.empty())
+                {
+                    ++report.noCoveringTests;
+                    report.outcomes.push_back(
+                        { std::move(mutant),
+                          MutantStatus::kNoCoveringTests,
+                          0,
+                          "no covering test in coverage map" });
+                    continue;
+                }
+                if (limit > 0 && selected.size() >= limit)
+                {
+                    break;
+                }
+                selected.push_back(std::move(mutant));
+            }
+            return selected;
+        }
+
+        std::vector<std::string>
+        CollectUniqueCoveringTests(const std::vector<MutantCandidate> &mutants)
+        {
+            std::set<std::string> unique;
+            std::for_each(mutants.begin(),
+                          mutants.end(),
+                          [&unique](const MutantCandidate &mutant) {
+                              unique.insert(mutant.coveringTests.begin(),
+                                            mutant.coveringTests.end());
+                          });
+            return { unique.begin(), unique.end() };
+        }
+
+        std::string
+        FormatMutantHeader(std::string_view tag, const MutantCandidate &mutant)
+        {
+            return std::string{ tag } + " [" + mutant.id + "] "
+                   + PathText(mutant.file) + ':' + std::to_string(mutant.line)
+                   + ':' + std::to_string(mutant.column) + " ("
+                   + std::string{ MutantKindName(mutant.kind) } + "): '"
+                   + mutant.original + "' -> '" + mutant.replacement + '\'';
+        }
+
+        struct TestRunOutcome final
+        {
+            MutantStatus status = MutantStatus::kPending;
+            std::string detail;
+            bool infraError = false;
+            bool interrupted = false;
+        };
     } // namespace
 
     MutationReport
@@ -409,42 +594,57 @@ namespace Canonique::Catch3::Runner
             discovered[index].id = "m" + std::to_string(index + 1);
         }
 
+        std::vector<MutantCandidate> selected
+            = SelectMutantsForRun(discovered,
+                                  options.coverageMap != nullptr,
+                                  options.limit,
+                                  report);
+
         if (options.dryRun)
         {
-            std::size_t listed = 0;
-            for (auto &mutant : discovered)
+            for (auto &mutant : selected)
             {
-                if (options.coverageMap != nullptr
-                    && mutant.coveringTests.empty())
-                {
-                    ++report.noCoveringTests;
-                    report.outcomes.push_back(
-                        { std::move(mutant),
-                          MutantStatus::kNoCoveringTests,
-                          0,
-                          "no covering test in coverage map" });
-                    continue;
-                }
-                if (options.limit > 0 && listed >= options.limit)
-                {
-                    break;
-                }
-                ++listed;
                 report.outcomes.push_back(
                     { std::move(mutant), MutantStatus::kPending, 0, {} });
             }
             return report;
         }
 
-        const auto runBuild = [&](std::string &errorOut) -> bool {
+        if (selected.empty())
+        {
+            return report;
+        }
+
+        const ScopedInterruptGuard interruptGuard;
+        const auto isInterrupted = [&]() noexcept -> bool {
+            return gMutationInterrupted != 0
+                   || (options.callbacks.isInterrupted
+                       && options.callbacks.isInterrupted());
+        };
+
+        const auto runBuild = [&](std::string &errorOut,
+                                  bool &interruptedOut,
+                                  bool allowInterrupt) -> bool {
+            interruptedOut = false;
+            if (allowInterrupt && isInterrupted())
+            {
+                interruptedOut = true;
+                return false;
+            }
             if (!useDefaultBuild)
             {
                 return options.callbacks.build(errorOut);
             }
-            const auto run = RunProcessWithTimeout(
-                ShellCommandOptions(options.buildCommand,
-                                    options.workingDirectory),
-                std::chrono::milliseconds{ 0 });
+            const auto run = RunShellCommand(
+                options.buildCommand,
+                options.workingDirectory,
+                allowInterrupt ? std::function<bool()>{ isInterrupted }
+                               : std::function<bool()>{});
+            if (run.interrupted)
+            {
+                interruptedOut = true;
+                return false;
+            }
             if (!run.started)
             {
                 errorOut = run.startError;
@@ -462,42 +662,30 @@ namespace Canonique::Catch3::Runner
             return true;
         };
 
-        {
-            std::string baselineError;
-            if (!runBuild(baselineError))
-            {
-                report.errors.push_back(
-                    "baseline build failed before mutation testing: "
-                    + baselineError);
-                return report;
-            }
-        }
-
         const auto runTestsForMutant
-            = [&](const MutantCandidate &mutant,
-                  std::string &detail) -> MutantStatus {
+            = [&](const MutantCandidate &mutant) -> TestRunOutcome {
+            TestRunOutcome outcome;
+            if (isInterrupted())
+            {
+                outcome.interrupted = true;
+                return outcome;
+            }
             if (!useDefaultRunner)
             {
-                return options.callbacks.runTests(mutant, detail);
+                outcome.status
+                    = options.callbacks.runTests(mutant, outcome.detail);
+                if (isInterrupted())
+                {
+                    outcome.interrupted = true;
+                }
+                return outcome;
             }
             std::error_code tempError;
             const auto tempDir
                 = std::filesystem::temp_directory_path(tempError);
             const auto inputFile
                 = tempDir / ("catch3-mutant-" + UniqueName() + ".input");
-            struct CleanupFile final
-            {
-                std::filesystem::path path;
-                bool active = false;
-                ~CleanupFile()
-                {
-                    if (active)
-                    {
-                        std::error_code ec;
-                        std::filesystem::remove(path, ec);
-                    }
-                }
-            } cleanup{ inputFile, false };
+            CleanupFile cleanup{ inputFile, false };
 
             ChildOptions child;
             child.workingDirectory = options.workingDirectory;
@@ -521,8 +709,11 @@ namespace Canonique::Catch3::Runner
                     FormatInputFileContents(mutant.coveringTests));
                 if (!wrote)
                 {
-                    detail = wrote.GetError().Message();
-                    return MutantStatus::kBuildError;
+                    outcome.infraError = true;
+                    outcome.detail
+                        = "failed to write covering-test input file: "
+                          + wrote.GetError().Message();
+                    return outcome;
                 }
                 cleanup.active = true;
                 child.arguments.push_back("--input-file=" + inputFile.string());
@@ -532,57 +723,127 @@ namespace Canonique::Catch3::Runner
                 = options.timeout.count() > 0
                       ? options.timeout + std::chrono::milliseconds{ 5000 }
                       : std::chrono::milliseconds{ 0 };
-            const auto run = RunProcessWithTimeout(child, processTimeout);
+            const auto run
+                = RunProcessWithTimeout(child, processTimeout, isInterrupted);
+            if (run.interrupted)
+            {
+                outcome.interrupted = true;
+                return outcome;
+            }
             if (!run.started)
             {
-                detail = run.startError;
-                return MutantStatus::kBuildError;
+                outcome.infraError = true;
+                outcome.detail
+                    = "failed to start test binary: " + run.startError;
+                return outcome;
             }
             if (run.timedOut)
             {
-                detail = "test execution timed out";
-                return MutantStatus::kTimedOut;
+                outcome.status = MutantStatus::kTimedOut;
+                outcome.detail = "test execution timed out";
+                return outcome;
             }
             if (run.status.Succeeded())
             {
-                detail = mutant.coveringTests.empty()
-                             ? "all tests passed"
-                             : "all "
-                                   + std::to_string(mutant.coveringTests.size())
-                                   + " covering test(s) passed";
-                return MutantStatus::kSurvived;
+                outcome.status = MutantStatus::kSurvived;
+                outcome.detail
+                    = mutant.coveringTests.empty()
+                          ? "all tests passed"
+                          : "all " + std::to_string(mutant.coveringTests.size())
+                                + " covering test(s) passed";
+                return outcome;
             }
-            detail = FirstNonEmptyLine(run.combinedOutput);
-            if (detail.empty())
+            outcome.detail = FirstNonEmptyLine(run.combinedOutput);
+            if (outcome.detail.empty())
             {
-                detail = run.status.Describe();
+                outcome.detail = run.status.Describe();
             }
-            return MutantStatus::kKilled;
+            if (run.status.Crashed()
+                || run.status.code == kCatchTestFailureExitCode)
+            {
+                outcome.status = MutantStatus::kKilled;
+                return outcome;
+            }
+            outcome.infraError = true;
+            outcome.detail = "test runner exited with code "
+                             + std::to_string(run.status.code)
+                             + " (infrastructure error, not a test failure): "
+                             + outcome.detail;
+            return outcome;
         };
 
-        std::size_t evaluated = 0;
-        for (auto &mutant : discovered)
         {
-            if (options.coverageMap != nullptr && mutant.coveringTests.empty())
+            std::string baselineError;
+            bool baselineInterrupted = false;
+            if (!runBuild(baselineError, baselineInterrupted, true))
             {
-                ++report.noCoveringTests;
-                report.outcomes.push_back(
-                    { std::move(mutant),
-                      MutantStatus::kNoCoveringTests,
-                      0,
-                      "no covering test in coverage map" });
-                continue;
+                report.errors.push_back(
+                    baselineInterrupted
+                        ? "mutation testing interrupted during baseline build"
+                        : "baseline build failed before mutation testing: "
+                              + baselineError);
+                return report;
             }
-            if (options.limit > 0 && evaluated >= options.limit)
+        }
+
+        {
+            MutantCandidate baseline;
+            baseline.id = "baseline";
+            if (options.coverageMap != nullptr)
             {
+                baseline.coveringTests = CollectUniqueCoveringTests(selected);
+            }
+            const auto baselineRun = runTestsForMutant(baseline);
+            if (baselineRun.interrupted)
+            {
+                report.errors.emplace_back(
+                    "mutation testing interrupted during baseline test run");
+                return report;
+            }
+            if (baselineRun.infraError
+                || baselineRun.status != MutantStatus::kSurvived)
+            {
+                report.errors.push_back(
+                    "baseline tests failed before mutation testing: "
+                    + (baselineRun.detail.empty()
+                           ? std::string{ MutantStatusName(baselineRun.status) }
+                           : baselineRun.detail));
+                return report;
+            }
+        }
+
+        bool needsCleanRebuild = false;
+        bool restoreFailed = false;
+        for (auto &mutant : selected)
+        {
+            if (isInterrupted())
+            {
+                report.errors.emplace_back("mutation testing interrupted");
                 break;
             }
-            ++evaluated;
 
             const auto started = std::chrono::steady_clock::now();
             const std::string &originalText = originals.at(mutant.file);
-            FileRestoreGuard guard{ mutant.file, originalText };
 
+            const auto currentOnDisk = ReadFile(mutant.file);
+            if (!currentOnDisk)
+            {
+                report.errors.push_back("failed to verify source file '"
+                                        + PathText(mutant.file)
+                                        + "' before mutation: "
+                                        + currentOnDisk.GetError().Message());
+                break;
+            }
+            if (*currentOnDisk != originalText)
+            {
+                report.errors.push_back(
+                    "source file '" + PathText(mutant.file)
+                    + "' changed on disk before mutation; aborting to avoid "
+                      "overwriting edits");
+                break;
+            }
+
+            FileRestoreGuard guard{ mutant.file, originalText };
             const std::string mutatedText
                 = ApplyMutantToSource(originalText, mutant);
             if (auto wrote = WriteFileAtomically(mutant.file, mutatedText);
@@ -591,40 +852,83 @@ namespace Canonique::Catch3::Runner
                 report.errors.push_back(wrote.GetError().Message());
                 break;
             }
-            guard.MarkDirty();
+            guard.MarkDirty(mutatedText);
 
             MutantStatus status = MutantStatus::kPending;
             std::string detail;
-            if (!runBuild(detail))
+            bool aborted = false;
+            std::string abortError;
+            bool buildInterrupted = false;
+            needsCleanRebuild = true;
+            if (!runBuild(detail, buildInterrupted, true))
             {
-                status = MutantStatus::kBuildError;
-                ++report.buildErrors;
-            }
-            else
-            {
-                status = runTestsForMutant(mutant, detail);
-                if (status == MutantStatus::kKilled)
+                if (buildInterrupted || isInterrupted())
                 {
-                    ++report.killed;
+                    aborted = true;
+                    abortError = "mutation testing interrupted";
                 }
-                else if (status == MutantStatus::kSurvived)
+                else
                 {
-                    ++report.survived;
-                }
-                else if (status == MutantStatus::kTimedOut)
-                {
-                    ++report.timedOut;
-                }
-                else if (status == MutantStatus::kBuildError)
-                {
+                    status = MutantStatus::kBuildError;
                     ++report.buildErrors;
                 }
             }
-
-            if (!guard.Restore())
+            else if (isInterrupted())
             {
-                report.errors.push_back("failed to restore original file '"
-                                        + PathText(mutant.file) + "'");
+                aborted = true;
+                abortError = "mutation testing interrupted";
+            }
+            else
+            {
+                const auto testRun = runTestsForMutant(mutant);
+                if (testRun.interrupted)
+                {
+                    aborted = true;
+                    abortError = "mutation testing interrupted";
+                }
+                else if (testRun.infraError)
+                {
+                    aborted = true;
+                    abortError = testRun.detail;
+                }
+                else
+                {
+                    status = testRun.status;
+                    detail = testRun.detail;
+                    if (status == MutantStatus::kKilled)
+                    {
+                        ++report.killed;
+                    }
+                    else if (status == MutantStatus::kSurvived)
+                    {
+                        ++report.survived;
+                    }
+                    else if (status == MutantStatus::kTimedOut)
+                    {
+                        ++report.timedOut;
+                    }
+                    else if (status == MutantStatus::kBuildError)
+                    {
+                        ++report.buildErrors;
+                    }
+                }
+            }
+
+            std::string restoreError;
+            if (!guard.Restore(restoreError))
+            {
+                restoreFailed = true;
+                report.errors.push_back(restoreError);
+                if (aborted && !abortError.empty())
+                {
+                    report.errors.push_back(abortError);
+                }
+                break;
+            }
+
+            if (aborted)
+            {
+                report.errors.push_back(abortError);
                 break;
             }
 
@@ -636,10 +940,16 @@ namespace Canonique::Catch3::Runner
                 { std::move(mutant), status, elapsed, std::move(detail) });
         }
 
-        if (evaluated > 0 && report.errors.empty())
+        if (needsCleanRebuild && !restoreFailed)
         {
             std::string restoreBuildError;
-            (void)runBuild(restoreBuildError);
+            bool ignoredInterrupted = false;
+            if (!runBuild(restoreBuildError, ignoredInterrupted, false))
+            {
+                report.errors.push_back(
+                    "final clean rebuild failed after restoring sources: "
+                    + restoreBuildError);
+            }
         }
 
         return report;
@@ -649,6 +959,10 @@ namespace Canonique::Catch3::Runner
     FormatMutationSummary(const MutationReport &report)
     {
         std::string text;
+        for (const auto &error : report.errors)
+        {
+            text += "ERROR: " + error + '\n';
+        }
         if (report.dryRun)
         {
             std::size_t pending = 0;
@@ -659,13 +973,7 @@ namespace Canonique::Catch3::Runner
                     continue;
                 }
                 ++pending;
-                text += "MUTANT [" + outcome.mutant.id + "] "
-                        + PathText(outcome.mutant.file) + ':'
-                        + std::to_string(outcome.mutant.line) + ':'
-                        + std::to_string(outcome.mutant.column) + " ("
-                        + std::string{ MutantKindName(outcome.mutant.kind) }
-                        + "): '" + outcome.mutant.original + "' -> '"
-                        + outcome.mutant.replacement + '\'';
+                text += FormatMutantHeader("MUTANT", outcome.mutant);
                 if (!outcome.mutant.coveringTests.empty())
                 {
                     text
@@ -692,13 +1000,7 @@ namespace Canonique::Catch3::Runner
             {
                 continue;
             }
-            text += "SURVIVED [" + outcome.mutant.id + "] "
-                    + PathText(outcome.mutant.file) + ':'
-                    + std::to_string(outcome.mutant.line) + ':'
-                    + std::to_string(outcome.mutant.column) + " ("
-                    + std::string{ MutantKindName(outcome.mutant.kind) }
-                    + "): '" + outcome.mutant.original + "' -> '"
-                    + outcome.mutant.replacement + '\'';
+            text += FormatMutantHeader("SURVIVED", outcome.mutant);
             if (!outcome.detail.empty())
             {
                 text += " -- " + outcome.detail;

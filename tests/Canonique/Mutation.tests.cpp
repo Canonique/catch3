@@ -12,6 +12,7 @@
 #include <Progmasoft/Runner/Process.hpp>
 #include <Progmasoft/Runner/ProjectConfig.hpp>
 #include <algorithm>
+#include <csignal>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -41,10 +42,22 @@ namespace
     std::string
     FindHostCppCompiler()
     {
+        const IsolatedFilesystem probeDir;
+        const auto probeCpp
+            = probeDir.WriteFile("probe.cpp", "int main() { return 0; }\n");
+#if defined(_WIN32)
+        const auto probeExe = probeDir.Path("probe.exe");
+#else
+        const auto probeExe = probeDir.Path("probe");
+#endif
         for (const char *compiler : { "clang++", "g++" })
         {
             Runner::ChildOptions probe;
-            probe.arguments = { compiler, "--version" };
+            probe.arguments = { compiler,
+                                "-std=c++17",
+                                probeCpp.string(),
+                                "-o",
+                                probeExe.string() };
             probe.searchPath = true;
             auto result = Runner::RunAndCapture(probe);
             if (result && result->status.Succeeded())
@@ -118,6 +131,44 @@ TEST_CASE("DiscoverMutantsInSource finds comparison, logical, arithmetic, "
     CHECK(patched.find("(void)0;") != std::string::npos);
     CHECK(patched.find("Notify(a);") == std::string::npos);
     CHECK(patched.find("return a + 1;") != std::string::npos);
+}
+
+TEST_CASE("DiscoverMutantsInSource skips encoding-prefixed raw strings and "
+          "distinguishes multiplication from pointer declarations",
+          "[canonique][runner][mutation]")
+{
+    const std::string source
+        = "struct Foo {};\n"
+          "void Take(Foo *param) {\n"
+          "    const auto a = u8R\"(x == y && 1 + 2)\";\n"
+          "    const auto b = LR\"(p < q || false)\";\n"
+          "    const auto c = uR\"tag(\"Notify(); a != b\")tag\";\n"
+          "    const auto d = UR\"(true && 0)\";\n"
+          "    const auto e = u8\"m + n == 0\";\n"
+          "    Foo *local = nullptr;\n"
+          "    ns::Foo *qualified = nullptr;\n"
+          "    (void)param; (void)a; (void)b; (void)c; (void)d; (void)e;\n"
+          "    (void)local; (void)qualified;\n"
+          "}\n"
+          "int Multiply(int a, int b) {\n"
+          "    int prod = a * b;\n"
+          "    return ns::kScale * prod;\n"
+          "}\n";
+
+    const auto mutants
+        = Mutation::DiscoverMutantsInSource("src/raw_and_mul.cpp", source);
+
+    // Every mutant must come from Multiply (lines 14-15), never from raw
+    // strings or pointer declarations (lines 1-12).
+    REQUIRE(mutants.size() == 2);
+    CHECK(mutants[0].line == 14);
+    CHECK(mutants[0].kind == Mutation::MutantKind::kArithmetic);
+    CHECK(mutants[0].original == "*");
+    CHECK(mutants[0].replacement == "/");
+    CHECK(mutants[1].line == 15);
+    CHECK(mutants[1].kind == Mutation::MutantKind::kArithmetic);
+    CHECK(mutants[1].original == "*");
+    CHECK(mutants[1].replacement == "/");
 }
 
 TEST_CASE("DiscoverMutantsInSource attaches covering tests and respects "
@@ -232,6 +283,10 @@ TEST_CASE("RunMutationTesting restores files, runs only covering tests, "
         };
         options.callbacks.runTests =
             [&](const Mutation::MutantCandidate &mutant, std::string &detail) {
+                if (mutant.id == "baseline")
+                {
+                    return Mutation::MutantStatus::kSurvived;
+                }
                 observedCoveringTests.push_back(mutant.coveringTests);
                 if (mutant.original == "<" && mutant.replacement == ">=")
                 {
@@ -305,10 +360,11 @@ TEST_CASE("RunMutationTesting restores files, runs only covering tests, "
         options.callbacks.build = [](std::string &) {
             return true;
         };
-        options.callbacks.runTests
-            = [](const Mutation::MutantCandidate &, std::string &) {
-                  return Mutation::MutantStatus::kKilled;
-              };
+        options.callbacks.runTests = [](const Mutation::MutantCandidate &mutant,
+                                        std::string &) {
+            return mutant.id == "baseline" ? Mutation::MutantStatus::kSurvived
+                                           : Mutation::MutantStatus::kKilled;
+        };
 
         const auto report = Mutation::RunMutationTesting(options);
         REQUIRE(report.Succeeded());
@@ -325,13 +381,159 @@ TEST_CASE("RunMutationTesting restores files, runs only covering tests, "
         };
         options.callbacks.runTests
             = [](const Mutation::MutantCandidate &, std::string &) {
-                  return Mutation::MutantStatus::kKilled;
+                  return Mutation::MutantStatus::kSurvived;
               };
         const auto report = Mutation::RunMutationTesting(options);
         CHECK_FALSE(report.Succeeded());
         REQUIRE(report.errors.size() == 1);
         CHECK_THAT(report.errors.front(),
                    ContainsSubstring("baseline build failed"));
+    }
+
+    SECTION("baseline test failure aborts cleanly without mutating files")
+    {
+        Mutation::MutationOptions options;
+        options.targets = { sourceFile };
+        options.coverageMap = &coverage;
+        int builds = 0;
+        options.callbacks.build = [&](std::string &) {
+            ++builds;
+            return true;
+        };
+        options.callbacks.runTests
+            = [](const Mutation::MutantCandidate &, std::string &detail) {
+                  detail = "pre-existing failure";
+                  return Mutation::MutantStatus::kKilled;
+              };
+
+        const auto report = Mutation::RunMutationTesting(options);
+        CHECK_FALSE(report.Succeeded());
+        CHECK(builds == 1);
+        CHECK(report.killed == 0);
+        REQUIRE(report.errors.size() == 1);
+        CHECK_THAT(report.errors.front(),
+                   ContainsSubstring("baseline tests failed"));
+    }
+
+    SECTION("concurrent external source edits abort without overwriting")
+    {
+        // Case 1: file modified externally before the first mutation starts.
+        const std::string externalEdit = "// edited externally\n";
+        Mutation::MutationOptions beforeOptions;
+        beforeOptions.targets = { sourceFile };
+        beforeOptions.coverageMap = &coverage;
+        beforeOptions.callbacks.build = [&](std::string &) {
+            (void)Runner::WriteFileAtomically(sourceFile, externalEdit);
+            return true;
+        };
+        beforeOptions.callbacks.runTests
+            = [](const Mutation::MutantCandidate &, std::string &) {
+                  return Mutation::MutantStatus::kSurvived;
+              };
+        const auto beforeReport = Mutation::RunMutationTesting(beforeOptions);
+        CHECK_FALSE(beforeReport.Succeeded());
+        CHECK_THAT(beforeReport.errors.front(),
+                   ContainsSubstring("changed on disk before mutation"));
+        auto onDisk = Runner::ReadFile(sourceFile);
+        REQUIRE(onDisk);
+        CHECK(*onDisk == externalEdit);
+
+        // Reset and test Case 2: file modified externally while a mutation is
+        // active on disk.
+        REQUIRE(Runner::WriteFileAtomically(sourceFile, originalSource));
+        Mutation::MutationOptions duringOptions;
+        duringOptions.targets = { sourceFile };
+        duringOptions.coverageMap = &coverage;
+        int buildCalls = 0;
+        duringOptions.callbacks.build = [&](std::string &) {
+            ++buildCalls;
+            if (buildCalls == 2)
+            {
+                (void)Runner::WriteFileAtomically(sourceFile, externalEdit);
+            }
+            return true;
+        };
+        duringOptions.callbacks.runTests
+            = [](const Mutation::MutantCandidate &mutant, std::string &) {
+                  return mutant.id == "baseline"
+                             ? Mutation::MutantStatus::kSurvived
+                             : Mutation::MutantStatus::kKilled;
+              };
+        const auto duringReport = Mutation::RunMutationTesting(duringOptions);
+        CHECK_FALSE(duringReport.Succeeded());
+        CHECK_THAT(duringReport.errors.front(),
+                   ContainsSubstring("modified externally during mutation"));
+        onDisk = Runner::ReadFile(sourceFile);
+        REQUIRE(onDisk);
+        CHECK(*onDisk == externalEdit);
+    }
+
+    SECTION("interrupted run restores active mutation and performs clean "
+            "rebuild")
+    {
+        Mutation::MutationOptions options;
+        options.targets = { sourceFile };
+        options.coverageMap = &coverage;
+        int buildCalls = 0;
+        bool sawCleanFinalBuild = false;
+        options.callbacks.build = [&](std::string &) {
+            ++buildCalls;
+            if (buildCalls == 2)
+            {
+                // Raise SIGINT while the first mutation is active on disk.
+                std::raise(SIGINT);
+            }
+            else if (buildCalls == 3)
+            {
+                auto text = Runner::ReadFile(sourceFile);
+                sawCleanFinalBuild = text && *text == originalSource;
+            }
+            return true;
+        };
+        options.callbacks.runTests = [](const Mutation::MutantCandidate &mutant,
+                                        std::string &) {
+            return mutant.id == "baseline" ? Mutation::MutantStatus::kSurvived
+                                           : Mutation::MutantStatus::kKilled;
+        };
+
+        const auto report = Mutation::RunMutationTesting(options);
+        CHECK_FALSE(report.Succeeded());
+        REQUIRE_FALSE(report.errors.empty());
+        CHECK_THAT(report.errors.front(), ContainsSubstring("interrupted"));
+        CHECK(buildCalls == 3);
+        CHECK(sawCleanFinalBuild);
+        auto restored = Runner::ReadFile(sourceFile);
+        REQUIRE(restored);
+        CHECK(*restored == originalSource);
+    }
+
+    SECTION("final clean rebuild failure is propagated into report errors")
+    {
+        Mutation::MutationOptions options;
+        options.targets = { sourceFile };
+        options.coverageMap = &coverage;
+        options.limit = 1;
+        int buildCalls = 0;
+        options.callbacks.build = [&](std::string &errorOut) {
+            ++buildCalls;
+            if (buildCalls == 3)
+            {
+                errorOut = "clean rebuild broken";
+                return false;
+            }
+            return true;
+        };
+        options.callbacks.runTests = [](const Mutation::MutantCandidate &mutant,
+                                        std::string &) {
+            return mutant.id == "baseline" ? Mutation::MutantStatus::kSurvived
+                                           : Mutation::MutantStatus::kKilled;
+        };
+
+        const auto report = Mutation::RunMutationTesting(options);
+        CHECK_FALSE(report.Succeeded());
+        REQUIRE(report.errors.size() == 1);
+        CHECK_THAT(report.errors.front(),
+                   ContainsSubstring("final clean rebuild failed"));
     }
 }
 
@@ -481,4 +683,34 @@ TEST_CASE("End-to-end mutation run rebuilds a real C++ program, kills a "
     auto restored = Runner::ReadFile(cppFile);
     REQUIRE(restored);
     CHECK(*restored == originalSource);
+
+    // Non-42 exit code from the test binary (e.g. runner/infrastructure error
+    // code 1) must be propagated as an error rather than counted as a kill.
+    const std::string infraErrorSource
+        = "#include <fstream>\n"
+          "int Add(int a, int b) { return a + b; }\n"
+          "int main() { return Add(2, 3) == 5 ? 0 : 1; }\n";
+    const auto infraCpp = workspace.WriteFile("infra.cpp", infraErrorSource);
+#if defined(_WIN32)
+    const auto infraExe = workspace.Path("infra.exe");
+#else
+    const auto infraExe = workspace.Path("infra");
+#endif
+    Mutation::CoverageImpactMap infraCov;
+    infraCov.AddTest({ "Infra", { { infraCpp, { 2 } } } });
+    Mutation::MutationOptions infraOptions;
+    infraOptions.targets = { infraCpp };
+    infraOptions.workingDirectory = workspace.Root();
+    infraOptions.buildCommand = compiler + " -std=c++17 \"" + infraCpp.string()
+                                + "\" -o \"" + infraExe.string() + "\"";
+    infraOptions.testBinary = infraExe;
+    infraOptions.coverageMap = &infraCov;
+    infraOptions.timeout = std::chrono::milliseconds{ 10000 };
+
+    const auto infraReport = Mutation::RunMutationTesting(infraOptions);
+    CHECK_FALSE(infraReport.Succeeded());
+    CHECK(infraReport.killed == 0);
+    REQUIRE_FALSE(infraReport.errors.empty());
+    CHECK_THAT(infraReport.errors.front(),
+               ContainsSubstring("infrastructure error"));
 }

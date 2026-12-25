@@ -94,6 +94,42 @@ namespace Canonique::Catch3::Runner
             }
         };
 
+        /// Returns the prefix length (including the opening `"`) if `rest`
+        /// starts a C++ raw string literal (`R"`, `u8R"`, `uR"`, `UR"`, `LR"`).
+        std::size_t
+        RawStringPrefixLength(std::string_view rest) noexcept
+        {
+            constexpr std::array<std::string_view, 5> kPrefixes = {
+                "u8R\"", "uR\"", "UR\"", "LR\"", "R\"",
+            };
+            const auto found = std::find_if(kPrefixes.begin(),
+                                            kPrefixes.end(),
+                                            [rest](std::string_view prefix) {
+                                                return HasPrefix(rest, prefix);
+                                            });
+            return found != kPrefixes.end() ? found->size() : 0;
+        }
+
+        /// Returns the encoding prefix length (excluding the opening quote) if
+        /// `rest` starts a prefixed string or character literal (`u8"`, `u"`,
+        /// `U"`, `L"`, `u8'`, `u'`, `U'`, `L'`).
+        std::size_t
+        EncodedLiteralPrefixLength(std::string_view rest) noexcept
+        {
+            if (rest.size() >= 3 && rest[0] == 'u' && rest[1] == '8'
+                && (rest[2] == '"' || rest[2] == '\''))
+            {
+                return 2;
+            }
+            if (rest.size() >= 2
+                && (rest[0] == 'u' || rest[0] == 'U' || rest[0] == 'L')
+                && (rest[1] == '"' || rest[1] == '\''))
+            {
+                return 1;
+            }
+            return 0;
+        }
+
         /// Lexical scanner for C/C++ source code that skips comments,
         /// preprocessor directives, and string/character contents while
         /// preserving exact byte offsets and line/column coordinates.
@@ -176,15 +212,18 @@ namespace Canonique::Catch3::Runner
                     continue;
                 }
 
-                // Raw string literal: R"delim(...)delim".
-                if (ch == 'R' && cursor.pos + 1 < source.size()
-                    && source[cursor.pos + 1] == '"')
+                // Raw string literal: [u8|u|U|L]R"delim(...)delim".
+                if (const std::size_t rawPrefix
+                    = RawStringPrefixLength(source.substr(cursor.pos));
+                    rawPrefix > 0)
                 {
                     const std::size_t startOffset = cursor.pos;
                     const std::size_t startLine = cursor.line;
                     const std::size_t startColumn = cursor.column;
-                    cursor.Advance();
-                    cursor.Advance();
+                    for (std::size_t i = 0; i < rawPrefix; ++i)
+                    {
+                        cursor.Advance();
+                    }
                     const std::size_t delimStart = cursor.pos;
                     while (cursor.pos < source.size()
                            && source[cursor.pos] != '('
@@ -224,13 +263,19 @@ namespace Canonique::Catch3::Runner
                     continue;
                 }
 
-                // Regular string or character literal.
-                if (ch == '"' || ch == '\'')
+                // Regular or encoding-prefixed string or character literal.
+                if (const std::size_t encodedPrefix
+                    = EncodedLiteralPrefixLength(source.substr(cursor.pos));
+                    encodedPrefix > 0 || ch == '"' || ch == '\'')
                 {
-                    const char quote = ch;
                     const std::size_t startOffset = cursor.pos;
                     const std::size_t startLine = cursor.line;
                     const std::size_t startColumn = cursor.column;
+                    for (std::size_t i = 0; i < encodedPrefix; ++i)
+                    {
+                        cursor.Advance();
+                    }
+                    const char quote = source[cursor.pos];
                     cursor.Advance();
                     while (cursor.pos < source.size()
                            && source[cursor.pos] != quote)
@@ -517,6 +562,20 @@ namespace Canonique::Catch3::Runner
         }
 
         bool
+        IsExpressionIntroducer(std::string_view tok) noexcept
+        {
+            constexpr std::array<std::string_view, 31> kIntroducers = {
+                "return", "=",  "+=", "-=", "*=", "/=", "%=", "+",
+                "-",      "*",  "/",  "%",  "==", "!=", "<",  "<=",
+                ">",      ">=", "&&", "||", "?",  ":",  "!",  "~",
+                "<<",     ">>", "&",  "|",  "^",  "[",  ".",
+            };
+            return tok == "->"
+                   || std::find(kIntroducers.begin(), kIntroducers.end(), tok)
+                          != kIntroducers.end();
+        }
+
+        bool
         LooksLikeBinaryArithmetic(const std::vector<Token> &tokens,
                                   std::size_t index) noexcept
         {
@@ -552,6 +611,28 @@ namespace Canonique::Catch3::Runner
             if (tokens[index].text == "*"
                 && prev.kind == TokenKind::kIdentifier)
             {
+                // Walk past any leading `ns::` qualifier chain on the left
+                // operand so we inspect the token introducing the operand.
+                std::size_t lhsStart = index - 1;
+                while (lhsStart >= 2 && tokens[lhsStart - 1].text == "::"
+                       && tokens[lhsStart - 2].kind == TokenKind::kIdentifier)
+                {
+                    lhsStart -= 2;
+                }
+                if (lhsStart > 0 && tokens[lhsStart - 1].text == "::")
+                {
+                    --lhsStart;
+                }
+                const bool inExpressionContext
+                    = lhsStart > 0
+                      && IsExpressionIntroducer(tokens[lhsStart - 1].text);
+                if (inExpressionContext)
+                {
+                    return true;
+                }
+                // Outside expression context, `Type *name` (qualified or
+                // followed by declaration punctuation) is a pointer
+                // declaration rather than multiplication.
                 if (index >= 2 && tokens[index - 2].text == "::")
                 {
                     return false;
