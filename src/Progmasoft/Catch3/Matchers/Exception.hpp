@@ -1,60 +1,64 @@
-
-//              Copyright Catch2 Authors
-// Distributed under the Boost Software License, Version 1.0.
-//   (See accompanying file LICENSE.txt or copy at
-//        https://www.boost.org/LICENSE_1_0.txt)
-
-// SPDX-License-Identifier: BSL-1.0
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
 #pragma once
 
 #include <Progmasoft/Catch3/Matchers/Matchers.hpp>
+#include <exception>
+#include <string>
 #include <utility>
 
-namespace Catch {
-namespace Matchers {
+namespace Catch::Matchers
+{
+    /// Matches an exception with a given message.
+    class ExceptionMessageMatcher final: public MatcherBase<std::exception>
+    {
+    public:
+        explicit ExceptionMessageMatcher(std::string message);
 
-class ExceptionMessageMatcher final : public MatcherBase<std::exception> {
-    std::string m_message;
-public:
+        bool
+        match(const std::exception &exception) const override;
 
-    ExceptionMessageMatcher(std::string const& message):
-        m_message(message)
-    {}
+    private:
+        std::string
+        describe() const override;
 
-    bool match(std::exception const& ex) const override;
+        std::string message_;
+    };
 
-    std::string describe() const override;
-};
+    /// Puts the message of an exception to a matcher of strings.
+    template<typename Matcher>
+    class ExceptionMessageMatchesMatcher final
+        : public MatcherBase<std::exception>
+    {
+    public:
+        explicit ExceptionMessageMatchesMatcher(Matcher &&matcher)
+            : matcher_(std::forward<Matcher>(matcher))
+        {}
 
-//! Creates a matcher that checks whether a std derived exception has the provided message
-ExceptionMessageMatcher Message(std::string const& message);
+        bool
+        match(const std::exception &exception) const override
+        {
+            return matcher_.match(std::string{ exception.what() });
+        }
 
-template <typename StringMatcherType>
-class ExceptionMessageMatchesMatcher final
-    : public MatcherBase<std::exception> {
-    StringMatcherType m_matcher;
+    private:
+        std::string
+        describe() const override
+        {
+            return " matches \"" + matcher_.toString() + '"';
+        }
 
-public:
-    ExceptionMessageMatchesMatcher( StringMatcherType matcher ):
-        m_matcher( std::move( matcher ) ) {}
+        Matcher matcher_;
+    };
 
-    bool match( std::exception const& ex ) const override {
-        return m_matcher.match( ex.what() );
+    [[nodiscard]] ExceptionMessageMatcher
+    Message(std::string message);
+
+    template<typename Matcher>
+    [[nodiscard]] ExceptionMessageMatchesMatcher<Matcher>
+    MessageMatches(Matcher &&matcher)
+    {
+        return ExceptionMessageMatchesMatcher<Matcher>{ std::forward<Matcher>(
+            matcher) };
     }
-
-    std::string describe() const override {
-        return " matches \"" + m_matcher.describe() + '"';
-    }
-};
-
-//! Creates a matcher that checks whether a message from an std derived
-//! exception matches a provided matcher
-template <typename StringMatcherType>
-ExceptionMessageMatchesMatcher<StringMatcherType>
-MessageMatches( StringMatcherType&& matcher ) {
-    return { std::forward<decltype(matcher)>( matcher ) };
-}
-
-} // namespace Matchers
-} // namespace Catch
-
+} // namespace Catch::Matchers

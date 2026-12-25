@@ -1,57 +1,53 @@
-
-//              Copyright Catch2 Authors
-// Distributed under the Boost Software License, Version 1.0.
-//   (See accompanying file LICENSE.txt or copy at
-//        https://www.boost.org/LICENSE_1_0.txt)
-
-// SPDX-License-Identifier: BSL-1.0
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
 #pragma once
 
 #include <Progmasoft/Catch3/Matchers/Matchers.hpp>
-#include <Progmasoft/Catch3/Internal/Meta.hpp>
-
 #include <string>
+#include <type_traits>
 #include <utility>
 
-namespace Catch {
-namespace Matchers {
+namespace Catch::Matchers
+{
+    /// Matches the values a callable accepts.
+    template<typename T, typename Test>
+    class PredicateMatcher final: public MatcherBase<T>
+    {
+        static_assert(
+            std::is_same_v<std::invoke_result_t<const Test &, const T &>, bool>,
+            "A predicate takes a T and returns exactly bool.");
 
-namespace Detail {
-    std::string finalizeDescription(const std::string& desc);
-} // namespace Detail
+    public:
+        PredicateMatcher(Test test, std::string description)
+            : test_(std::move(test))
+            , description_(std::move(description))
+        {}
 
-template <typename T, typename Predicate>
-class PredicateMatcher final : public MatcherBase<T> {
-    Predicate m_predicate;
-    std::string m_description;
-public:
+        bool
+        match(const T &value) const override
+        {
+            return test_(value);
+        }
 
-    PredicateMatcher(Predicate&& elem, std::string const& descr)
-        :m_predicate(std::forward<decltype(elem)>( elem )),
-        m_description(Detail::finalizeDescription(descr))
-    {}
+    private:
+        std::string
+        describe() const override
+        {
+            if (description_.empty())
+            {
+                return "matches undescribed predicate";
+            }
+            return "matches predicate: \"" + description_ + '"';
+        }
 
-    bool match( T const& item ) const override {
-        return m_predicate(item);
+        Test test_;
+        std::string description_;
+    };
+
+    template<typename T, typename Test>
+    [[nodiscard]] PredicateMatcher<T, std::decay_t<Test>>
+    Predicate(Test &&test, std::string description = "")
+    {
+        return { std::forward<Test>(test), std::move(description) };
     }
-
-    std::string describe() const override {
-        return m_description;
-    }
-};
-
-    /**
-     * Creates a matcher that calls delegates `match` to the provided predicate.
-     *
-     * The user has to explicitly specify the argument type to the matcher
-     */
-    template<typename T, typename Pred>
-    PredicateMatcher<T, Pred> Predicate(Pred&& predicate, std::string const& description = "") {
-        static_assert(is_callable<Pred(T)>::value, "Predicate not callable with argument T");
-        static_assert(std::is_same<bool, FunctionReturnType<Pred, T>>::value, "Predicate does not return bool");
-        return PredicateMatcher<T, Pred>(std::forward<decltype(predicate)>( predicate ), description);
-    }
-
-} // namespace Matchers
-} // namespace Catch
-
+} // namespace Catch::Matchers

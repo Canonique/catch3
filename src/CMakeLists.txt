@@ -259,14 +259,8 @@ set(MATCHER_HEADERS
 )
 set(MATCHER_SOURCES
   ${SOURCES_DIR}/Matchers/Matchers.cpp
-  ${SOURCES_DIR}/Matchers/ContainerProperties.cpp
-  ${SOURCES_DIR}/Matchers/Exception.cpp
   ${SOURCES_DIR}/Matchers/FloatingPoint.cpp
-  ${SOURCES_DIR}/Matchers/Predicate.cpp
-  ${SOURCES_DIR}/Matchers/Quantifiers.cpp
   ${SOURCES_DIR}/Matchers/String.cpp
-  ${SOURCES_DIR}/Matchers/Templated.cpp
-  ${SOURCES_DIR}/Matchers/Internal/Impl.cpp
 )
 set(MATCHER_FILES ${MATCHER_HEADERS} ${MATCHER_SOURCES})
 
