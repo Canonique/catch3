@@ -17,6 +17,7 @@
 #include <Progmasoft/Catch3/Internal/TestCaseRegistryImpl.hpp>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <iterator>
@@ -1225,6 +1226,64 @@ namespace Progmasoft::Catch3
                 = [&](const TestResult &test, const Attempt &attempt) {
                       console.Retrying(test, attempt);
                   };
+            struct ScopedPropertyDatabase final
+            {
+                bool active = false;
+                std::optional<std::string> previous;
+
+                explicit ScopedPropertyDatabase(const Runner::Options &opts)
+                {
+                    if (!opts.inProcess || opts.propertyDatabase.empty())
+                    {
+                        return;
+                    }
+                    active = true;
+                    const std::string existing
+                        = Runner::ReadEnvironment("CATCH3_PROPERTY_DATABASE");
+                    if (!existing.empty())
+                    {
+                        previous = existing;
+                    }
+#if defined(_WIN32)
+                    _putenv_s("CATCH3_PROPERTY_DATABASE",
+                              opts.propertyDatabase.c_str());
+#else
+                    setenv("CATCH3_PROPERTY_DATABASE",
+                           opts.propertyDatabase.c_str(),
+                           1);
+#endif
+                }
+
+                ScopedPropertyDatabase(const ScopedPropertyDatabase &) = delete;
+                ScopedPropertyDatabase &
+                operator=(const ScopedPropertyDatabase &)
+                    = delete;
+
+                ~ScopedPropertyDatabase()
+                {
+                    if (!active)
+                    {
+                        return;
+                    }
+#if defined(_WIN32)
+                    _putenv_s("CATCH3_PROPERTY_DATABASE",
+                              previous ? previous->c_str() : "");
+#else
+                    if (previous)
+                    {
+                        setenv("CATCH3_PROPERTY_DATABASE",
+                               previous->c_str(),
+                               1);
+                    }
+                    else
+                    {
+                        unsetenv("CATCH3_PROPERTY_DATABASE");
+                    }
+#endif
+                }
+            };
+            const ScopedPropertyDatabase propertyDatabaseScope{ options };
+
             auto outcome = Runner::RunPlan(options,
                                            *plan,
                                            *catalog,

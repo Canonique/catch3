@@ -98,6 +98,7 @@ namespace Progmasoft::Catch3::Runner
                 { "benchmark-warmup-time", ValueKind::kCount },
                 // History and analysis.
                 { "history", ValueKind::kPathOrFalse },
+                { "property-database", ValueKind::kPath },
                 { "quarantine", ValueKind::kWord },
                 // Output.
                 { "verbosity", ValueKind::kVerbosity },

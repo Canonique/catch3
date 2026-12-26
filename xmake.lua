@@ -77,6 +77,7 @@ target("ProgmasoftPropertyTests")
         "tests/Canonique/Approval.tests.cpp",
         "tests/Canonique/ChangeImpact.tests.cpp",
         "tests/Canonique/Fixture.tests.cpp",
+        "tests/Canonique/GuidedGeneration.tests.cpp",
         "tests/Canonique/IsolatedFilesystem.tests.cpp",
         "tests/Canonique/Mutation.tests.cpp",
         "tests/Progmasoft/VirtualClock.tests.cpp",
