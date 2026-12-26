@@ -1310,6 +1310,7 @@ namespace Progmasoft::Catch3::Runner
 
         // History and analysis.
         std::string historyDirectory;
+        std::string propertyDatabase;
         bool historyEnabled = true;
         QuarantineMode quarantine = QuarantineMode::kAuto;
         bool replayFailures = false;
@@ -15607,6 +15608,22 @@ namespace Progmasoft::Catch3::Runner
                      options.importRevision = *value;
                      return Status::Ok();
                  }},
+                {"property-database",
+                 '\0',
+                 Takes::kValue,
+                 "DIRECTORY",
+                 "History and analysis",
+                 "example and guided-generation corpus database directory "
+                 "(overrides CATCH3_PROPERTY_DATABASE)",
+                 [](Options &options, const std::optional<std::string> &value) {
+                     if (value->empty())
+                     {
+                         return Status{Error{
+                             "--property-database needs a directory path"}};
+                     }
+                     options.propertyDatabase = *value;
+                     return Status::Ok();
+                 }},
                 {"analytics",
                  '\0',
                  Takes::kOptionalValue,
@@ -18541,6 +18558,7 @@ namespace Progmasoft::Catch3::Runner
                 { "benchmark-warmup-time", ValueKind::kCount },
                 // History and analysis.
                 { "history", ValueKind::kPathOrFalse },
+                { "property-database", ValueKind::kPath },
                 { "quarantine", ValueKind::kWord },
                 // Output.
                 { "verbosity", ValueKind::kVerbosity },
@@ -22108,6 +22126,64 @@ namespace Progmasoft::Catch3
                 = [&](const TestResult &test, const Attempt &attempt) {
                       console.Retrying(test, attempt);
                   };
+            struct ScopedPropertyDatabase final
+            {
+                bool active = false;
+                std::optional<std::string> previous;
+
+                explicit ScopedPropertyDatabase(const Runner::Options &opts)
+                {
+                    if (!opts.inProcess || opts.propertyDatabase.empty())
+                    {
+                        return;
+                    }
+                    active = true;
+                    const std::string existing
+                        = Runner::ReadEnvironment("CATCH3_PROPERTY_DATABASE");
+                    if (!existing.empty())
+                    {
+                        previous = existing;
+                    }
+#if defined(_WIN32)
+                    _putenv_s("CATCH3_PROPERTY_DATABASE",
+                              opts.propertyDatabase.c_str());
+#else
+                    setenv("CATCH3_PROPERTY_DATABASE",
+                           opts.propertyDatabase.c_str(),
+                           1);
+#endif
+                }
+
+                ScopedPropertyDatabase(const ScopedPropertyDatabase &) = delete;
+                ScopedPropertyDatabase &
+                operator=(const ScopedPropertyDatabase &)
+                    = delete;
+
+                ~ScopedPropertyDatabase()
+                {
+                    if (!active)
+                    {
+                        return;
+                    }
+#if defined(_WIN32)
+                    _putenv_s("CATCH3_PROPERTY_DATABASE",
+                              previous ? previous->c_str() : "");
+#else
+                    if (previous)
+                    {
+                        setenv("CATCH3_PROPERTY_DATABASE",
+                               previous->c_str(),
+                               1);
+                    }
+                    else
+                    {
+                        unsetenv("CATCH3_PROPERTY_DATABASE");
+                    }
+#endif
+                }
+            };
+            const ScopedPropertyDatabase propertyDatabaseScope{ options };
+
             auto outcome = Runner::RunPlan(options,
                                            *plan,
                                            *catalog,
@@ -23224,6 +23300,11 @@ namespace Progmasoft::Catch3::Runner
                 const std::size_t id = ++workersStarted_;
                 child.environment.emplace_back("CATCH3_WORKER",
                                                std::to_string(id));
+                if (!options_.propertyDatabase.empty())
+                {
+                    child.environment.emplace_back("CATCH3_PROPERTY_DATABASE",
+                                                   options_.propertyDatabase);
+                }
                 if (!options_.coverageDirectory.empty())
                 {
                     // Each runtime reads its own variable: LLVM's profile

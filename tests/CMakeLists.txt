@@ -174,6 +174,7 @@ add_executable(ProgmasoftSelfTest
   Canonique/Approval.tests.cpp
   Canonique/ChangeImpact.tests.cpp
   Canonique/Fixture.tests.cpp
+  Canonique/GuidedGeneration.tests.cpp
   Canonique/IsolatedFilesystem.tests.cpp
   Canonique/Mutation.tests.cpp
   Progmasoft/VirtualClock.tests.cpp

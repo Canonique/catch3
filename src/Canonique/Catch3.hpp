@@ -7,6 +7,7 @@
 #include <Canonique/Catch3/Approval.hpp>
 #include <Canonique/Catch3/Fixture.hpp>
 #include <Canonique/Catch3/GoldenMaster.hpp>
+#include <Canonique/Catch3/GuidedGeneration.hpp>
 #include <Canonique/Catch3/IsolatedFilesystem.hpp>
 #include <Canonique/Catch3/MockMatchers.hpp>
 #include <Canonique/Catch3/StructuredSnapshot.hpp>

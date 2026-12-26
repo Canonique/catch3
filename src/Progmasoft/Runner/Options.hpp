@@ -183,6 +183,7 @@ namespace Progmasoft::Catch3::Runner
 
         // History and analysis.
         std::string historyDirectory;
+        std::string propertyDatabase;
         bool historyEnabled = true;
         QuarantineMode quarantine = QuarantineMode::kAuto;
         bool replayFailures = false;

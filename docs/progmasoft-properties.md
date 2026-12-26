@@ -222,6 +222,53 @@ CATCH3_CHECK_FOR_ALL( Gen::Vectors( Gen::Integers<int>() ),
 
 A mismatch reports both results as notes.
 
+## Guided test generation
+
+`<Canonique/Catch3/GuidedGeneration.hpp>` (`namespace Canonique::Catch3`) feeds
+the property engine's choice sequences from three sources:
+
+- **Coverage-guided (`GenerateCoverageGuided`):** tracks coverage points via
+  `CATCH3_COVERAGE_POINT()` / `CATCH3_COVERAGE_BRANCH(cond)` or an optional
+  `externalCoverageCollector` callback, keeps choice sequences that reach new
+  code, mutates corpus sequences with structured choice-level operators, and
+  shrinks each newly discovered example while preserving its new coverage.
+- **Mutation-guided (`GenerateMutationGuided`):** searches for minimal inputs
+  that distinguish surviving mutant variants from the original implementation
+  (by return-value inequality or exception difference), seeded from the corpus
+  and guided by coverage feedback.
+- **Incremental history seeding:** reads stored replay tokens from
+  `options.databasePath` (or `CATCH3_PROPERTY_DATABASE`, configurable via
+  `--property-database=DIRECTORY` and `catch3.json` `"property-database"`)
+  before exploring, and atomically persists newly discovered corpus tokens
+  (`.corpus.txt`) and failing counterexamples (`.txt`) for future runs.
+
+Generated examples can be persisted as `c3.*` replay tokens (directly
+replayable through `PropertyOptions::Replay`) or rendered into standalone C++
+`TEST_CASE` definitions via `RenderGeneratedTestFile` /
+`WriteGeneratedTestFile` (or `options.outputTestFile`), and reported in text or
+version 1 `"format": "catch3-guided-generation"` JSON via
+`FormatGuidedGenerationSummary` / `FormatGuidedGenerationJson`.
+
+```cpp
+#include <Canonique/Catch3/GuidedGeneration.hpp>
+
+Canonique::Catch3::GuidedGenerationOptions options;
+options.name = "parser-boundaries";
+options.databasePath = ".catch3/property-db";
+options.outputTestFile = "tests/GeneratedParserRegression.tests.cpp";
+options.maxIterations = 400;
+
+const auto report = Canonique::Catch3::GenerateCoverageGuided(
+    options,
+    Progmasoft::Catch3::Gen::Integers<int>( 0, 1000 ),
+    []( int value ) {
+        if ( CATCH3_COVERAGE_BRANCH( value == 42 ) ) {
+            CATCH3_COVERAGE_POINT();
+        }
+        return true;
+    } );
+```
+
 ## Compatibility
 
 The engine is C++17 and part of the `Catch3::Catch3` library. It does not

@@ -1,0 +1,310 @@
+// Copyright (c) 2026 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+#include <Canonique/Catch3/GuidedGeneration.hpp>
+#include <Canonique/Catch3/IsolatedFilesystem.hpp>
+#include <Progmasoft/Catch3/Matchers/String.hpp>
+#include <Progmasoft/Catch3/Strategy/Numeric.hpp>
+#include <Progmasoft/Catch3/TestMacros.hpp>
+#include <Progmasoft/Runner/Files.hpp>
+#include <Progmasoft/Runner/Json.hpp>
+#include <Progmasoft/Runner/Options.hpp>
+#include <Progmasoft/Runner/ProjectConfig.hpp>
+#include <algorithm>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace
+{
+    namespace Guided = Canonique::Catch3;
+    namespace Prop = Progmasoft::Catch3;
+    namespace Runner = Progmasoft::Catch3::Runner;
+    using Canonique::Catch3::IsolatedFilesystem;
+    using Catch::Matchers::ContainsSubstring;
+} // namespace
+
+TEST_CASE("GenerateCoverageGuided discovers deep branches, shrinks examples, "
+          "and captures failing counterexamples",
+          "[canonique][guided]")
+{
+    const IsolatedFilesystem workspace;
+    const auto dbDir = workspace.Path("db");
+
+    Guided::GuidedGenerationOptions options;
+    options.name = "deep-branch-puzzle";
+    options.databasePath = dbDir.string();
+    options.seed = 0x12345678ULL;
+    options.maxIterations = 600;
+    options.maxShrinkSteps = 120;
+
+    // Multi-stage branch puzzle: stage 1 is easy to hit (`a >= 10`), stage 2
+    // narrows on `a == 12`, and stage 3 checks `b == 5`. Coverage feedback
+    // keeps sequences reaching stage 1 & 2 and mutates them to reach stage 3.
+    bool sawStage3 = false;
+    const auto report = Guided::GenerateCoverageGuided(
+        options,
+        Prop::Gen::Integers<int>(0, 20),
+        Prop::Gen::Integers<int>(0, 20),
+        [&](int a, int b) {
+            if (CATCH3_COVERAGE_BRANCH(a >= 10))
+            {
+                if (CATCH3_COVERAGE_BRANCH(a == 12))
+                {
+                    if (CATCH3_COVERAGE_BRANCH(b == 5))
+                    {
+                        CATCH3_COVERAGE_POINT();
+                        sawStage3 = true;
+                    }
+                }
+            }
+            return true;
+        });
+
+    REQUIRE(report.Succeeded());
+    CHECK(report.iterationsRun > 0);
+    CHECK(report.uniqueCoveragePoints >= 5);
+    CHECK(sawStage3);
+    REQUIRE_FALSE(report.examples.empty());
+    CHECK(report.tokensPersisted > 0);
+    CHECK(std::any_of(report.examples.begin(),
+                      report.examples.end(),
+                      [](const Guided::GeneratedExample &ex) {
+                          return ex.origin == Guided::ExampleOrigin::kCoverage
+                                 && !ex.replayToken.empty()
+                                 && !ex.newCoveragePoints.empty();
+                      }));
+
+    // Verify failing counterexamples are captured, shrunk, and written to
+    // PropertyEngine's failing example database (<hash>.txt) so ForAll replays
+    // them on the very first trial.
+    Guided::GuidedGenerationOptions failOptions;
+    failOptions.name = "guided-failure-capture";
+    failOptions.databasePath = dbDir.string();
+    failOptions.seed = 0xABCDEF01ULL;
+    failOptions.maxIterations = 200;
+
+    const auto failReport = Guided::GenerateCoverageGuided(
+        failOptions,
+        Prop::Gen::Integers<int>(0, 50),
+        [](int x) {
+            if (CATCH3_COVERAGE_BRANCH(x >= 10))
+            {
+                CATCH3_PROPERTY_ASSERT(x < 15);
+            }
+        });
+
+    REQUIRE(failReport.Succeeded());
+    const auto failIt
+        = std::find_if(failReport.examples.begin(),
+                       failReport.examples.end(),
+                       [](const Guided::GeneratedExample &ex) {
+                           return ex.origin == Guided::ExampleOrigin::kFailure;
+                       });
+    REQUIRE(failIt != failReport.examples.end());
+    CHECK(failIt->inputDescription == "15");
+
+    // Replaying the stored replay token via ForAll reproduces the exact failure
+    // in 1 trial without running the generator.
+    Prop::PropertyOptions replayOpts;
+    replayOpts.Replay = failIt->replayToken;
+    const auto replayed
+        = Prop::ForAll(replayOpts, Prop::Gen::Integers<int>(0, 50), [](int x) {
+              CATCH3_PROPERTY_ASSERT(x < 15);
+          });
+    CHECK_FALSE(replayed.Succeeded());
+    CHECK(replayed.TrialsRun == 1);
+    REQUIRE(replayed.Failure.has_value());
+    CHECK(replayed.Failure->Counterexample == "15");
+}
+
+TEST_CASE("GenerateMutationGuided finds minimal inputs distinguishing "
+          "surviving mutants from the original function",
+          "[canonique][guided]")
+{
+    const IsolatedFilesystem workspace;
+    const auto dbDir = workspace.Path("mut-db");
+
+    const auto original = [](int x, int y) {
+        if (CATCH3_COVERAGE_BRANCH(x >= 0))
+        {
+            return x + y + 1;
+        }
+        return y - x;
+    };
+
+    using Fn = std::function<int(int, int)>;
+    const std::vector<Guided::MutantVariant<Fn>> mutants = {
+        { "m1",
+          "boundary flip '>=' -> '>'",
+          [](int x, int y) {
+              if (x > 0)
+              {
+                  return x + y + 1;
+              }
+              return y - x;
+          } },
+        { "m2",
+          "arithmetic flip '+' -> '-'",
+          [](int x, int y) {
+              if (x >= 0)
+              {
+                  return x - y + 1;
+              }
+              return y - x;
+          } },
+    };
+
+    Guided::GuidedGenerationOptions options;
+    options.name = "calc-mutants";
+    options.databasePath = dbDir.string();
+    options.seed = 0x55AA1234ULL;
+    options.maxIterations = 300;
+    options.maxShrinkSteps = 120;
+
+    const auto report
+        = Guided::GenerateMutationGuided(options,
+                                         original,
+                                         mutants,
+                                         Prop::Gen::Integers<int>(-10, 10),
+                                         Prop::Gen::Integers<int>(-10, 10));
+
+    REQUIRE(report.Succeeded());
+    CHECK(report.mutantsTested == 2);
+    CHECK(report.mutantsDistinguished == 2);
+    REQUIRE(report.examples.size() == 2);
+
+    const auto findMutant = [&](std::string_view id) {
+        return std::find_if(report.examples.begin(),
+                            report.examples.end(),
+                            [id](const Guided::GeneratedExample &ex) {
+                                return ex.mutantId == id;
+                            });
+    };
+    const auto m1 = findMutant("m1");
+    const auto m2 = findMutant("m2");
+    REQUIRE(m1 != report.examples.end());
+    REQUIRE(m2 != report.examples.end());
+    CHECK(m1->origin == Guided::ExampleOrigin::kMutation);
+    CHECK(m2->origin == Guided::ExampleOrigin::kMutation);
+    CHECK_FALSE(m1->replayToken.empty());
+    CHECK_FALSE(m2->replayToken.empty());
+
+    // Confirm the stored token for m1 really distinguishes original vs m1 when
+    // replayed standalone via ForAll.
+    Prop::PropertyOptions replayOpts;
+    replayOpts.Replay = m1->replayToken;
+    const auto verifyM1
+        = Prop::ForAll(replayOpts,
+                       Prop::Gen::Integers<int>(-10, 10),
+                       Prop::Gen::Integers<int>(-10, 10),
+                       [&](int x, int y) {
+                           return original(x, y) == mutants[0].fn(x, y);
+                       });
+    CHECK_FALSE(verifyM1.Succeeded());
+
+    // Second run with the same database seeds from history and immediately
+    // distinguishes both mutants in 0 new exploration iterations!
+    Guided::GuidedGenerationOptions secondRun = options;
+    secondRun.maxIterations = 10;
+    const auto incremental
+        = Guided::GenerateMutationGuided(secondRun,
+                                         original,
+                                         mutants,
+                                         Prop::Gen::Integers<int>(-10, 10),
+                                         Prop::Gen::Integers<int>(-10, 10));
+    REQUIRE(incremental.Succeeded());
+    CHECK(incremental.historySeedsLoaded >= 2);
+    CHECK(incremental.mutantsDistinguished == 2);
+    CHECK(incremental.iterationsRun == 0);
+}
+
+TEST_CASE("Guided generation supports incremental history seeding, external "
+          "coverage collectors, standalone C++ output, and JSON/CLI wiring",
+          "[canonique][guided]")
+{
+    const IsolatedFilesystem workspace;
+    const auto dbDir = workspace.Path("incremental-db");
+    const auto outCpp = workspace.Path("generated/Regression.tests.cpp");
+
+    // External coverage collector integration.
+    std::uint64_t syntheticEdge = 0;
+    Guided::GuidedGenerationOptions run1Opts;
+    run1Opts.name = "external-cov-target";
+    run1Opts.databasePath = dbDir.string();
+    run1Opts.seed = 77;
+    run1Opts.maxIterations = 40;
+    run1Opts.externalCoverageCollector = [&]() -> std::vector<std::uint64_t> {
+        return { syntheticEdge };
+    };
+
+    const auto run1 = Guided::GenerateCoverageGuided(
+        run1Opts,
+        Prop::Gen::Integers<int>(0, 10),
+        [&](int v) {
+            syntheticEdge = static_cast<std::uint64_t>(v % 3 + 100);
+            return true;
+        });
+    REQUIRE(run1.Succeeded());
+    CHECK(run1.uniqueCoveragePoints == 3);
+    CHECK(run1.tokensPersisted == 3);
+
+    // Run 2 loads Run 1's persisted corpus tokens incrementally and emits a
+    // standalone C++ TEST_CASE file.
+    Guided::GuidedGenerationOptions run2Opts = run1Opts;
+    run2Opts.maxIterations = 15;
+    run2Opts.outputTestFile = outCpp;
+    run2Opts.testTag = "[guided][regression]";
+    run2Opts.helperInclude = "MyHelper.hpp";
+    run2Opts.replayExpression = "ReplayTarget({TOKEN});";
+
+    const auto run2 = Guided::GenerateCoverageGuided(
+        run2Opts,
+        Prop::Gen::Integers<int>(0, 10),
+        [&](int v) {
+            syntheticEdge = static_cast<std::uint64_t>(v % 3 + 100);
+            return true;
+        });
+    REQUIRE(run2.Succeeded());
+    CHECK(run2.historySeedsLoaded == 3);
+    CHECK(run2.uniqueCoveragePoints == 3);
+
+    auto emitted = Runner::ReadFile(outCpp);
+    REQUIRE(emitted);
+    CHECK_THAT(*emitted, ContainsSubstring("#include <MyHelper.hpp>"));
+    CHECK_THAT(*emitted, ContainsSubstring("TEST_CASE(\"external-cov-target"));
+    CHECK_THAT(*emitted, ContainsSubstring("\"[guided][regression]\""));
+    CHECK_THAT(*emitted, ContainsSubstring("ReplayTarget(\"c3."));
+
+    // Summary & JSON report validation.
+    const std::string summary = Guided::FormatGuidedGenerationSummary(run2);
+    CHECK_THAT(summary, ContainsSubstring("Guided test generation"));
+    CHECK_THAT(summary, ContainsSubstring("history seed(s)"));
+
+    const auto json
+        = Runner::ParseJson(Guided::FormatGuidedGenerationJson(run2));
+    REQUIRE(json);
+    CHECK((*json)["format"].AsString() == "catch3-guided-generation");
+    CHECK((*json)["version"].AsInteger() == 1);
+    CHECK((*json)["summary"]["historySeedsLoaded"].AsInteger() == 3);
+    CHECK((*json)["summary"]["uniqueCoveragePoints"].AsInteger() == 3);
+
+    // CLI & catch3.json parsing for --property-database.
+    auto cliParsed
+        = Runner::ParseOptions({ "--property-database=custom/prop-db" });
+    REQUIRE(cliParsed);
+    CHECK(cliParsed->propertyDatabase == "custom/prop-db");
+    CHECK_FALSE(Runner::ParseOptions({ "--property-database=" }));
+    CHECK_THAT(Runner::HelpText("tests"),
+               ContainsSubstring("--property-database=DIRECTORY"));
+
+    const auto cfgDir = workspace.CreateDirectory("proj");
+    const auto cfgFile = workspace.WriteFile(
+        "proj/catch3.json",
+        R"({"version": 1, "property-database": ".catch3/prop-db"})");
+    auto cfgParsed
+        = Runner::ParseCommandLine({ "--config=" + cfgFile.string() }, cfgDir);
+    REQUIRE(cfgParsed);
+    CHECK(std::filesystem::path{ cfgParsed->propertyDatabase }
+          == (cfgDir / ".catch3/prop-db").lexically_normal());
+}
