@@ -37,7 +37,7 @@ namespace Canonique::Catch3
         std::string id;
         ExampleOrigin origin = ExampleOrigin::kCoverage;
         std::string reason;
-        /// Catch3 property replay token (`c3.<size>.<hex>...`), directly
+        /// Catch3 property replay token (`c3.SIZE.HEX...`), directly
         /// replayable via `PropertyOptions::Replay` without the generator.
         std::string replayToken;
         /// Human-readable rendering of the generated argument(s).

@@ -346,6 +346,110 @@ TEST_CASE("Guided generation enforces executable replay expressions, "
                                                writeError));
     CHECK_THAT(writeError, ContainsSubstring("replayExpression"));
 
+    // A replayExpression without {TOKEN} is also rejected so generated tests
+    // cannot ignore their recorded inputs.
+    Guided::GuidedGenerationOptions missingPlaceholderOpts = emptyExprOpts;
+    missingPlaceholderOpts.replayExpression = "ReplayWithoutToken();";
+    writeError.clear();
+    CHECK_FALSE(Guided::WriteGeneratedTestFile(workspace.Path("bad2.tests.cpp"),
+                                               sampleReport,
+                                               missingPlaceholderOpts,
+                                               writeError));
+    CHECK_THAT(writeError, ContainsSubstring("{TOKEN}"));
+    CHECK_THAT(
+        Guided::RenderGeneratedTestFile(sampleReport, missingPlaceholderOpts),
+        ContainsSubstring("FAIL("));
+
+    // Existing regression output files are preserved when generation fails or
+    // produces zero examples.
+    const auto existingOut
+        = workspace.WriteFile("existing-regression.tests.cpp",
+                              "// sentinel-regression-file\n");
+    Guided::GuidedGenerationOptions zeroExampleOpts;
+    zeroExampleOpts.name = "zero-examples";
+    zeroExampleOpts.maxIterations = 5;
+    zeroExampleOpts.outputTestFile = existingOut;
+    zeroExampleOpts.replayExpression = "Replay({TOKEN});";
+    const auto zeroExampleReport
+        = Guided::GenerateCoverageGuided(zeroExampleOpts,
+                                         Prop::Gen::Integers<int>(0, 5),
+                                         [](int) {
+                                             return true;
+                                         });
+    REQUIRE(zeroExampleReport.Succeeded());
+    CHECK(zeroExampleReport.examples.empty());
+    const auto afterZero = Runner::ReadFile(existingOut);
+    REQUIRE(afterZero);
+    CHECK(*afterZero == "// sentinel-regression-file\n");
+
+    Guided::GuidedGenerationOptions failingRunOpts = zeroExampleOpts;
+    failingRunOpts.name = "failing-preserves-file";
+    const auto failingRunReport = Guided::GenerateCoverageGuided(
+        failingRunOpts,
+        Prop::Gen::Integers<int>(0, 5).Map([](int) -> int {
+            throw std::runtime_error("gen-boom");
+        }),
+        [](int) {
+            return true;
+        });
+    CHECK_FALSE(failingRunReport.Succeeded());
+    const auto afterFail = Runner::ReadFile(existingOut);
+    REQUIRE(afterFail);
+    CHECK(*afterFail == "// sentinel-regression-file\n");
+
+    // Generator error during coverage-history replay is propagated rather than
+    // silently skipped.
+    const auto historyErrDb = workspace.Path("history-err-db");
+    std::string seedErr;
+    REQUIRE(Guided::SaveGuidedCorpusTokens(historyErrDb,
+                                           "history-err-target",
+                                           { "c3.10.01" },
+                                           seedErr));
+    Guided::GuidedGenerationOptions historyErrOpts;
+    historyErrOpts.name = "history-err-target";
+    historyErrOpts.databasePath = historyErrDb.string();
+    historyErrOpts.maxIterations = 5;
+    const auto historyErrReport = Guided::GenerateCoverageGuided(
+        historyErrOpts,
+        Prop::Gen::Integers<int>(0, 5).Map([](int) -> int {
+            throw std::runtime_error("history-gen-boom");
+        }),
+        [](int) {
+            return true;
+        });
+    CHECK_FALSE(historyErrReport.Succeeded());
+    REQUIRE_FALSE(historyErrReport.errors.empty());
+    CHECK_THAT(historyErrReport.errors.front(),
+               ContainsSubstring("history-gen-boom"));
+
+    // Unreadable/non-regular existing corpus path aborts SaveGuidedCorpusTokens
+    // instead of treating the file as empty and clobbering it.
+    const auto corruptDb = workspace.Path("corrupt-db");
+    REQUIRE(Guided::SaveGuidedCorpusTokens(corruptDb,
+                                           "corrupt-target",
+                                           { "c3.10.01" },
+                                           seedErr));
+    std::filesystem::path corpusFile;
+    for (const auto &entry : std::filesystem::directory_iterator(corruptDb))
+    {
+        if (entry.path().filename().string().find(".corpus.txt")
+            != std::string::npos)
+        {
+            corpusFile = entry.path();
+            break;
+        }
+    }
+    REQUIRE_FALSE(corpusFile.empty());
+    std::filesystem::remove(corpusFile);
+    std::filesystem::create_directory(corpusFile);
+    std::string corruptErr;
+    CHECK_FALSE(Guided::SaveGuidedCorpusTokens(corruptDb,
+                                               "corrupt-target",
+                                               { "c3.10.02" },
+                                               corruptErr));
+    CHECK_THAT(corruptErr, ContainsSubstring("not a regular file"));
+    CHECK(std::filesystem::is_directory(corpusFile));
+
     // 2. Mutation-guided generation distinguishes mutants that throw a
     //    different exception type or message AND persists non-distinguishing
     //    coverage-discovering inputs into the corpus database.

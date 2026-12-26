@@ -25,7 +25,8 @@ namespace Canonique::Catch3
         HasReplayExpression(std::string_view expression) noexcept
         {
             return expression.find_first_not_of(" \t\r\n")
-                   != std::string_view::npos;
+                       != std::string_view::npos
+                   && expression.find("{TOKEN}") != std::string_view::npos;
         }
 
         std::string
@@ -156,9 +157,9 @@ namespace Canonique::Catch3
         }
         if (!HasReplayExpression(options.replayExpression))
         {
-            errorOut = "replayExpression is required to write executable "
-                       "generated tests (use {TOKEN} as the replay token "
-                       "placeholder)";
+            errorOut = "replayExpression must be non-empty and contain the "
+                       "{TOKEN} placeholder to write executable generated "
+                       "tests";
             return false;
         }
         std::error_code statusError;

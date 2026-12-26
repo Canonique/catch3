@@ -113,12 +113,37 @@ namespace Canonique::Catch3
             return databaseDir / (HashPropertyName(name) + ".txt");
         }
 
-        void
+        bool
         ReadTokenFile(const std::filesystem::path &file,
                       std::vector<std::string> &tokens,
-                      std::set<std::string> &seen)
+                      std::set<std::string> &seen,
+                      std::string &errorOut)
         {
+            std::error_code statusError;
+            const auto status = std::filesystem::status(file, statusError);
+            if (statusError
+                && statusError != std::errc::no_such_file_or_directory)
+            {
+                errorOut = "failed to inspect token file '" + PathText(file)
+                           + "': " + statusError.message();
+                return false;
+            }
+            if (!std::filesystem::exists(status))
+            {
+                return true;
+            }
+            if (!std::filesystem::is_regular_file(status))
+            {
+                errorOut = "token path '" + PathText(file)
+                           + "' is not a regular file";
+                return false;
+            }
             std::ifstream input(file);
+            if (!input.is_open())
+            {
+                errorOut = "failed to open token file '" + PathText(file) + "'";
+                return false;
+            }
             std::string line;
             while (std::getline(input, line))
             {
@@ -131,6 +156,13 @@ namespace Canonique::Catch3
                     tokens.push_back(std::move(line));
                 }
             }
+            if (input.bad() || (!input.eof() && input.fail()))
+            {
+                errorOut = "failed while reading token file '" + PathText(file)
+                           + "'";
+                return false;
+            }
+            return true;
         }
 
         bool
@@ -158,9 +190,18 @@ namespace Canonique::Catch3
             const FileLock lock(file,
                                 std::chrono::seconds(2),
                                 std::chrono::seconds(10));
+            if (!lock.Held())
+            {
+                errorOut = "timed out acquiring sidecar lock for '"
+                           + PathText(file) + "'";
+                return false;
+            }
             std::vector<std::string> merged;
             std::set<std::string> seen;
-            ReadTokenFile(file, merged, seen);
+            if (!ReadTokenFile(file, merged, seen, errorOut))
+            {
+                return false;
+            }
             std::copy_if(newTokens.begin(),
                          newTokens.end(),
                          std::back_inserter(merged),
@@ -433,6 +474,52 @@ namespace Canonique::Catch3
             corpus.push_back({ std::move(choices), size, energy });
         }
 
+        struct CoverageEngineState final
+        {
+            GuidedGenerationReport report;
+            std::set<std::uint64_t> knownCoverage;
+            std::vector<CorpusEntry> corpus;
+            std::set<std::string> recordedTokens;
+            std::vector<std::string> newCorpusTokens;
+            std::vector<std::string> newFailureTokens;
+        };
+
+        void
+        RecordCoverageExample(CoverageEngineState &state,
+                              ExampleOrigin origin,
+                              std::size_t size,
+                              const std::vector<std::uint64_t> &choices,
+                              std::string reason,
+                              std::string description,
+                              std::vector<std::uint64_t> novel,
+                              std::size_t shrinkSteps,
+                              bool isFailure)
+        {
+            const std::string token = EncodeChoices(size, choices);
+            if (!state.recordedTokens.insert(token).second)
+            {
+                return;
+            }
+            GeneratedExample example;
+            example.id
+                = "g" + std::to_string(state.report.examples.size() + 1U);
+            example.origin = origin;
+            example.reason = std::move(reason);
+            example.replayToken = token;
+            example.inputDescription = std::move(description);
+            example.newCoveragePoints = std::move(novel);
+            example.shrinkSteps = shrinkSteps;
+            state.report.examples.push_back(std::move(example));
+            if (origin != ExampleOrigin::kHistorySeed)
+            {
+                state.newCorpusTokens.push_back(token);
+            }
+            if (isFailure)
+            {
+                state.newFailureTokens.push_back(token);
+            }
+        }
+
         void
         PersistAndEmitOutputs(const GuidedGenerationOptions &options,
                               const std::filesystem::path &databaseDir,
@@ -469,7 +556,8 @@ namespace Canonique::Catch3
                     }
                 }
             }
-            if (!options.outputTestFile.empty())
+            if (!options.outputTestFile.empty() && report.errors.empty()
+                && !report.examples.empty())
             {
                 std::string writeError;
                 if (!WriteGeneratedTestFile(options.outputTestFile,
@@ -566,8 +654,16 @@ namespace Canonique::Catch3
             return tokens;
         }
         std::set<std::string> seen;
-        ReadTokenFile(CorpusFilePath(databaseDir, name), tokens, seen);
-        ReadTokenFile(FailureFilePath(databaseDir, name), tokens, seen);
+        std::string ignoredError;
+        (void)ReadTokenFile(CorpusFilePath(databaseDir, name),
+                            tokens,
+                            seen,
+                            ignoredError);
+        ignoredError.clear();
+        (void)ReadTokenFile(FailureFilePath(databaseDir, name),
+                            tokens,
+                            seen,
+                            ignoredError);
         return tokens;
     }
 
@@ -593,15 +689,13 @@ namespace Canonique::Catch3
         RunCoverageGuidedEngine(const GuidedGenerationOptions &options,
                                 const GuidedTrialRunner &runner)
         {
-            GuidedGenerationReport report;
+            CoverageEngineState state;
+            auto &report = state.report;
             report.name = EffectiveName(options);
 
             const auto databaseDir = ResolveDatabaseDir(options);
-            std::set<std::uint64_t> knownCoverage;
-            std::vector<CorpusEntry> corpus;
-            std::set<std::string> recordedTokens;
-            std::vector<std::string> newCorpusTokens;
-            std::vector<std::string> newFailureTokens;
+            auto &knownCoverage = state.knownCoverage;
+            auto &corpus = state.corpus;
 
             const auto executeSource
                 = [&](ChoiceSource source,
@@ -616,40 +710,6 @@ namespace Canonique::Catch3
                               options.externalCoverageCollector());
                       }
                       return outcome;
-                  };
-
-            const auto recordExample
-                = [&](ExampleOrigin origin,
-                      std::size_t size,
-                      const std::vector<std::uint64_t> &choices,
-                      std::string reason,
-                      std::string description,
-                      std::vector<std::uint64_t> novel,
-                      std::size_t shrinkSteps,
-                      bool isFailure) {
-                      const std::string token = EncodeChoices(size, choices);
-                      if (!recordedTokens.insert(token).second)
-                      {
-                          return;
-                      }
-                      GeneratedExample example;
-                      example.id
-                          = "g" + std::to_string(report.examples.size() + 1U);
-                      example.origin = origin;
-                      example.reason = std::move(reason);
-                      example.replayToken = token;
-                      example.inputDescription = std::move(description);
-                      example.newCoveragePoints = std::move(novel);
-                      example.shrinkSteps = shrinkSteps;
-                      report.examples.push_back(std::move(example));
-                      if (origin != ExampleOrigin::kHistorySeed)
-                      {
-                          newCorpusTokens.push_back(token);
-                      }
-                      if (isFailure)
-                      {
-                          newFailureTokens.push_back(token);
-                      }
                   };
 
             // Phase 1: Incremental seeding from example database.
@@ -670,9 +730,17 @@ namespace Canonique::Catch3
                         ChoiceSource(decoded->Choices, decoded->Size),
                         true,
                         consumed);
+                    if (outcome.verdict == TrialVerdict::kErrored)
+                    {
+                        report.errors.push_back(
+                            outcome.reason.empty()
+                                ? std::string{ "generator error while "
+                                               "replaying history seed" }
+                                : outcome.reason);
+                        break;
+                    }
                     if (outcome.verdict == TrialVerdict::kDiscarded
-                        || outcome.verdict == TrialVerdict::kInvalid
-                        || outcome.verdict == TrialVerdict::kErrored)
+                        || outcome.verdict == TrialVerdict::kInvalid)
                     {
                         continue;
                     }
@@ -687,18 +755,20 @@ namespace Canonique::Catch3
                     if (!novel.empty()
                         || outcome.verdict == TrialVerdict::kFailed)
                     {
-                        recordExample(outcome.verdict == TrialVerdict::kFailed
-                                          ? ExampleOrigin::kFailure
-                                          : ExampleOrigin::kHistorySeed,
-                                      decoded->Size,
-                                      consumed,
-                                      outcome.verdict == TrialVerdict::kFailed
-                                          ? outcome.reason
-                                          : "seeded from example database",
-                                      std::move(outcome.description),
-                                      std::move(novel),
-                                      0,
-                                      outcome.verdict == TrialVerdict::kFailed);
+                        RecordCoverageExample(
+                            state,
+                            outcome.verdict == TrialVerdict::kFailed
+                                ? ExampleOrigin::kFailure
+                                : ExampleOrigin::kHistorySeed,
+                            decoded->Size,
+                            consumed,
+                            outcome.verdict == TrialVerdict::kFailed
+                                ? outcome.reason
+                                : "seeded from example database",
+                            std::move(outcome.description),
+                            std::move(novel),
+                            0,
+                            outcome.verdict == TrialVerdict::kFailed);
                     }
                 }
             }
@@ -710,7 +780,8 @@ namespace Canonique::Catch3
                   * std::max<std::size_t>(1U, options.maxDiscardRatio);
             std::size_t attempt = 0;
 
-            while (report.iterationsRun < options.maxIterations
+            while (report.errors.empty()
+                   && report.iterationsRun < options.maxIterations
                    && report.discarded <= maxDiscards)
             {
                 const bool useCorpusMutation
@@ -838,52 +909,17 @@ namespace Canonique::Catch3
                                 finalChoices,
                                 trialSize,
                                 8U);
-                    recordExample(ExampleOrigin::kFailure,
-                                  trialSize,
-                                  finalChoices,
-                                  described.reason.empty() ? outcome.reason
-                                                           : described.reason,
-                                  std::move(described.description),
-                                  std::move(shrunkNovel),
-                                  shrinkSteps,
-                                  true);
-                    auto lostNovel = ExtractNovelPoints(novel, knownCoverage);
-                    if (!lostNovel.empty())
-                    {
-                        std::vector<std::uint64_t> origConsumed;
-                        auto origDescribed = executeSource(
-                            ChoiceSource(preShrinkChoices, trialSize),
-                            true,
-                            origConsumed);
-                        const auto &keptChoices = origConsumed.empty()
-                                                      ? preShrinkChoices
-                                                      : origConsumed;
-                        auto confirmedLost
-                            = ExtractNovelPoints(origDescribed.coveragePoints,
-                                                 knownCoverage);
-                        if (confirmedLost.empty())
-                        {
-                            confirmedLost = std::move(lostNovel);
-                        }
-                        knownCoverage.insert(confirmedLost.begin(),
-                                             confirmedLost.end());
-                        const std::size_t lostCount = confirmedLost.size();
-                        AddToCorpus(corpus,
-                                    options.maxCorpusSize,
-                                    keptChoices,
-                                    trialSize,
-                                    6U + lostCount * 2U);
-                        recordExample(
-                            ExampleOrigin::kCoverage,
-                            trialSize,
-                            keptChoices,
-                            "retained " + std::to_string(lostCount)
-                                + " coverage point(s) dropped during shrinking",
-                            std::move(origDescribed.description),
-                            std::move(confirmedLost),
-                            0,
-                            false);
-                    }
+                    RecordCoverageExample(state,
+                                          ExampleOrigin::kFailure,
+                                          trialSize,
+                                          finalChoices,
+                                          described.reason.empty()
+                                              ? outcome.reason
+                                              : described.reason,
+                                          std::move(described.description),
+                                          std::move(shrunkNovel),
+                                          shrinkSteps,
+                                          true);
                 }
                 else
                 {
@@ -892,7 +928,7 @@ namespace Canonique::Catch3
                                              knownCoverage);
                     if (confirmedNovel.empty())
                     {
-                        confirmedNovel = std::move(novel);
+                        confirmedNovel = novel;
                     }
                     knownCoverage.insert(confirmedNovel.begin(),
                                          confirmedNovel.end());
@@ -902,15 +938,56 @@ namespace Canonique::Catch3
                                 finalChoices,
                                 trialSize,
                                 6U + novelCount * 2U);
-                    recordExample(ExampleOrigin::kCoverage,
-                                  trialSize,
-                                  finalChoices,
-                                  "reached " + std::to_string(novelCount)
-                                      + " new coverage point(s)",
-                                  std::move(described.description),
-                                  std::move(confirmedNovel),
-                                  shrinkSteps,
-                                  false);
+                    RecordCoverageExample(state,
+                                          ExampleOrigin::kCoverage,
+                                          trialSize,
+                                          finalChoices,
+                                          "reached "
+                                              + std::to_string(novelCount)
+                                              + " new coverage point(s)",
+                                          std::move(described.description),
+                                          std::move(confirmedNovel),
+                                          shrinkSteps,
+                                          false);
+                }
+
+                auto lostNovel = ExtractNovelPoints(novel, knownCoverage);
+                if (!lostNovel.empty())
+                {
+                    std::vector<std::uint64_t> origConsumed;
+                    auto origDescribed = executeSource(
+                        ChoiceSource(preShrinkChoices, trialSize),
+                        true,
+                        origConsumed);
+                    const auto &keptChoices = origConsumed.empty()
+                                                  ? preShrinkChoices
+                                                  : origConsumed;
+                    auto confirmedLost
+                        = ExtractNovelPoints(origDescribed.coveragePoints,
+                                             knownCoverage);
+                    if (confirmedLost.empty())
+                    {
+                        confirmedLost = std::move(lostNovel);
+                    }
+                    knownCoverage.insert(confirmedLost.begin(),
+                                         confirmedLost.end());
+                    const std::size_t lostCount = confirmedLost.size();
+                    AddToCorpus(corpus,
+                                options.maxCorpusSize,
+                                keptChoices,
+                                trialSize,
+                                6U + lostCount * 2U);
+                    RecordCoverageExample(
+                        state,
+                        ExampleOrigin::kCoverage,
+                        trialSize,
+                        keptChoices,
+                        "retained " + std::to_string(lostCount)
+                            + " coverage point(s) dropped during shrinking",
+                        std::move(origDescribed.description),
+                        std::move(confirmedLost),
+                        0,
+                        false);
                 }
             }
 
@@ -926,10 +1003,10 @@ namespace Canonique::Catch3
             PersistAndEmitOutputs(options,
                                   databaseDir,
                                   report.name,
-                                  newCorpusTokens,
-                                  newFailureTokens,
+                                  state.newCorpusTokens,
+                                  state.newFailureTokens,
                                   report);
-            return report;
+            return std::move(state.report);
         }
 
         GuidedGenerationReport
