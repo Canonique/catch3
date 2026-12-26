@@ -5,6 +5,7 @@
 [Where to start](#where-to-start)<br>
 [Building and testing](#building-and-testing)<br>
 [Two parts, two sets of rules](#two-parts-two-sets-of-rules)<br>
+[C++ style](#c-style)<br>
 [Tests](#tests)<br>
 [Documentation](#documentation)<br>
 [Code of Conduct](#code-of-conduct)<br>
@@ -87,24 +88,43 @@ inherited from Catch2 stay under the Boost Software License 1.0, keep the
 new Catch3 files are under `LGPL-3.0-or-later`. Code that includes Catch3's
 headers needs C++17 or later.
 
-Catch3-authored files under `src/Progmasoft` and `src/Canonique` (all files
+Catch3-authored files under `src/Canonique` and `src/Progmasoft` (all files
 outside the inherited BSL-1.0 files in `tools/upstreamFiles.txt`) hold the
-runner, the results model, property testing, snapshots, approvals, and test
-environment helpers. They are licensed `LGPL-3.0-or-later`, follow the
-[Canonique CoreCXX](https://github.com/Canonique/coding-standards) coding
-standards, use C++17, report recoverable errors with `Expected` rather than
-exceptions, and are formatted with the `.clang-format` beside them.
+runner, the results model, property testing, snapshots, approvals, mutation
+testing, guided test generation, and test environment helpers. They are
+licensed `LGPL-3.0-or-later`, use C++17, report recoverable errors with
+`Expected` rather than exceptions, and are formatted with the `.clang-format`
+beside them.
 
 `//tools:check` checks that every source file carries the header of its part.
+
+
+## C++ style
+
+Catch3-authored C++ code under `src/Canonique/`, `src/Progmasoft/`,
+`tests/Canonique/`, and `tests/Progmasoft/` follows the
+[Canonique CoreCXX Coding Standards](https://github.com/Canonique/coding-standards)
+for C++17. `clang-format` and `clang-tidy` enforce what they can; review covers
+the rest. Deviations of this project are listed below.
+
+### Deviations
+
+- Files inherited from Catch2 3.16.1 (listed in `tools/upstreamFiles.txt`) keep
+  their upstream Boost Software License 1.0 headers and surrounding Catch2
+  style until rewritten cleanly from documented behavior and tests.
+- Assertion failures in the test-writing API are reported by throwing when
+  exceptions are enabled, as required by the Catch2-compatible macro API;
+  exceptions stay inside the test execution boundary while runner and tool code
+  report recoverable errors with `Expected` or status structs.
 
 
 ## Tests
 
 `tests/SelfTest` tests the test-writing API; `tests/ExtraTests` tests
 compile-time configurations and the runner's behaviour around them;
-`tests/Progmasoft` tests Catch3's own code, and the runner's integration
-tests there start a fixture binary whose tests misbehave on purpose. A bug fix
-comes with a test that fails without it.
+`tests/Canonique` and `tests/Progmasoft` test Catch3's own code, and the
+runner's integration tests there start a fixture binary whose tests misbehave
+on purpose. A bug fix comes with a test that fails without it.
 
 
 ## Documentation
