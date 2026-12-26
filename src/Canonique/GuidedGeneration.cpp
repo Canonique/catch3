@@ -4,7 +4,6 @@
 #include <Canonique/Catch3/GuidedGeneration.hpp>
 #include <Progmasoft/Catch3/Random.hpp>
 #include <Progmasoft/Runner/Files.hpp>
-#include <Progmasoft/Runner/Json.hpp>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -34,7 +33,6 @@ namespace Canonique::Catch3
         using Progmasoft::Catch3::Detail::TrialVerdict;
         using Progmasoft::Catch3::Random;
         using Progmasoft::Catch3::Runner::FileLock;
-        using Progmasoft::Catch3::Runner::JsonValue;
         using Progmasoft::Catch3::Runner::WriteFileAtomically;
 
         thread_local std::vector<std::uint64_t> *gActiveCoverageBuffer
@@ -435,51 +433,6 @@ namespace Canonique::Catch3
             corpus.push_back({ std::move(choices), size, energy });
         }
 
-        std::string
-        EscapeCppString(std::string_view text)
-        {
-            std::string escaped;
-            escaped.reserve(text.size() + 8U);
-            for (const char ch : text)
-            {
-                switch (ch)
-                {
-                    case '\\':
-                        escaped += "\\\\";
-                        break;
-                    case '"':
-                        escaped += "\\\"";
-                        break;
-                    case '\n':
-                        escaped += "\\n";
-                        break;
-                    case '\r':
-                        escaped += "\\r";
-                        break;
-                    case '\t':
-                        escaped += "\\t";
-                        break;
-                    default:
-                        escaped.push_back(ch);
-                        break;
-                }
-            }
-            return escaped;
-        }
-
-        std::string
-        SanitizeCommentLine(std::string_view text)
-        {
-            std::string clean(text.size(), '\0');
-            std::transform(text.begin(),
-                           text.end(),
-                           clean.begin(),
-                           [](char ch) {
-                               return ch == '\n' || ch == '\r' ? ' ' : ch;
-                           });
-            return clean;
-        }
-
         void
         PersistAndEmitOutputs(const GuidedGenerationOptions &options,
                               const std::filesystem::path &databaseDir,
@@ -829,6 +782,7 @@ namespace Canonique::Catch3
                     continue;
                 }
 
+                const std::vector<std::uint64_t> preShrinkChoices = consumed;
                 std::vector<std::uint64_t> finalChoices = std::move(consumed);
                 std::size_t shrinkSteps = 0;
                 if (options.shrinkGenerated && options.maxShrinkSteps > 0)
@@ -874,7 +828,11 @@ namespace Canonique::Catch3
                 }
                 if (isFailure)
                 {
-                    knownCoverage.insert(novel.begin(), novel.end());
+                    auto shrunkNovel
+                        = ExtractNovelPoints(described.coveragePoints,
+                                             knownCoverage);
+                    knownCoverage.insert(shrunkNovel.begin(),
+                                         shrunkNovel.end());
                     AddToCorpus(corpus,
                                 options.maxCorpusSize,
                                 finalChoices,
@@ -886,9 +844,46 @@ namespace Canonique::Catch3
                                   described.reason.empty() ? outcome.reason
                                                            : described.reason,
                                   std::move(described.description),
-                                  std::move(novel),
+                                  std::move(shrunkNovel),
                                   shrinkSteps,
                                   true);
+                    auto lostNovel = ExtractNovelPoints(novel, knownCoverage);
+                    if (!lostNovel.empty())
+                    {
+                        std::vector<std::uint64_t> origConsumed;
+                        auto origDescribed = executeSource(
+                            ChoiceSource(preShrinkChoices, trialSize),
+                            true,
+                            origConsumed);
+                        const auto &keptChoices = origConsumed.empty()
+                                                      ? preShrinkChoices
+                                                      : origConsumed;
+                        auto confirmedLost
+                            = ExtractNovelPoints(origDescribed.coveragePoints,
+                                                 knownCoverage);
+                        if (confirmedLost.empty())
+                        {
+                            confirmedLost = std::move(lostNovel);
+                        }
+                        knownCoverage.insert(confirmedLost.begin(),
+                                             confirmedLost.end());
+                        const std::size_t lostCount = confirmedLost.size();
+                        AddToCorpus(corpus,
+                                    options.maxCorpusSize,
+                                    keptChoices,
+                                    trialSize,
+                                    6U + lostCount * 2U);
+                        recordExample(
+                            ExampleOrigin::kCoverage,
+                            trialSize,
+                            keptChoices,
+                            "retained " + std::to_string(lostCount)
+                                + " coverage point(s) dropped during shrinking",
+                            std::move(origDescribed.description),
+                            std::move(confirmedLost),
+                            0,
+                            false);
+                    }
                 }
                 else
                 {
@@ -919,6 +914,14 @@ namespace Canonique::Catch3
                 }
             }
 
+            if (report.errors.empty() && report.discarded > maxDiscards)
+            {
+                report.errors.push_back("discard budget exhausted ("
+                                        + std::to_string(report.discarded)
+                                        + " discarded trials exceeded limit of "
+                                        + std::to_string(maxDiscards) + ")");
+            }
+
             report.uniqueCoveragePoints = knownCoverage.size();
             PersistAndEmitOutputs(options,
                                   databaseDir,
@@ -946,7 +949,15 @@ namespace Canonique::Catch3
             std::set<std::uint64_t> knownCoverage;
             std::vector<CorpusEntry> corpus;
             std::vector<bool> distinguished(probes.size(), false);
+            std::set<std::string> queuedCorpusTokens;
             std::vector<std::string> newCorpusTokens;
+
+            const auto queueCorpusToken = [&](const std::string &token) {
+                if (queuedCorpusTokens.insert(token).second)
+                {
+                    newCorpusTokens.push_back(token);
+                }
+            };
 
             const auto evaluateProbe =
                 [&](std::size_t probeIndex,
@@ -1028,7 +1039,7 @@ namespace Canonique::Catch3
                     ++report.mutantsDistinguished;
                     if (persistToken)
                     {
-                        newCorpusTokens.push_back(token);
+                        queueCorpusToken(token);
                     }
                     AddToCorpus(corpus,
                                 options.maxCorpusSize,
@@ -1064,6 +1075,15 @@ namespace Canonique::Catch3
                             ChoiceSource(decoded->Choices, decoded->Size),
                             false,
                             consumed);
+                        if (probeRes.errored)
+                        {
+                            report.errors.push_back(
+                                probeRes.error.empty()
+                                    ? std::string{ "generator error while "
+                                                   "replaying history seed" }
+                                    : probeRes.error);
+                            break;
+                        }
                         if (!probeRes.valid)
                         {
                             continue;
@@ -1089,6 +1109,10 @@ namespace Canonique::Catch3
                                              false);
                         }
                     }
+                    if (!report.errors.empty())
+                    {
+                        break;
+                    }
                 }
             }
 
@@ -1100,7 +1124,8 @@ namespace Canonique::Catch3
                   * std::max<std::size_t>(1U, options.maxDiscardRatio);
             std::size_t attempt = 0;
 
-            while (report.iterationsRun < options.maxIterations
+            while (report.errors.empty()
+                   && report.iterationsRun < options.maxIterations
                    && report.discarded <= maxDiscards
                    && report.mutantsDistinguished < probes.size())
             {
@@ -1151,6 +1176,15 @@ namespace Canonique::Catch3
                 }
                 ++attempt;
 
+                if (probeRes.errored)
+                {
+                    report.errors.push_back(
+                        probeRes.error.empty()
+                            ? std::string{ "generator error during "
+                                           "mutation-guided search" }
+                            : probeRes.error);
+                    break;
+                }
                 if (!probeRes.valid)
                 {
                     ++report.discarded;
@@ -1172,6 +1206,10 @@ namespace Canonique::Catch3
                                 consumed,
                                 trialSize,
                                 6U + novel.size() * 2U);
+                    if (!probeRes.distinguished)
+                    {
+                        queueCorpusToken(EncodeChoices(trialSize, consumed));
+                    }
                 }
                 else if (corpus.empty())
                 {
@@ -1192,6 +1230,14 @@ namespace Canonique::Catch3
                 }
             }
 
+            if (report.errors.empty() && report.discarded > maxDiscards)
+            {
+                report.errors.push_back("discard budget exhausted ("
+                                        + std::to_string(report.discarded)
+                                        + " discarded trials exceeded limit of "
+                                        + std::to_string(maxDiscards) + ")");
+            }
+
             report.uniqueCoveragePoints = knownCoverage.size();
             PersistAndEmitOutputs(options,
                                   databaseDir,
@@ -1202,211 +1248,4 @@ namespace Canonique::Catch3
             return report;
         }
     } // namespace Detail
-
-    std::string
-    RenderGeneratedTestFile(const GuidedGenerationReport &report,
-                            const GuidedGenerationOptions &options)
-    {
-        std::string code;
-        code += "// Generated by Catch3 guided test generation.\n";
-        code += "// Replay tokens run directly without the generator.\n";
-        code += "#include <Progmasoft/Catch3/Property.hpp>\n";
-        code += "#include <Progmasoft/Catch3/TestMacros.hpp>\n";
-        if (!options.helperInclude.empty())
-        {
-            code += "#include <" + options.helperInclude + ">\n";
-        }
-        code += '\n';
-
-        const std::string tag = options.testTag.empty()
-                                    ? std::string{ "[generated]" }
-                                    : options.testTag;
-        for (const auto &example : report.examples)
-        {
-            const std::string testName
-                = report.name + " [" + example.id + ' '
-                  + std::string{ ExampleOriginName(example.origin) } + ']';
-            code += "// Origin: "
-                    + std::string{ ExampleOriginName(example.origin) };
-            if (!example.mutantId.empty())
-            {
-                code += " (mutant " + SanitizeCommentLine(example.mutantId)
-                        + ')';
-            }
-            code += '\n';
-            if (!example.reason.empty())
-            {
-                code += "// Reason: " + SanitizeCommentLine(example.reason)
-                        + '\n';
-            }
-            if (!example.inputDescription.empty())
-            {
-                code += "// Input: "
-                        + SanitizeCommentLine(example.inputDescription) + '\n';
-            }
-            code += "TEST_CASE(\"" + EscapeCppString(testName) + "\", \""
-                    + EscapeCppString(tag) + "\")\n{\n";
-            const std::string quotedToken
-                = "\"" + EscapeCppString(example.replayToken) + "\"";
-            if (!options.replayExpression.empty())
-            {
-                std::string body = options.replayExpression;
-                const std::string placeholder = "{TOKEN}";
-                std::size_t pos = body.find(placeholder);
-                while (pos != std::string::npos)
-                {
-                    body.replace(pos, placeholder.size(), quotedToken);
-                    pos = body.find(placeholder, pos + quotedToken.size());
-                }
-                code += "    " + body + "\n";
-            }
-            else
-            {
-                code += "    Progmasoft::Catch3::PropertyOptions options;\n";
-                code += "    options.Replay = " + quotedToken + ";\n";
-                code += "    REQUIRE(options.Replay.has_value());\n";
-            }
-            code += "}\n\n";
-        }
-        return code;
-    }
-
-    bool
-    WriteGeneratedTestFile(const std::filesystem::path &path,
-                           const GuidedGenerationReport &report,
-                           const GuidedGenerationOptions &options,
-                           std::string &errorOut)
-    {
-        if (path.empty())
-        {
-            errorOut = "generated test output path cannot be empty";
-            return false;
-        }
-        std::error_code statusError;
-        const auto status = std::filesystem::symlink_status(path, statusError);
-        if (!statusError
-            && status.type() == std::filesystem::file_type::symlink)
-        {
-            errorOut = "refusing to overwrite symbolic link '" + PathText(path)
-                       + "'";
-            return false;
-        }
-        if (!path.parent_path().empty())
-        {
-            std::error_code dirError;
-            std::filesystem::create_directories(path.parent_path(), dirError);
-            if (dirError)
-            {
-                errorOut = "failed to create output directory '"
-                           + PathText(path.parent_path())
-                           + "': " + dirError.message();
-                return false;
-            }
-        }
-        const auto wrote
-            = WriteFileAtomically(path,
-                                  RenderGeneratedTestFile(report, options));
-        if (!wrote)
-        {
-            errorOut = wrote.GetError().Message();
-            return false;
-        }
-        return true;
-    }
-
-    std::string
-    FormatGuidedGenerationSummary(const GuidedGenerationReport &report)
-    {
-        std::string text;
-        for (const auto &error : report.errors)
-        {
-            text += "ERROR: " + error + '\n';
-        }
-        for (const auto &example : report.examples)
-        {
-            text += "GENERATED [" + example.id + "] ("
-                    + std::string{ ExampleOriginName(example.origin) } + ") "
-                    + example.replayToken;
-            if (!example.reason.empty())
-            {
-                text += " -- " + example.reason;
-            }
-            text += '\n';
-        }
-        text
-            += "Guided test generation (" + report.name
-               + "): " + std::to_string(report.examples.size())
-               + " example(s), " + std::to_string(report.iterationsRun)
-               + " iteration(s), " + std::to_string(report.uniqueCoveragePoints)
-               + " coverage point(s), "
-               + std::to_string(report.historySeedsLoaded) + " history seed(s)";
-        if (report.mutantsTested > 0)
-        {
-            text += ", " + std::to_string(report.mutantsDistinguished) + "/"
-                    + std::to_string(report.mutantsTested)
-                    + " mutant(s) distinguished";
-        }
-        text += '\n';
-        return text;
-    }
-
-    std::string
-    FormatGuidedGenerationJson(const GuidedGenerationReport &report)
-    {
-        JsonValue root = JsonValue::Object();
-        root.Set("format", "catch3-guided-generation");
-        root.Set("version", 1);
-        root.Set("name", report.name);
-
-        JsonValue summary = JsonValue::Object();
-        summary.Set("examples",
-                    static_cast<std::uint64_t>(report.examples.size()));
-        summary.Set("iterationsRun",
-                    static_cast<std::uint64_t>(report.iterationsRun));
-        summary.Set("discarded", static_cast<std::uint64_t>(report.discarded));
-        summary.Set("historySeedsLoaded",
-                    static_cast<std::uint64_t>(report.historySeedsLoaded));
-        summary.Set("uniqueCoveragePoints",
-                    static_cast<std::uint64_t>(report.uniqueCoveragePoints));
-        summary.Set("mutantsTested",
-                    static_cast<std::uint64_t>(report.mutantsTested));
-        summary.Set("mutantsDistinguished",
-                    static_cast<std::uint64_t>(report.mutantsDistinguished));
-        summary.Set("tokensPersisted",
-                    static_cast<std::uint64_t>(report.tokensPersisted));
-        root.Set("summary", std::move(summary));
-
-        JsonValue items = JsonValue::Array();
-        for (const auto &example : report.examples)
-        {
-            JsonValue item = JsonValue::Object();
-            item.Set("id", example.id);
-            item.Set("origin", ExampleOriginName(example.origin));
-            item.Set("reason", example.reason);
-            item.Set("replayToken", example.replayToken);
-            item.Set("inputDescription", example.inputDescription);
-            if (!example.mutantId.empty())
-            {
-                item.Set("mutantId", example.mutantId);
-            }
-            item.Set("shrinkSteps",
-                     static_cast<std::uint64_t>(example.shrinkSteps));
-            JsonValue points = JsonValue::Array();
-            for (const std::uint64_t point : example.newCoveragePoints)
-            {
-                points.Append(point);
-            }
-            item.Set("newCoveragePoints", std::move(points));
-            items.Append(std::move(item));
-        }
-        root.Set("examples", std::move(items));
-
-        JsonValue errors = JsonValue::Array();
-        for (const auto &error : report.errors)
-        {
-            errors.Append(error);
-        }
-        root.Set("errors", std::move(errors));
-        return root.ToPrettyString();
-    }
 } // namespace Canonique::Catch3

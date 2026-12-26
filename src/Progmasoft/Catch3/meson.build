@@ -308,6 +308,7 @@ runner_sources = files(
 property_sources = files(
   '../../Canonique/Approval.cpp',
   '../../Canonique/GuidedGeneration.cpp',
+  '../../Canonique/GuidedGenerationOutput.cpp',
   '../../Canonique/SnapshotIO.cpp',
   '../../Canonique/StructuredSnapshot.cpp',
   '../ChoiceShrinker.cpp',

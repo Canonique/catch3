@@ -245,8 +245,10 @@ the property engine's choice sequences from three sources:
 Generated examples can be persisted as `c3.*` replay tokens (directly
 replayable through `PropertyOptions::Replay`) or rendered into standalone C++
 `TEST_CASE` definitions via `RenderGeneratedTestFile` /
-`WriteGeneratedTestFile` (or `options.outputTestFile`), and reported in text or
-version 1 `"format": "catch3-guided-generation"` JSON via
+`WriteGeneratedTestFile` (or `options.outputTestFile`, which requires
+`options.replayExpression` with a `{TOKEN}` placeholder so emitted tests execute
+the target property), and reported in text or version 1
+`"format": "catch3-guided-generation"` JSON via
 `FormatGuidedGenerationSummary` / `FormatGuidedGenerationJson`.
 
 ```cpp
@@ -256,6 +258,7 @@ Canonique::Catch3::GuidedGenerationOptions options;
 options.name = "parser-boundaries";
 options.databasePath = ".catch3/property-db";
 options.outputTestFile = "tests/GeneratedParserRegression.tests.cpp";
+options.replayExpression = "ReplayParserProperty({TOKEN});";
 options.maxIterations = 400;
 
 const auto report = Canonique::Catch3::GenerateCoverageGuided(

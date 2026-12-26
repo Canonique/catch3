@@ -12,6 +12,7 @@
 #include <string_view>
 #include <tuple>
 #include <type_traits>
+#include <typeinfo>
 #include <utility>
 #include <vector>
 
@@ -76,15 +77,17 @@ namespace Canonique::Catch3
         /// database so subsequent runs continue incrementally.
         bool persistToDatabase = true;
         /// Optional path where standalone C++ `TEST_CASE` definitions are
-        /// written atomically.
+        /// written atomically. Requires a non-empty `replayExpression`.
         std::filesystem::path outputTestFile;
         /// Catch3 tag attached to emitted `TEST_CASE` definitions.
         std::string testTag = "[generated]";
         /// Optional header path emitted as `#include <...>` in generated test
         /// files.
         std::string helperInclude;
-        /// Optional C++ snippet template for emitted `TEST_CASE` bodies where
-        /// `{TOKEN}` is replaced by the quoted replay token literal.
+        /// C++ snippet template for emitted `TEST_CASE` bodies where `{TOKEN}`
+        /// is replaced by the quoted replay token literal. Required when
+        /// writing executable test files via `outputTestFile` or
+        /// `WriteGeneratedTestFile`.
         std::string replayExpression;
         /// Optional external coverage collector invoked after each trial
         /// (merged with `CATCH3_COVERAGE_POINT`/`CATCH3_COVERAGE_BRANCH` hits).
@@ -220,7 +223,9 @@ namespace Canonique::Catch3
         struct GuidedMutantProbeResult final
         {
             bool valid = false;
+            bool errored = false;
             bool distinguished = false;
+            std::string error;
             std::string detail;
             std::string description;
             std::vector<std::uint64_t> coveragePoints;
@@ -287,15 +292,20 @@ namespace Canonique::Catch3
             return RunCoverageGuidedEngine(options, runner);
         }
 
-        template<typename Arguments, std::size_t... Index>
+        template<typename ArgumentsTuple, std::size_t... StrategyIndex>
         [[nodiscard]] GuidedGenerationReport
-        GenerateCoverageGuidedUnpack(Arguments &all,
-                                     std::index_sequence<Index...>)
+        GenerateCoverageGuidedUnpack(const GuidedGenerationOptions &options,
+                                     ArgumentsTuple &packedArguments,
+                                     std::index_sequence<StrategyIndex...>)
         {
-            constexpr std::size_t kCount = std::tuple_size_v<Arguments>;
-            return GenerateCoverageGuidedWith(std::get<0>(all),
-                                              std::get<kCount - 1U>(all),
-                                              std::get<Index + 1U>(all)...);
+            constexpr std::size_t kBodyIndex
+                = std::tuple_size_v<ArgumentsTuple> - 1U;
+            static_assert(sizeof...(StrategyIndex) == kBodyIndex,
+                          "strategy index pack must exclude trailing body");
+            return GenerateCoverageGuidedWith(
+                options,
+                std::get<kBodyIndex>(packedArguments),
+                std::get<StrategyIndex>(packedArguments)...);
         }
 
         template<typename Fn, typename Tuple>
@@ -303,12 +313,14 @@ namespace Canonique::Catch3
         InvokeForComparison(Fn &&fn,
                             const Tuple &values,
                             bool &threwOut,
-                            std::string &exceptionOut)
+                            std::string &exceptionTypeOut,
+                            std::string &exceptionMessageOut)
         {
             using ResultType = Progmasoft::Catch3::Detail::RemoveCvRef<
                 decltype(std::apply(fn, values))>;
             threwOut = false;
-            exceptionOut.clear();
+            exceptionTypeOut.clear();
+            exceptionMessageOut.clear();
 #if defined(__cpp_exceptions)
             try
             {
@@ -319,12 +331,18 @@ namespace Canonique::Catch3
             catch (const std::exception &ex)
             {
                 threwOut = true;
-                exceptionOut = ex.what();
+#    if defined(__cpp_rtti)
+                exceptionTypeOut = typeid(ex).name();
+#    else
+                exceptionTypeOut = "std::exception";
+#    endif
+                exceptionMessageOut = ex.what();
             }
             catch (...)
             {
                 threwOut = true;
-                exceptionOut = "non-standard exception";
+                exceptionTypeOut = "<non-standard>";
+                exceptionMessageOut = "non-standard exception";
             }
             return std::optional<ResultType>{};
 #endif
@@ -345,14 +363,16 @@ namespace Canonique::Catch3
     GenerateCoverageGuided(const GuidedGenerationOptions &options,
                            Arguments &&...arguments)
     {
-        constexpr std::size_t kCount = sizeof...(Arguments);
-        static_assert(kCount >= 2,
+        constexpr std::size_t kArgumentCount = sizeof...(Arguments);
+        static_assert(kArgumentCount >= 2,
                       "GenerateCoverageGuided needs strategies and a body");
-        auto all = std::forward_as_tuple(options,
-                                         std::forward<Arguments>(arguments)...);
+        constexpr std::size_t kStrategyCount = kArgumentCount - 1U;
+        auto packedArguments
+            = std::forward_as_tuple(std::forward<Arguments>(arguments)...);
         return Detail::GenerateCoverageGuidedUnpack(
-            all,
-            std::make_index_sequence<kCount - 1U>{});
+            options,
+            packedArguments,
+            std::make_index_sequence<kStrategyCount>{});
     }
 
     /// Searches for minimal inputs that distinguish surviving mutants from
@@ -392,6 +412,12 @@ namespace Canonique::Catch3
                                                               drawOutcome);
                 if (!values.has_value())
                 {
+                    if (drawOutcome.Verdict
+                        == Progmasoft::Catch3::Detail::TrialVerdict::kErrored)
+                    {
+                        result.errored = true;
+                        result.error = std::move(drawOutcome.Reason);
+                    }
                     return result;
                 }
                 result.valid = true;
@@ -404,41 +430,71 @@ namespace Canonique::Catch3
 
                 CoverageTraceScope trace;
                 bool originalThrew = false;
-                std::string originalEx;
+                std::string originalExType;
+                std::string originalExMsg;
                 const auto originalOut
                     = Detail::InvokeForComparison(originalFn,
                                                   std::as_const(*values),
                                                   originalThrew,
-                                                  originalEx);
+                                                  originalExType,
+                                                  originalExMsg);
                 bool mutantThrew = false;
-                std::string mutantEx;
+                std::string mutantExType;
+                std::string mutantExMsg;
                 const auto mutantOut
                     = Detail::InvokeForComparison(mutantFn,
                                                   std::as_const(*values),
                                                   mutantThrew,
-                                                  mutantEx);
+                                                  mutantExType,
+                                                  mutantExMsg);
                 result.coveragePoints = trace.TakePoints();
 
                 if (originalThrew != mutantThrew)
                 {
                     result.distinguished = true;
-                    result.detail = originalThrew
-                                        ? "original threw (" + originalEx
-                                              + ") while mutant returned"
-                                        : "mutant threw (" + mutantEx
-                                              + ") while original returned";
+                    if (originalThrew)
+                    {
+                        result.detail = "original threw ";
+                        result.detail += originalExType;
+                        result.detail += " (";
+                        result.detail += originalExMsg;
+                        result.detail += ") while mutant returned";
+                    }
+                    else
+                    {
+                        result.detail = "mutant threw ";
+                        result.detail += mutantExType;
+                        result.detail += " (";
+                        result.detail += mutantExMsg;
+                        result.detail += ") while original returned";
+                    }
+                }
+                else if (originalThrew
+                         && (originalExType != mutantExType
+                             || originalExMsg != mutantExMsg))
+                {
+                    result.distinguished = true;
+                    result.detail = "original threw ";
+                    result.detail += originalExType;
+                    result.detail += " (";
+                    result.detail += originalExMsg;
+                    result.detail += "), mutant threw ";
+                    result.detail += mutantExType;
+                    result.detail += " (";
+                    result.detail += mutantExMsg;
+                    result.detail += ')';
                 }
                 else if (!originalThrew && originalOut.has_value()
                          && mutantOut.has_value()
                          && !(*originalOut == *mutantOut))
                 {
                     result.distinguished = true;
-                    result.detail = "original returned "
-                                    + Progmasoft::Catch3::Detail::DescribeValue(
-                                        *originalOut)
-                                    + ", mutant returned "
-                                    + Progmasoft::Catch3::Detail::DescribeValue(
-                                        *mutantOut);
+                    result.detail = "original returned ";
+                    result.detail += Progmasoft::Catch3::Detail::DescribeValue(
+                        *originalOut);
+                    result.detail += ", mutant returned ";
+                    result.detail += Progmasoft::Catch3::Detail::DescribeValue(
+                        *mutantOut);
                 }
                 return result;
             };

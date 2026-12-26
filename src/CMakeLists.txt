@@ -356,6 +356,7 @@ set(CANONIQUE_FILES
   "${CATCH_DIR}/src/Canonique/Catch3/StructuredSnapshot.hpp"
   "${CATCH_DIR}/src/Canonique/Approval.cpp"
   "${CATCH_DIR}/src/Canonique/GuidedGeneration.cpp"
+  "${CATCH_DIR}/src/Canonique/GuidedGenerationOutput.cpp"
   "${CATCH_DIR}/src/Canonique/Runner/ApprovalPromotion.cpp"
   "${CATCH_DIR}/src/Canonique/Runner/ApprovalPromotion.hpp"
   "${CATCH_DIR}/src/Canonique/Runner/ChangeImpact.cpp"

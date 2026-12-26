@@ -12,6 +12,7 @@
 #include <Progmasoft/Runner/ProjectConfig.hpp>
 #include <algorithm>
 #include <filesystem>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -307,4 +308,182 @@ TEST_CASE("Guided generation supports incremental history seeding, external "
     REQUIRE(cfgParsed);
     CHECK(std::filesystem::path{ cfgParsed->propertyDatabase }
           == (cfgDir / ".catch3/prop-db").lexically_normal());
+}
+
+TEST_CASE("Guided generation enforces executable replay expressions, "
+          "distinguishes differing exceptions, persists mutation coverage "
+          "corpus, preserves coverage lost during failure shrinking, and "
+          "reports generator/discard errors",
+          "[canonique][guided]")
+{
+    const IsolatedFilesystem workspace;
+
+    // 1. Missing replayExpression is rejected by WriteGeneratedTestFile and
+    //    never renders a silently passing REQUIRE in RenderGeneratedTestFile.
+    Guided::GuidedGenerationOptions emptyExprOpts;
+    emptyExprOpts.name = "missing-replay-expr";
+    Guided::GuidedGenerationReport sampleReport;
+    sampleReport.name = emptyExprOpts.name;
+    sampleReport.examples.push_back(Guided::GeneratedExample{
+        "g1",
+        Guided::ExampleOrigin::kFailure,
+        "assertion failed",
+        "c3.10.01",
+        "42",
+        {},
+        {},
+        0,
+    });
+    const std::string rendered
+        = Guided::RenderGeneratedTestFile(sampleReport, emptyExprOpts);
+    CHECK_THAT(rendered, ContainsSubstring("FAIL("));
+    CHECK_THAT(rendered, !ContainsSubstring("REQUIRE(options.Replay"));
+
+    std::string writeError;
+    CHECK_FALSE(Guided::WriteGeneratedTestFile(workspace.Path("bad.tests.cpp"),
+                                               sampleReport,
+                                               emptyExprOpts,
+                                               writeError));
+    CHECK_THAT(writeError, ContainsSubstring("replayExpression"));
+
+    // 2. Mutation-guided generation distinguishes mutants that throw a
+    //    different exception type or message AND persists non-distinguishing
+    //    coverage-discovering inputs into the corpus database.
+    const auto exDbDir = workspace.Path("ex-mut-db");
+    using ExFn = std::function<int(int)>;
+    const auto exOriginal = [](int x) -> int {
+        if (CATCH3_COVERAGE_BRANCH(x > 0))
+        {
+            throw std::invalid_argument("negative-not-allowed");
+        }
+        return x;
+    };
+    const std::vector<Guided::MutantVariant<ExFn>> exMutants = {
+        { "m-type",
+          "different exception type",
+          [](int x) -> int {
+              if (x > 0)
+              {
+                  throw std::out_of_range("negative-not-allowed");
+              }
+              return x;
+          } },
+        { "m-msg",
+          "different exception message",
+          [](int x) -> int {
+              if (x > 0)
+              {
+                  throw std::invalid_argument("different-message");
+              }
+              return x;
+          } },
+        { "m-equiv",
+          "equivalent mutant to exercise non-distinguishing corpus persistence",
+          [](int x) -> int {
+              if (x > 0)
+              {
+                  throw std::invalid_argument("negative-not-allowed");
+              }
+              return x;
+          } },
+    };
+    Guided::GuidedGenerationOptions exOpts;
+    exOpts.name = "exception-mutants";
+    exOpts.databasePath = exDbDir.string();
+    exOpts.seed = 0x4242ULL;
+    exOpts.maxIterations = 40;
+    const auto exReport
+        = Guided::GenerateMutationGuided(exOpts,
+                                         exOriginal,
+                                         exMutants,
+                                         Prop::Gen::Integers<int>(-5, 5));
+    REQUIRE(exReport.Succeeded());
+    CHECK(exReport.mutantsDistinguished == 2);
+    CHECK(exReport.tokensPersisted >= 2);
+    CHECK_FALSE(Guided::LoadGuidedCorpusTokens(exDbDir, exOpts.name).empty());
+
+    // 3. Failure shrinking updates knownCoverage from the minimized failure and
+    //    retains a separate coverage example for coverage points dropped during
+    //    shrinking.
+    Guided::GuidedGenerationOptions shrinkCovOpts;
+    shrinkCovOpts.name = "shrink-lost-coverage";
+    shrinkCovOpts.seed = 0x7777ULL;
+    shrinkCovOpts.maxIterations = 80;
+    shrinkCovOpts.maxShrinkSteps = 120;
+    const auto shrinkCovReport
+        = Guided::GenerateCoverageGuided(shrinkCovOpts,
+                                         Prop::Gen::Integers<int>(10, 40),
+                                         [](int x) {
+                                             if (x > 25)
+                                             {
+                                                 CATCH3_COVERAGE_POINT();
+                                             }
+                                             CATCH3_PROPERTY_ASSERT(x < 10);
+                                         });
+    REQUIRE(shrinkCovReport.Succeeded());
+    const bool hasShrunkFailure
+        = std::any_of(shrinkCovReport.examples.begin(),
+                      shrinkCovReport.examples.end(),
+                      [](const Guided::GeneratedExample &ex) {
+                          return ex.origin == Guided::ExampleOrigin::kFailure
+                                 && ex.inputDescription == "10";
+                      });
+    const bool hasRetainedCoverage
+        = std::any_of(shrinkCovReport.examples.begin(),
+                      shrinkCovReport.examples.end(),
+                      [](const Guided::GeneratedExample &ex) {
+                          return ex.origin == Guided::ExampleOrigin::kCoverage
+                                 && ex.reason.find("dropped during shrinking")
+                                        != std::string::npos;
+                      });
+    CHECK(hasShrunkFailure);
+    CHECK(hasRetainedCoverage);
+
+    // 4. Generator errors and exhausted discard budgets populate report.errors
+    //    instead of reporting Succeeded() == true.
+    const auto alwaysDiscard = Prop::Gen::Integers<int>(0, 10).Filter([](int) {
+        return false;
+    });
+    Guided::GuidedGenerationOptions discardOpts;
+    discardOpts.name = "discard-exhaustion";
+    discardOpts.maxIterations = 5;
+    discardOpts.maxDiscardRatio = 2;
+    const auto discardReport = Guided::GenerateMutationGuided(
+        discardOpts,
+        [](int x) {
+            return x;
+        },
+        std::vector<Guided::MutantVariant<ExFn>>{ { "m0",
+                                                    "flip",
+                                                    [](int x) {
+                                                        return -x;
+                                                    } } },
+        alwaysDiscard);
+    CHECK_FALSE(discardReport.Succeeded());
+    REQUIRE_FALSE(discardReport.errors.empty());
+    CHECK_THAT(discardReport.errors.front(),
+               ContainsSubstring("discard budget exhausted"));
+
+    const auto throwingStrategy
+        = Prop::Gen::Integers<int>(0, 10).Map([](int) -> int {
+              throw std::runtime_error("boom-in-generator");
+          });
+    Guided::GuidedGenerationOptions errOpts;
+    errOpts.name = "generator-error";
+    errOpts.maxIterations = 5;
+    const auto errReport = Guided::GenerateMutationGuided(
+        errOpts,
+        [](int x) {
+            return x;
+        },
+        std::vector<Guided::MutantVariant<ExFn>>{ { "m0",
+                                                    "flip",
+                                                    [](int x) {
+                                                        return -x;
+                                                    } } },
+        throwingStrategy);
+    CHECK_FALSE(errReport.Succeeded());
+    REQUIRE_FALSE(errReport.errors.empty());
+    CHECK_THAT(errReport.errors.front(),
+               ContainsSubstring("boom-in-generator"));
 }
