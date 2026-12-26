@@ -622,8 +622,8 @@ namespace Canonique::Catch3
         std::sort(points_.begin(), points_.end());
         points_.erase(std::unique(points_.begin(), points_.end()),
                       points_.end());
-        auto result = std::move(points_);
-        points_.clear();
+        std::vector<std::uint64_t> result;
+        result.swap(points_);
         return result;
     }
 
