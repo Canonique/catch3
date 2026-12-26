@@ -1,18 +1,21 @@
 <a id="top"></a>
 # Catch3 roadmap
 
-Catch3 grows from a Catch2-compatible test framework into a testing toolkit:
-unit testing, property testing, mocking, coverage, mutation testing, test
-generation and test selection, driven by a runner of its own. Two rules hold
-for every step:
+**Catch3** (formally **The Catch3 Verification Platform™**) is a local-first,
+native C++ verification platform built for developer machines and CI: unit
+testing, property testing, mocking, per-test coverage, change-impact selection,
+mutation testing, guided test generation, micro-benchmarking, memory and
+resource safety, architecture and ABI checks, and developer diagnostics, all
+driven by a runner of its own. Two rules hold for every step:
 
 - **Familiar test-writing API, no Catch2 compatibility guarantee.** Catch3
   began as a fork of Catch2 3.16.1; it keeps the test macros and the `Catch::`
   names in practice, but does not guarantee compatibility with Catch2.
   [The release notes](release-notes.md#top) list every difference. Everything
   else is Catch3's own: the runner replaced Catch2's session, command line and
-  reporters, the headers are under `Progmasoft/Catch3/`, the build names are
-  `Catch3`, and new capabilities live in `Progmasoft::Catch3`.
+  reporters, the build names are `Catch3`, existing pre-rename headers live
+  under `Progmasoft/Catch3/`, and new capabilities live under
+  `Canonique/Catch3/` in `Canonique::Catch3`.
 - **Nothing is claimed before it is tested.** A feature is listed as done when
   its tests run in CI on Windows, Linux and macOS.
 
@@ -21,24 +24,26 @@ The steps are ordered by what each one builds on.
 | Step | Capability | State |
 | --- | --- | --- |
 | 1 | Native property testing: choice-sequence shrinking, combinators, state machines, statistics, targeted search, example database, differential and metamorphic oracles | done; see [Native property testing](progmasoft-properties.md#top) |
-| 2 | The Catch3 runner | done; see [The Catch3 runner](progmasoft-runner.md#top) |
+| 2 | The Catch3 runner (parallel workers, retries, bisection, quarantine, adaptive timeout detection, history, sharding, reports) | done; see [The Catch3 runner](progmasoft-runner.md#top) |
 | 3 | Mocking | done; see [Mocking](progmasoft-mocking.md#top) |
 | 4 | Per-test code coverage | done; see [Per-test coverage](progmasoft-runner.md#per-test-coverage) |
 | 5 | Change-impact test selection and test prioritization | done; see [Choosing and ordering tests](progmasoft-runner.md#choosing-and-ordering-tests) |
 | 6 | Mutation testing | done; see [Mutation testing](progmasoft-runner.md#mutation-testing) |
 | 7 | Coverage-, mutation- and history-guided test generation | planned |
-| 8 | Micro-benchmarking | planned, after steps 4 to 7 |
+| 8 | [Micro-benchmarking](#8-micro-benchmarking) | planned, after steps 4 to 7 |
 | 9 | [Test environment](#9-test-environment) | done; see [Virtual clock](progmasoft-catch3.md#virtual-clock), [Isolated filesystem](progmasoft-catch3.md#isolated-filesystem) and [Fixture lifecycle extensions](progmasoft-catch3.md#fixture-lifecycle-extensions) |
 | 10 | [Output comparison](#10-output-comparison) | done; see [Structured snapshots](progmasoft-catch3.md#structured-snapshots-json-xml-binary), [Approval testing](progmasoft-catch3.md#approval-testing) and [Golden master testing](progmasoft-catch3.md#golden-master-testing) |
 | 11 | [Asynchrony and concurrency](#11-asynchrony-and-concurrency) | planned |
-| 12 | [Faults and networks](#12-faults-and-networks) | planned |
+| 12 | [Faults, networks and deterministic simulation](#12-faults-networks-and-deterministic-simulation) | planned |
 | 13 | [Property extensions](#13-property-extensions) | planned |
-| 14 | [Compile-time and contracts](#14-compile-time-and-contracts) | planned |
-| 15 | [Resources and performance](#15-resources-and-performance) | planned |
+| 14 | [Compile-time, contracts, architecture and ABI](#14-compile-time-contracts-architecture-and-abi) | planned |
+| 15 | [Memory safety, resources and performance](#15-memory-safety-resources-and-performance) | planned |
+| 16 | [Developer workflow, hermeticity and diagnostics](#16-developer-workflow-hermeticity-and-diagnostics) | planned |
 
 Steps are numbered in the order they were planned; the order of work is 4,
-9, 10, 5, 6, 7, 11, 12, 13, 14, then 8 and 15 together. Steps 9 and 10 are
-small and most later steps use them; steps 8 and 15 both measure.
+9, 10, 5, 6, 7, 11, 12, 13, 14, then 8 and 15 together, followed by 16.
+Steps 9 and 10 are small and most later steps use them; steps 8 and 15 both
+measure.
 
 ## 2. The Catch3 runner
 
@@ -122,9 +127,26 @@ tokens, so they run without the generator.
 
 ## 8. Micro-benchmarking
 
-Micro-benchmarking is a capability of Catch3 of its own, in the
-`Progmasoft::Catch3` namespace and run by the Catch3 runner. It follows the
-other steps: its design is written down here when step 7 is done.
+Micro-benchmarking is a native capability of Catch3 in `Canonique::Catch3`,
+driven by the Catch3 runner with zero external dependencies:
+
+- **bias-controlled measurement:** randomized interleaved A/B blocks across
+  compared candidates, multi-process ASLR averaging, adaptive bootstrap
+  confidence-interval stopping, environment preflight auditing, and
+  zero-overhead batched `setup`/`work`/`teardown`;
+- **multi-dimensional counters:** wall and thread CPU timing, platform-native
+  counters with zero external dependencies (thread-scoped Linux
+  `perf_event_open` events such as cycles, instructions, branches and cache
+  misses when permitted; process-scoped macOS `proc_pid_rusage` instructions,
+  cycles and page faults without root; thread-scoped Windows
+  `QueryThreadCycleTime` plus process memory counters), thread-local
+  `allocs/op` and `bytes/op` profiling, and deterministic instruction-count /
+  cache-simulation mode for low-noise CI gates;
+- **publication-grade statistics and comparison:** tail latencies (`p50` to
+  `p99.9`), multimodality/drift diagnostics, Big-O complexity fitting,
+  built-in Mann-Whitney U + Hodges-Lehmann CI + Cliff's delta + SESOI
+  thresholds, multi-binary comparative runs (`--compare-binary`), and hot
+  disassembly / flamegraph diagnostics.
 
 ## 9. Test environment
 
@@ -159,12 +181,20 @@ Extends the text snapshots of `<Progmasoft/Catch3/Snapshot.hpp>`:
   thread interleavings systematically, with deadlock detection and, where the
   compiler has it, ThreadSanitizer.
 
-## 12. Faults and networks
+## 12. Faults, networks and deterministic simulation
 
 - **fault injection:** allocation, disk, network and system-call failures
   are made to happen under the test's control;
+- **failure-point and OOM sweeping:** automatically re-runs a test injecting
+  single-point allocation or I/O failures sequentially at call #1, #2, ..., #N
+  along the executed path (with optional bounded multi-failure and recovery-path
+  exploration) and asserts clean error recovery with zero memory or resource
+  leaks;
 - **network simulation:** latency, lost connections, packet loss and
-  timeouts are simulated, without a real network.
+  timeouts are simulated, without a real network;
+- **deterministic simulation testing:** unifies the virtual clock, seeded RNG,
+  fault injection, network simulation and a deterministic cooperative scheduler
+  under a single replayable seed.
 
 ## 13. Property extensions
 
@@ -177,20 +207,52 @@ Extends the text snapshots of `<Progmasoft/Catch3/Snapshot.hpp>`:
 - **native fuzzing:** the property engine's choice sequences are mutated
   under per-test coverage (step 4), as a fuzzer does.
 
-## 14. Compile-time and contracts
+## 14. Compile-time, contracts, architecture and ABI
 
 - **compile-time testing:** expressions, types and templates are verified at
   compile time, beyond Catch2's `STATIC_REQUIRE`;
 - **negative compilation testing:** code that must not compile is shown to
   fail to compile, through the build systems Catch3 supports;
 - **contract testing:** preconditions, postconditions and invariants, and the
-  contract violations a test expects.
+  contract violations a test expects;
+- **architecture testing:** native C++ structural rules verifying `#include`
+  and layer dependencies, include-cycle freedom, forbidden headers, header
+  self-containment, and namespace/symbol/file boundaries;
+- **ABI and layout compatibility testing:** `sizeof`/`alignof`/field-offset
+  layout snapshots and exported symbol/ABI diffing across versions and commits.
 
-## 15. Resources and performance
+## 15. Memory safety, resources and performance
 
-- **memory leak testing:** leaks are detected per test;
-- **resource usage testing:** the runner measures and limits the CPU time,
-  memory, file descriptors and other resources of each test;
+- **native leak detection and allocation tracking:** zero-flag per-test leak
+  detection (`operator new/delete` and C allocator hooks) plus scoped
+  allocation assertions (`CATCH3_EXPECT_NO_ALLOCATIONS`, max allocation count
+  and byte bounds);
+- **guard allocator (`--memory-guard`) and sanitizer runner integration:**
+  opt-in native guard allocator detecting heap double-free, heap use-after-free
+  (quarantine pages and poison checks) and heap buffer overflow (guard pages
+  and redzone canaries) without special compiler flags, paired with first-class
+  `ASan`/`LSan`/`TSan`/`UBSan`/`MSan` runner report parsing and per-test
+  attribution for supported stack, global, data-race and UB defects detected in
+  instrumented builds;
+- **resource leak detection and usage limits:** per-test before/after snapshots
+  catching leaked file descriptors or Windows handles, stray detached threads,
+  stray child processes and temporary files, alongside per-test CPU, memory and
+  descriptor limits;
 - **performance regression testing:** regressions between versions are
   detected automatically from the benchmarks of step 8 and the runner's
   history.
+
+## 16. Developer workflow, hermeticity and diagnostics
+
+- **determinism and hermeticity matrix checking:** proactive cross-runs across
+  reversed/random orders, varying locales/timezones (`LC_ALL`/`TZ`) and worker
+  counts to surface hidden global state and order dependence early;
+- **interactive watch mode (`--watch`):** OS file watchers paired with step 5's
+  change-impact selection to rebuild and re-run only impacted tests on save;
+- **inline snapshots and interactive approval review TUI:** source-embedded
+  inline snapshots and a keyboard diff-review TUI for `--approve`;
+- **SARIF export and local interactive dashboard:** `--sarif=FILE` reporting
+  for surviving mutants, architecture/ABI violations and memory/resource/sanitizer
+  diagnostics in code-scanning tools, plus an offline local dashboard (`--ui`)
+  for test history, flaky trends, coverage heatmaps, mutation scores and
+  benchmark distributions.
