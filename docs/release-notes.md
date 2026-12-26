@@ -39,7 +39,7 @@ Released 2026-12-26.
   `--property-database=DIRECTORY` feed coverage feedback, surviving mutants,
   and incremental corpus history into the property engine and emit minimized
   standalone C++ `TEST_CASE` regressions or corpus entries. See
-  [property testing](progmasoft-property-testing.md).
+  [property testing](progmasoft-properties.md).
 
 ### Improvements
 
