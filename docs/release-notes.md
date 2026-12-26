@@ -7,6 +7,7 @@ based on Catch2 3.16.1; Catch2's own history is in
 [its release notes](https://github.com/catchorg/Catch2/blob/devel/docs/release-notes.md).
 
 **Contents**<br>
+[0.8.0](#080)<br>
 [0.7.0](#070)<br>
 [0.6.0](#060)<br>
 [0.5.0](#050)<br>
@@ -16,6 +17,38 @@ based on Catch2 3.16.1; Catch2's own history is in
 [0.3.0](#030)<br>
 [0.2.0](#020)<br>
 [0.1.0](#010)<br>
+
+
+## 0.8.0
+
+Released 2026-12-26.
+
+### New
+
+* Change-impact test selection and prioritization: pass `--coverage-map=PATH`
+  with `--select=changed` or `--select=smart` and `--changes-since=REVISION`
+  to select only the tests that cover changed source lines and order them by
+  impact and history. See [the runner](progmasoft-runner.md).
+* Coverage-guided mutation testing: pass `--mutate=PATH`, `--mutate-build=COMMAND`,
+  `--mutate-limit=N`, `--mutate-timeout=SECONDS`, `--mutate-dry-run`, and
+  `--mutate-json=FILE` to generate C/C++ mutants, run only covering tests, and
+  emit a version 1 `"format": "catch3-mutation"` report. See
+  [Mutation testing](progmasoft-runner.md#mutation-testing).
+* Coverage-, mutation-, and history-guided test generation: `Canonique::Catch3`
+  guided generation APIs (`Canonique/Catch3/GuidedGeneration.hpp`) and
+  `--property-database=DIRECTORY` feed coverage feedback, surviving mutants,
+  and incremental corpus history into the property engine and emit minimized
+  standalone C++ `TEST_CASE` regressions or corpus entries. See
+  [property testing](progmasoft-properties.md).
+
+### Improvements
+
+* Updated [the roadmap](progmasoft-roadmap.md) for The Catch3 Verification
+  Platform™ with detailed plans for micro-benchmarking, deterministic
+  simulation testing, architecture and ABI testing, memory/resource safety,
+  and developer workflow diagnostics.
+* Adopted the Canonique CoreCXX Coding Standards (C++17) with documented
+  deviations in [contributing](contributing.md) and `.clang-format`.
 
 
 ## 0.7.0
