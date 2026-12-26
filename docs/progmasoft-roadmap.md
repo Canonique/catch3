@@ -29,7 +29,7 @@ The steps are ordered by what each one builds on.
 | 4 | Per-test code coverage | done; see [Per-test coverage](progmasoft-runner.md#per-test-coverage) |
 | 5 | Change-impact test selection and test prioritization | done; see [Choosing and ordering tests](progmasoft-runner.md#choosing-and-ordering-tests) |
 | 6 | Mutation testing | done; see [Mutation testing](progmasoft-runner.md#mutation-testing) |
-| 7 | Coverage-, mutation- and history-guided test generation | planned |
+| 7 | Coverage-, mutation- and history-guided test generation | done; see [Guided test generation](progmasoft-properties.md#guided-test-generation) |
 | 8 | [Micro-benchmarking](#8-micro-benchmarking) | planned, after steps 4 to 7 |
 | 9 | [Test environment](#9-test-environment) | done; see [Virtual clock](progmasoft-catch3.md#virtual-clock), [Isolated filesystem](progmasoft-catch3.md#isolated-filesystem) and [Fixture lifecycle extensions](progmasoft-catch3.md#fixture-lifecycle-extensions) |
 | 10 | [Output comparison](#10-output-comparison) | done; see [Structured snapshots](progmasoft-catch3.md#structured-snapshots-json-xml-binary), [Approval testing](progmasoft-catch3.md#approval-testing) and [Golden master testing](progmasoft-catch3.md#golden-master-testing) |

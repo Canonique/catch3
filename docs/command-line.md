@@ -110,6 +110,7 @@ Without a spec, every test runs except hidden ones, whose tags start with
 | --- | --- |
 | `--history=DIRECTORY` | where results are remembered (default `.catch3` beside the binary, or `CATCH3_HISTORY`) |
 | `--no-history` | neither read nor write the history |
+| `--property-database=DIRECTORY` | example and guided-generation corpus database directory (overrides `CATCH3_PROPERTY_DATABASE`) |
 | `--quarantine=MODE` | `auto` (default), `report` or `off` |
 | `--replay` | run last run's failures again, each in the order and with the seed it failed with |
 | `--analytics[=json]` | print what the history says about the tests, and exit |

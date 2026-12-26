@@ -786,6 +786,22 @@ namespace Progmasoft::Catch3::Runner
                      options.importRevision = *value;
                      return Status::Ok();
                  }},
+                {"property-database",
+                 '\0',
+                 Takes::kValue,
+                 "DIRECTORY",
+                 "History and analysis",
+                 "example and guided-generation corpus database directory "
+                 "(overrides CATCH3_PROPERTY_DATABASE)",
+                 [](Options &options, const std::optional<std::string> &value) {
+                     if (value->empty())
+                     {
+                         return Status{Error{
+                             "--property-database needs a directory path"}};
+                     }
+                     options.propertyDatabase = *value;
+                     return Status::Ok();
+                 }},
                 {"analytics",
                  '\0',
                  Takes::kOptionalValue,

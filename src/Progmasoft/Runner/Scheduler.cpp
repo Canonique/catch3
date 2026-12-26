@@ -1025,6 +1025,11 @@ namespace Progmasoft::Catch3::Runner
                 const std::size_t id = ++workersStarted_;
                 child.environment.emplace_back("CATCH3_WORKER",
                                                std::to_string(id));
+                if (!options_.propertyDatabase.empty())
+                {
+                    child.environment.emplace_back("CATCH3_PROPERTY_DATABASE",
+                                                   options_.propertyDatabase);
+                }
                 if (!options_.coverageDirectory.empty())
                 {
                     // Each runtime reads its own variable: LLVM's profile
