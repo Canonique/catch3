@@ -134,11 +134,14 @@ driven by the Catch3 runner with zero external dependencies:
   compared candidates, multi-process ASLR averaging, adaptive bootstrap
   confidence-interval stopping, environment preflight auditing, and
   zero-overhead batched `setup`/`work`/`teardown`;
-- **multi-dimensional counters:** wall and thread CPU timing, zero-dependency
-  cross-platform hardware PMU counters (Linux `perf_event_open`, rootless macOS
-  `proc_pid_rusage`, Windows thread cycles), thread-local `allocs/op` and
-  `bytes/op` profiling, and deterministic instruction-count / cache-simulation
-  mode for low-noise CI gates;
+- **multi-dimensional counters:** wall and thread CPU timing, platform-native
+  counters with zero external dependencies (thread-scoped Linux
+  `perf_event_open` events such as cycles, instructions, branches and cache
+  misses when permitted; process-scoped macOS `proc_pid_rusage` instructions,
+  cycles and page faults without root; thread-scoped Windows
+  `QueryThreadCycleTime` plus process memory counters), thread-local
+  `allocs/op` and `bytes/op` profiling, and deterministic instruction-count /
+  cache-simulation mode for low-noise CI gates;
 - **publication-grade statistics and comparison:** tail latencies (`p50` to
   `p99.9`), multimodality/drift diagnostics, Big-O complexity fitting,
   built-in Mann-Whitney U + Hodges-Lehmann CI + Cliff's delta + SESOI
@@ -182,9 +185,11 @@ Extends the text snapshots of `<Progmasoft/Catch3/Snapshot.hpp>`:
 
 - **fault injection:** allocation, disk, network and system-call failures
   are made to happen under the test's control;
-- **exhaustive failure-point and OOM sweeping:** automatically re-runs a test
-  failing allocation or I/O call #1, #2, ..., #N sequentially and asserts clean
-  error recovery with zero memory or resource leaks on every error path;
+- **failure-point and OOM sweeping:** automatically re-runs a test injecting
+  single-point allocation or I/O failures sequentially at call #1, #2, ..., #N
+  along the executed path (with optional bounded multi-failure and recovery-path
+  exploration) and asserts clean error recovery with zero memory or resource
+  leaks;
 - **network simulation:** latency, lost connections, packet loss and
   timeouts are simulated, without a real network;
 - **deterministic simulation testing:** unifies the virtual clock, seeded RNG,
@@ -227,7 +232,8 @@ Extends the text snapshots of `<Progmasoft/Catch3/Snapshot.hpp>`:
   (quarantine pages and poison checks) and heap buffer overflow (guard pages
   and redzone canaries) without special compiler flags, paired with first-class
   `ASan`/`LSan`/`TSan`/`UBSan`/`MSan` runner report parsing and per-test
-  attribution for full stack, global and C++ memory-model coverage;
+  attribution for supported stack, global, data-race and UB defects detected in
+  instrumented builds;
 - **resource leak detection and usage limits:** per-test before/after snapshots
   catching leaked file descriptors or Windows handles, stray detached threads,
   stray child processes and temporary files, alongside per-test CPU, memory and
