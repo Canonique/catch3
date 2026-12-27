@@ -490,6 +490,7 @@ TEST_CASE("Temporary directory helpers detect and clear contents",
     const auto dir = std::filesystem::temp_directory_path(error)
                      / ("catch3-temp-helper-" + Runner::UniqueName());
     REQUIRE(std::filesystem::create_directories(dir, error));
+    CHECK(Runner::IsRealDirectory(dir.string()));
     CHECK(Runner::IsDirectoryEmpty(dir.string()));
 
     {
@@ -503,9 +504,28 @@ TEST_CASE("Temporary directory helpers detect and clear contents",
     }
     CHECK_FALSE(Runner::IsDirectoryEmpty(dir.string()));
 
-    Runner::ClearDirectoryContents(dir.string());
+    CHECK(Runner::ClearDirectoryContents(dir.string()));
     CHECK(std::filesystem::exists(dir));
     CHECK(Runner::IsDirectoryEmpty(dir.string()));
 
+    const auto outside = std::filesystem::temp_directory_path(error)
+                         / ("catch3-temp-outside-" + Runner::UniqueName());
+    const auto linkPath = std::filesystem::temp_directory_path(error)
+                          / ("catch3-temp-link-" + Runner::UniqueName());
+    REQUIRE(std::filesystem::create_directories(outside, error));
+    {
+        std::ofstream out(outside / "keep.txt");
+        out << "untouched";
+    }
+    std::filesystem::create_directory_symlink(outside, linkPath, error);
+    if (!error)
+    {
+        CHECK_FALSE(Runner::IsRealDirectory(linkPath.string()));
+        CHECK_FALSE(Runner::ClearDirectoryContents(linkPath.string()));
+        CHECK(std::filesystem::exists(outside / "keep.txt"));
+        std::filesystem::remove(linkPath, error);
+    }
+
+    std::filesystem::remove_all(outside, error);
     std::filesystem::remove_all(dir, error);
 }

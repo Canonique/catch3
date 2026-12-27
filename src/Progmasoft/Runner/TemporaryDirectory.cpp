@@ -95,6 +95,52 @@ namespace Progmasoft::Catch3::Runner
     }
 
     bool
+    TemporaryDirectoryScope::EnsureActive(const std::string &directory) const
+    {
+        if (!active_ || directory.empty())
+        {
+            return false;
+        }
+        std::error_code error;
+        const auto status = std::filesystem::symlink_status(directory, error);
+        if (status.type() == std::filesystem::file_type::not_found)
+        {
+            error.clear();
+            std::filesystem::create_directories(directory, error);
+            if (error || !IsRealDirectory(directory))
+            {
+                return false;
+            }
+        }
+        else if (error || !std::filesystem::is_directory(status)
+                 || std::filesystem::is_symlink(status))
+        {
+            return false;
+        }
+        for (const char *name : kVariables)
+        {
+            if (ReadEnvironment(name) != directory)
+            {
+                SetVariable(name, directory);
+            }
+        }
+        return true;
+    }
+
+    bool
+    IsRealDirectory(const std::string &directory)
+    {
+        if (directory.empty())
+        {
+            return false;
+        }
+        std::error_code error;
+        const auto status = std::filesystem::symlink_status(directory, error);
+        return !error && std::filesystem::is_directory(status)
+               && !std::filesystem::is_symlink(status);
+    }
+
+    bool
     IsDirectoryEmpty(const std::string &directory)
     {
         if (directory.empty())
@@ -126,24 +172,35 @@ namespace Progmasoft::Catch3::Runner
 #endif
     }
 
-    void
+    bool
     ClearDirectoryContents(const std::string &directory)
     {
-        if (directory.empty())
+        if (!IsRealDirectory(directory))
         {
-            return;
+            return false;
         }
         std::error_code error;
+        bool ok = true;
         for (const auto &entry :
              std::filesystem::directory_iterator(directory, error))
         {
             if (error)
             {
+                ok = false;
                 break;
             }
             std::error_code removeError;
             std::filesystem::remove_all(entry.path(), removeError);
+            if (removeError)
+            {
+                ok = false;
+            }
         }
+        if (error)
+        {
+            ok = false;
+        }
+        return ok && IsDirectoryEmpty(directory);
     }
 } // namespace Progmasoft::Catch3::Runner
 

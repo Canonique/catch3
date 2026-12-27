@@ -104,6 +104,7 @@ namespace Progmasoft::Catch3::Runner
                 tempDir_ = tempDir;
                 keepTempOnFailure_ = keepTempOnFailure;
                 recordSections_ = recordSections;
+                tempDirNeedsReset_ = false;
                 depth_ = 0;
                 sections_.clear();
                 sectionStarts_.clear();
@@ -254,10 +255,7 @@ namespace Progmasoft::Catch3::Runner
                                > std::chrono::milliseconds(200))
                     {
                         lastSentLocation_ = now;
-                        if (!first)
-                        {
-                            FlushOpenSections(now);
-                        }
+                        FlushOpenSections(now);
                         JsonValue message = Message("at");
                         message.Set("location", Location(lastLineInfo_));
                         sink_(message);
@@ -394,29 +392,52 @@ namespace Progmasoft::Catch3::Runner
                 {
                     message.Set("stderr", stats.stdErr);
                 }
-                if (!tempDir_.empty() && !IsDirectoryEmpty(tempDir_))
+                if (!tempDir_.empty())
                 {
-                    if (keepTempOnFailure_ && IsFailure(outcome))
+                    if (!IsRealDirectory(tempDir_))
                     {
-                        const std::string preserved
-                            = tempDir_ + "-keep-" + std::to_string(index_) + "-"
-                              + std::to_string(attempt_) + "-"
-                              + std::to_string(++keptCounter_);
-                        std::error_code error;
-                        std::filesystem::rename(tempDir_, preserved, error);
-                        if (!error)
-                        {
-                            std::filesystem::create_directories(tempDir_,
-                                                                error);
-                            message.Set("keptTemp", preserved);
-                        }
+                        tempDirNeedsReset_ = true;
                     }
-                    else
+                    else if (!IsDirectoryEmpty(tempDir_))
                     {
-                        ClearDirectoryContents(tempDir_);
+                        if (keepTempOnFailure_ && IsFailure(outcome))
+                        {
+                            const std::string preserved
+                                = tempDir_ + "-keep-" + std::to_string(index_)
+                                  + "-" + std::to_string(attempt_) + "-"
+                                  + std::to_string(++keptCounter_);
+                            std::error_code error;
+                            std::filesystem::rename(tempDir_, preserved, error);
+                            if (!error)
+                            {
+                                message.Set("keptTemp", preserved);
+                                std::error_code recreateError;
+                                std::filesystem::create_directories(
+                                    tempDir_,
+                                    recreateError);
+                                if (recreateError || !IsRealDirectory(tempDir_))
+                                {
+                                    tempDirNeedsReset_ = true;
+                                }
+                            }
+                            else
+                            {
+                                tempDirNeedsReset_ = true;
+                            }
+                        }
+                        else if (!ClearDirectoryContents(tempDir_))
+                        {
+                            tempDirNeedsReset_ = true;
+                        }
                     }
                 }
                 sink_(message);
+            }
+
+            [[nodiscard]] bool
+            NeedsTempDirReset() const noexcept
+            {
+                return tempDirNeedsReset_;
             }
 
             void
@@ -473,6 +494,7 @@ namespace Progmasoft::Catch3::Runner
             std::string tempDir_;
             bool keepTempOnFailure_ = true;
             bool recordSections_ = false;
+            bool tempDirNeedsReset_ = false;
             std::size_t keptCounter_ = 0;
             std::size_t depth_ = 0;
             std::vector<std::string> sections_;
@@ -555,7 +577,9 @@ namespace Progmasoft::Catch3::Runner
         const Catalog &catalog;
         ProtocolListener *listener = nullptr;
         std::optional<Catch::RunContext> context;
+        std::string requestedTempDir;
         std::string activeTempDir;
+        std::size_t tempResetCounter = 0;
         std::optional<TemporaryDirectoryScope> tempScope;
 
         State(const Catch::ConfigData &data, const Catalog &knownTests)
@@ -597,6 +621,14 @@ namespace Progmasoft::Catch3::Runner
         // The run context reports the end of the run to the listeners.
         state_->context.reset();
         state_->tempScope.reset();
+        if (!state_->activeTempDir.empty()
+            && state_->activeTempDir != state_->requestedTempDir
+            && IsRealDirectory(state_->activeTempDir)
+            && IsDirectoryEmpty(state_->activeTempDir))
+        {
+            std::error_code error;
+            std::filesystem::remove(state_->activeTempDir, error);
+        }
         Catch::getCurrentMutableContext().setConfig(nullptr);
     }
 
@@ -611,18 +643,39 @@ namespace Progmasoft::Catch3::Runner
         {
             return;
         }
-        if (temporaryDirectory != state_->activeTempDir)
+        if (temporaryDirectory.empty())
         {
             state_->tempScope.reset();
-            state_->activeTempDir = temporaryDirectory;
-            if (!temporaryDirectory.empty())
+            state_->requestedTempDir.clear();
+            state_->activeTempDir.clear();
+        }
+        else
+        {
+            const bool requestedChanged
+                = temporaryDirectory != state_->requestedTempDir;
+            const bool listenerReset = state_->listener->NeedsTempDirReset();
+            bool needReset
+                = requestedChanged || listenerReset || !state_->tempScope;
+            if (!needReset
+                && !state_->tempScope->EnsureActive(state_->activeTempDir))
             {
-                state_->tempScope.emplace(temporaryDirectory);
+                needReset = true;
+            }
+            if (needReset)
+            {
+                state_->tempScope.reset();
+                state_->requestedTempDir = temporaryDirectory;
+                state_->activeTempDir
+                    = (requestedChanged && !listenerReset)
+                          ? temporaryDirectory
+                          : temporaryDirectory + "-r"
+                                + std::to_string(++state_->tempResetCounter);
+                state_->tempScope.emplace(state_->activeTempDir);
             }
         }
         state_->listener->Begin(index,
                                 attempt,
-                                temporaryDirectory,
+                                state_->activeTempDir,
                                 keepTempOnFailure,
                                 recordSections);
         runningState.store(state_.get());

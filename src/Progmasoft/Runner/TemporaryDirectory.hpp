@@ -22,17 +22,28 @@ namespace Progmasoft::Catch3::Runner
         operator=(const TemporaryDirectoryScope &) = delete;
         ~TemporaryDirectoryScope();
 
+        /// Re-applies TMPDIR/TMP/TEMP if a test modified them and recreates
+        /// `directory` if it was deleted. Returns false if `directory` was
+        /// replaced by a symlink or non-directory or cannot be recreated.
+        [[nodiscard]] bool
+        EnsureActive(const std::string &directory) const;
+
     private:
         bool active_ = false;
         std::array<std::optional<std::string>, 3> previous_;
     };
+
+    /// Returns true if `directory` exists as a real directory (not a symlink).
+    [[nodiscard]] bool
+    IsRealDirectory(const std::string &directory);
 
     /// Returns true if `directory` does not exist or contains no entries.
     [[nodiscard]] bool
     IsDirectoryEmpty(const std::string &directory);
 
     /// Removes every entry inside `directory`, leaving `directory` itself
-    /// intact and empty.
-    void
+    /// intact and empty. Refuses to iterate symlinks or non-directories and
+    /// returns false if any entry could not be removed.
+    [[nodiscard]] bool
     ClearDirectoryContents(const std::string &directory);
 } // namespace Progmasoft::Catch3::Runner
