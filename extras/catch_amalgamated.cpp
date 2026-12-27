@@ -1091,6 +1091,20 @@ namespace Progmasoft::Catch3::Runner
         [[nodiscard]] static Expected<Catalog>
         Load();
 
+        /// Validates that no two registered tests share the same class, name,
+        /// and tag set.
+        [[nodiscard]] static Status
+        ValidateRegistry();
+
+        /// Fast path for a single plain exact test-name filter in
+        /// `--in-process` mode: validates registry uniqueness and builds
+        /// entries only for the matching test(s). Returns `std::nullopt` inside
+        /// the `Expected` when a full catalog load is required (for example,
+        /// when a match declares
+        /// `[!depends:...]`).
+        [[nodiscard]] static Expected<std::optional<Catalog>>
+        LoadExact(std::string_view exactName, bool allowThrows);
+
         /// A catalog of the given tests, without a registry behind it: the
         /// tests cannot run, but they can be planned. Each entry's index
         /// becomes its position, and an empty key becomes its name.
@@ -4257,68 +4271,132 @@ namespace Catch {
 
 namespace Catch {
 
-    RunContext& AssertionHandler::ensureResultCapture() {
-        if ( m_resultCapture == nullptr ) {
-            startSlow();
+    namespace {
+        std::uint8_t encodeReaction( AssertionReaction const& reaction ) noexcept {
+            std::uint8_t bits = 0;
+            if ( reaction.shouldDebugBreak ) { bits |= 1U; }
+            if ( reaction.shouldThrow ) { bits |= 2U; }
+            if ( reaction.shouldSkip ) { bits |= 4U; }
+            return bits;
         }
-        return *m_resultCapture;
-    }
 
-    void AssertionHandler::startSlow() {
-        m_resultCapture = &static_cast<RunContext&>( getResultCapture() );
-        m_resultCapture->notifyAssertionStarted( m_assertionInfo );
+        void applyEncodedReaction( std::uint8_t bits ) {
+            if ( ( bits & 1U ) != 0U ) {
+                // If you find your debugger stopping you here then go one level
+                // up on the call-stack for the code that caused it (typically a
+                // failed assertion).
+                // (To go back to the test and change execution, jump over the
+                // throw, next.)
+                CATCH_BREAK_INTO_DEBUGGER();
+            }
+            if ( ( bits & 2U ) != 0U ) {
+                throw_test_failure_exception();
+            }
+            if ( ( bits & 4U ) != 0U ) {
+                throw_test_skip_exception();
+            }
+        }
+
+        void finishReaction( AssertionReaction const& reaction ) {
+            applyEncodedReaction( encodeReaction( reaction ) );
+        }
+    } // namespace
+
+#if !defined( CATCH_CONFIG_THREAD_SAFE_ASSERTIONS )
+    namespace Detail {
+        void notifySlowAssertionStart(
+            StringRef macroName,
+            SourceLineInfo const& lineInfo,
+            StringRef capturedExpression,
+            ResultDisposition::Flags resultDisposition ) {
+            AssertionInfo const info{
+                macroName, lineInfo, capturedExpression, resultDisposition };
+            static_cast<RunContext&>( getResultCapture() )
+                .notifyAssertionStarted( info );
+        }
+
+        std::uint8_t finishSlowAssertion(
+            StringRef macroName,
+            SourceLineInfo const& lineInfo,
+            StringRef capturedExpression,
+            ResultDisposition::Flags resultDisposition,
+            ITransientExpression const& expr ) {
+            AssertionInfo const info{
+                macroName, lineInfo, capturedExpression, resultDisposition };
+            AssertionReaction reaction;
+            static_cast<RunContext&>( getResultCapture() )
+                .handleExpr( info, expr, reaction );
+            return encodeReaction( reaction );
+        }
+
+        std::uint8_t finishSlowAssertionException(
+            StringRef macroName,
+            SourceLineInfo const& lineInfo,
+            StringRef capturedExpression,
+            ResultDisposition::Flags resultDisposition ) noexcept {
+            AssertionInfo const info{
+                macroName, lineInfo, capturedExpression, resultDisposition };
+            AssertionReaction reaction;
+            static_cast<RunContext&>( getResultCapture() )
+                .handleUnexpectedInflightException(
+                    info, Catch::translateActiveException(), reaction );
+            return encodeReaction( reaction );
+        }
+
+        void applySlowReaction( std::uint8_t reaction ) {
+            applyEncodedReaction( reaction );
+        }
+    } // namespace Detail
+#endif
+
+    AssertionHandler::AssertionHandler
+        (   StringRef macroName,
+            SourceLineInfo const& lineInfo,
+            StringRef capturedExpression,
+            ResultDisposition::Flags resultDisposition )
+    :   m_assertionInfo{ macroName, lineInfo, capturedExpression, resultDisposition },
+        m_resultCapture( static_cast<RunContext&>( getResultCapture() ) )
+    {
+        m_resultCapture.notifyAssertionStarted( m_assertionInfo );
     }
 
     void AssertionHandler::finishIncomplete() {
-        ensureResultCapture().handleIncomplete( m_assertionInfo );
+        m_resultCapture.handleIncomplete( m_assertionInfo );
     }
 
-    void AssertionHandler::handleExprSlow( ITransientExpression const& expr ) {
-        ensureResultCapture().handleExpr( m_assertionInfo, expr, m_reaction );
+    void AssertionHandler::handleExpr( ITransientExpression const& expr ) {
+        m_resultCapture.handleExpr( m_assertionInfo, expr, m_reaction );
     }
     void AssertionHandler::handleMessage(ResultWas::OfType resultType, std::string&& message) {
-        ensureResultCapture().handleMessage( m_assertionInfo, resultType, std::move( message ), m_reaction );
+        m_resultCapture.handleMessage( m_assertionInfo, resultType, std::move( message ), m_reaction );
     }
 
     auto AssertionHandler::allowThrows() const -> bool {
         return getCurrentContext().getConfig()->allowThrows();
     }
 
-    void AssertionHandler::completeSlow() {
+    void AssertionHandler::complete() {
         m_completed = true;
-        if( m_reaction.shouldDebugBreak ) {
-
-            // If you find your debugger stopping you here then go one level up on the
-            // call-stack for the code that caused it (typically a failed assertion)
-
-            // (To go back to the test and change execution, jump over the throw, next)
-            CATCH_BREAK_INTO_DEBUGGER();
-        }
-        if (m_reaction.shouldThrow) {
-            throw_test_failure_exception();
-        }
-        if ( m_reaction.shouldSkip ) {
-            throw_test_skip_exception();
-        }
+        finishReaction( m_reaction );
     }
 
     void AssertionHandler::handleUnexpectedInflightException() noexcept {
-        ensureResultCapture().handleUnexpectedInflightException( m_assertionInfo, Catch::translateActiveException(), m_reaction );
+        m_resultCapture.handleUnexpectedInflightException( m_assertionInfo, Catch::translateActiveException(), m_reaction );
     }
 
     void AssertionHandler::handleExceptionThrownAsExpected() {
-        ensureResultCapture().handleNonExpr(m_assertionInfo, ResultWas::Ok, m_reaction);
+        m_resultCapture.handleNonExpr(m_assertionInfo, ResultWas::Ok, m_reaction);
     }
     void AssertionHandler::handleExceptionNotThrownAsExpected() {
-        ensureResultCapture().handleNonExpr(m_assertionInfo, ResultWas::Ok, m_reaction);
+        m_resultCapture.handleNonExpr(m_assertionInfo, ResultWas::Ok, m_reaction);
     }
 
     void AssertionHandler::handleUnexpectedExceptionNotThrown() {
-        ensureResultCapture().handleUnexpectedExceptionNotThrown( m_assertionInfo, m_reaction );
+        m_resultCapture.handleUnexpectedExceptionNotThrown( m_assertionInfo, m_reaction );
     }
 
     void AssertionHandler::handleThrowingCallSkipped() {
-        ensureResultCapture().handleNonExpr(m_assertionInfo, ResultWas::Ok, m_reaction);
+        m_resultCapture.handleNonExpr(m_assertionInfo, ResultWas::Ok, m_reaction);
     }
 
     // This is the overload that takes a string and infers the Equals matcher from it
@@ -6454,8 +6532,11 @@ namespace Catch {
 
     void RunContext::runCurrentTest() {
         auto const& testCaseInfo = m_activeTestCase->getTestCaseInfo();
-        SectionInfo testCaseSection(testCaseInfo.lineInfo, testCaseInfo.name);
-        m_reporter->sectionStarting(testCaseSection);
+        std::optional<SectionInfo> testCaseSection;
+        if ( !m_skipRootSectionEvents ) {
+            testCaseSection.emplace( testCaseInfo.lineInfo, testCaseInfo.name );
+            m_reporter->sectionStarting( *testCaseSection );
+        }
         updateTotalsFromAtomics();
         Counts prevAssertions = m_totals.assertions;
         double duration = 0;
@@ -6466,10 +6547,14 @@ namespace Catch {
         CATCH_TRY {
             {
                 auto _ = scopedActivate( *m_outputRedirect );
-                timer.start();
+                if ( !m_skipRootSectionEvents ) {
+                    timer.start();
+                }
                 invokeActiveTestCase();
             }
-            duration = timer.getElapsedSeconds();
+            if ( !m_skipRootSectionEvents ) {
+                duration = timer.getElapsedSeconds();
+            }
         } CATCH_CATCH_ANON (TestFailureException&) {
             // This just means the test was aborted due to failure
         } CATCH_CATCH_ANON (TestSkipException&) {
@@ -6495,8 +6580,10 @@ namespace Catch {
         assert( msgHolder.getMessages().empty() &&
                 "There should be no leftover messages after the test ends" );
 
-        SectionStats testCaseSectionStats(std::move( testCaseSection ), assertions, duration, missingAssertions);
-        m_reporter->sectionEnded(testCaseSectionStats);
+        if ( !m_skipRootSectionEvents ) {
+            SectionStats testCaseSectionStats(std::move( *testCaseSection ), assertions, duration, missingAssertions);
+            m_reporter->sectionEnded(testCaseSectionStats);
+        }
     }
 
     void RunContext::invokeActiveTestCase() {
@@ -7196,9 +7283,21 @@ namespace Catch {
         m_invokers.push_back(std::move( testInvoker ));
     }
 
+    void TestRegistry::registerFunctionTest( void ( *testAsFunction )(),
+                                             SourceLineInfo const& lineInfo,
+                                             StringRef className,
+                                             NameAndTags const& nameAndTags ) {
+        auto& info = m_owned_infos.emplace_back( className, nameAndTags, lineInfo );
+        auto& invoker = m_owned_fn_invokers.emplace_back( testAsFunction );
+        m_handles.emplace_back( &info, &invoker );
+    }
+
     void TestRegistry::enableFilenameTags() {
         for (auto& info : m_test_infos) {
             info->addFilenameTag();
+        }
+        for (auto& info : m_owned_infos) {
+            info.addFilenameTag();
         }
     }
 
@@ -7291,11 +7390,15 @@ namespace TestCaseTracking {
     }
 
     ITracker& TrackerContext::startRun() {
-        using namespace std::string_literals;
-        m_rootTracker = std::make_unique<SectionTracker>(
-            NameAndLocation( "{root}"s, CATCH_INTERNAL_LINEINFO ),
-            *this,
-            nullptr );
+        if ( !m_rootTracker ) {
+            using namespace std::string_literals;
+            m_rootTracker = std::make_unique<SectionTracker>(
+                NameAndLocation( "{root}"s, CATCH_INTERNAL_LINEINFO ),
+                *this,
+                nullptr );
+        } else {
+            m_rootTracker->resetRootForReuse();
+        }
         m_currentTracker = nullptr;
         m_runState = Executing;
         return *m_rootTracker;
@@ -7430,12 +7533,27 @@ namespace TestCaseTracking {
 
     bool SectionTracker::isSectionTracker() const { return true; }
 
+    void SectionTracker::resetTestCase( NameAndLocationRef const& nameAndLoc,
+                                        std::vector<PathFilter> const* filters,
+                                        bool newStyleFilters ) {
+        resetForReuse( nameAndLoc );
+        setFilters( filters, newStyleFilters );
+        m_trimmed_name = trim( StringRef( ITracker::nameAndLocation().name ) );
+    }
+
     SectionTracker& SectionTracker::acquire( TrackerContext& ctx, NameAndLocationRef const& nameAndLocation ) {
         SectionTracker* tracker;
 
         ITracker& currentTracker = ctx.currentTracker();
-        if ( ITracker* childTracker =
-                 currentTracker.findChild( nameAndLocation ) ) {
+        if ( currentTracker.parent() == nullptr &&
+             currentTracker.reusableSingleChild() != nullptr ) {
+            tracker = static_cast<SectionTracker*>(
+                currentTracker.reusableSingleChild() );
+            tracker->resetTestCase( nameAndLocation,
+                                    currentTracker.filters(),
+                                    currentTracker.newStyleFilters() );
+        } else if ( ITracker* childTracker =
+                        currentTracker.findChild( nameAndLocation ) ) {
             assert( childTracker );
             assert( childTracker->isSectionTracker() );
             tracker = static_cast<SectionTracker*>( childTracker );
@@ -7573,11 +7691,15 @@ namespace Catch {
                       SourceLineInfo const& lineInfo,
                       StringRef classOrMethod,
                       NameAndTags const& nameAndTags ) noexcept {
-        registerTestOrRecord(
-            [testAsFunction] { return makeTestInvoker( testAsFunction ); },
-            lineInfo,
-            classOrMethod,
-            nameAndTags );
+        CATCH_TRY {
+            getMutableRegistryHub().registerFunctionTest(
+                testAsFunction,
+                lineInfo,
+                extractClassName( classOrMethod ),
+                nameAndTags );
+        } CATCH_CATCH_ALL {
+            Detail::registerStartupException();
+        }
     }
 
     AutoReg::AutoReg( std::unique_ptr<ITestInvoker> ( *makeInvoker )(),
@@ -8507,6 +8629,13 @@ namespace Catch {
             void registerTest( std::unique_ptr<TestCaseInfo>&& testInfo, std::unique_ptr<ITestInvoker>&& invoker ) override {
                 m_testCaseRegistry.registerTest( std::move( testInfo ), std::move( invoker ) );
             }
+            void registerFunctionTest( void ( *testAsFunction )(),
+                                       SourceLineInfo const& lineInfo,
+                                       StringRef className,
+                                       NameAndTags const& nameAndTags ) override {
+                m_testCaseRegistry.registerFunctionTest(
+                    testAsFunction, lineInfo, className, nameAndTags );
+            }
             void registerTranslator( std::unique_ptr<IExceptionTranslator>&& translator ) override {
                 m_exceptionTranslatorRegistry.registerTranslator( std::move( translator ) );
             }
@@ -8917,13 +9046,6 @@ namespace Catch {
 
             return filename.substr(nameStart, lastDot - nameStart);
         }
-
-        // Returns the upper bound on size of extra tags ([#file]+[.])
-        constexpr size_t sizeOfExtraTags(StringRef filepath) {
-            // [.] is 3, [#] is another 3
-            const size_t extras = 3 + 3;
-            return extractFilenamePart(filepath).size() + extras;
-        }
     } // end unnamed namespace
 
     bool operator<(  Tag const& lhs, Tag const& rhs ) {
@@ -8950,21 +9072,17 @@ namespace Catch {
         lineInfo( _lineInfo )
     {
         StringRef originalTags = _nameAndTags.tags;
-        // We need to reserve enough space to store all of the tags
-        // (including optional hidden tag and filename tag)
-        auto requiredSize = originalTags.size() + sizeOfExtraTags(_lineInfo.file);
-        backingTags.reserve(requiredSize);
-
-        // Since there is usually only small number of tags on a test case,
-        // the geometric growth on vector does not get time to properly
-        // amortize the reallocations. But we can save a lot of time by
-        // pre-allocating space for all tags.
+        // Reserve only for the declared tags; addFilenameTag() grows and
+        // rebases StringRefs on demand when --filenames-as-tags is used.
         if ( !originalTags.empty() ) {
-            size_t tagCount = 1; // 1 for filename tag
+            backingTags.reserve( originalTags.size() );
+            size_t tagCount = 0;
             for (char originalTag : originalTags) {
                 if ( originalTag == '[' ) { ++tagCount; }
             }
-            tags.reserve( tagCount );
+            if ( tagCount > 0 ) {
+                tags.reserve( tagCount );
+            }
         }
 
         // We cannot copy the tags directly, as we need to normalize
@@ -9078,6 +9196,20 @@ namespace Catch {
     }
 
     void TestCaseInfo::internalAppendTag(StringRef tagStr) {
+        const size_t needed = backingTags.size() + tagStr.size() + 2;
+        if ( needed > backingTags.capacity() ) {
+            std::vector<size_t> offsets;
+            offsets.reserve( tags.size() );
+            const char* oldBase = backingTags.data();
+            for ( auto const& tag : tags ) {
+                offsets.push_back( static_cast<size_t>( tag.original.data() - oldBase ) );
+            }
+            backingTags.reserve( needed );
+            const char* newBase = backingTags.data();
+            for ( size_t i = 0; i < tags.size(); ++i ) {
+                tags[i].original = StringRef( newBase + offsets[i], tags[i].original.size() );
+            }
+        }
         backingTags += '[';
         const auto backingStart = backingTags.size();
         backingTags += tagStr;
@@ -11316,71 +11448,143 @@ namespace Progmasoft::Catch3::Runner
             }
             return Status::Ok();
         }
-    } // namespace
+        bool
+        EqualsIgnoreCase(std::string_view lhs, std::string_view rhs) noexcept
+        {
+            if (lhs.size() != rhs.size())
+            {
+                return false;
+            }
+            for (std::size_t i = 0; i < lhs.size(); ++i)
+            {
+                unsigned char a = static_cast<unsigned char>(lhs[i]);
+                unsigned char b = static_cast<unsigned char>(rhs[i]);
+                if (a >= 'A' && a <= 'Z')
+                {
+                    a = static_cast<unsigned char>(a - 'A' + 'a');
+                }
+                if (b >= 'A' && b <= 'Z')
+                {
+                    b = static_cast<unsigned char>(b - 'A' + 'a');
+                }
+                if (a != b)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
 
-    Expected<Catalog>
-    Catalog::Load()
-    {
-        Catalog catalog;
-        const auto &handles
-            = Catch::getRegistryHub().getTestCaseRegistry().getAllTests();
-        catalog.handles_ = handles;
-        // Two tests with the same class, name and tags cannot be told apart
-        // by any filter, history record or report, so they are refused.
-        std::vector<const Catch::TestCaseInfo *> sorted;
-        sorted.reserve(handles.size());
-        for (const auto &handle : handles)
+        Status
+        ValidateRunnerTags(const Catch::TestCaseInfo &info)
         {
-            sorted.push_back(&handle.getTestCaseInfo());
-        }
-        std::stable_sort(sorted.begin(),
-                         sorted.end(),
-                         [](const auto *lhs, const auto *rhs) {
-                             return *lhs < *rhs;
-                         });
-        const auto duplicate
-            = std::adjacent_find(sorted.begin(),
-                                 sorted.end(),
-                                 [](const auto *lhs, const auto *rhs) {
-                                     return *lhs == *rhs;
-                                 });
-        if (duplicate != sorted.end())
-        {
-            const auto *first = *duplicate;
-            const auto *again = *std::next(duplicate);
-            return Error{ "test case \"" + again->name + "\", with tags \""
-                          + again->tagsAsString() + "\" already defined.\n"
-                          + "\tFirst seen at "
-                          + std::string{ first->lineInfo.file } + ":"
-                          + std::to_string(first->lineInfo.line) + "\n"
-                          + "\tRedefined at "
-                          + std::string{ again->lineInfo.file } + ":"
-                          + std::to_string(again->lineInfo.line) };
-        }
-        std::unordered_map<std::string_view, std::size_t> plainNameCounts;
-        plainNameCounts.reserve(handles.size());
-        std::unordered_map<std::string, std::size_t> classNameCounts;
-        for (const auto &handle : handles)
-        {
-            const auto &info = handle.getTestCaseInfo();
-            if (info.className.empty())
+            for (const auto &tag : info.tags)
             {
-                ++plainNameCounts[info.name];
+                if (!tag.original.empty() && tag.original[0] == '!')
+                {
+                    const std::string tagStr{ tag.original.data(),
+                                              tag.original.size() };
+                    if (tagStr == "!benchmark")
+                    {
+                        continue;
+                    }
+                    TestEntry dummy;
+                    dummy.name = info.name;
+                    dummy.file.assign(info.lineInfo.file);
+                    dummy.line = info.lineInfo.line;
+                    if (auto status = ApplyRunnerTag(dummy, tagStr); !status)
+                    {
+                        return status;
+                    }
+                }
             }
-            else
-            {
-                std::string combined;
-                combined.reserve(info.className.size() + 2 + info.name.size());
-                combined.append(info.className.data(), info.className.size());
-                combined.append("::");
-                combined.append(info.name);
-                ++classNameCounts[std::move(combined)];
-            }
+            return Status::Ok();
         }
-        catalog.tests_.reserve(handles.size());
-        for (std::size_t index = 0; index < handles.size(); ++index)
+
+        Status
+        CheckDuplicateTestCases(
+            const std::vector<Catch::TestCaseHandle> &handles,
+            std::unordered_map<std::string_view, std::size_t> &plainNameCounts,
+            std::unordered_map<std::string, std::size_t> &classNameCounts)
         {
-            const auto &info = handles[index].getTestCaseInfo();
+            plainNameCounts.reserve(handles.size());
+            bool anyDuplicateName = false;
+            for (const auto &handle : handles)
+            {
+                const auto &info = handle.getTestCaseInfo();
+                if (auto status = ValidateRunnerTags(info); !status)
+                {
+                    return status;
+                }
+                if (info.className.empty())
+                {
+                    if (++plainNameCounts[info.name] > 1)
+                    {
+                        anyDuplicateName = true;
+                    }
+                }
+                else
+                {
+                    std::string combined;
+                    combined.reserve(info.className.size() + 2
+                                     + info.name.size());
+                    combined.append(info.className.data(),
+                                    info.className.size());
+                    combined.append("::");
+                    combined.append(info.name);
+                    if (++classNameCounts[std::move(combined)] > 1)
+                    {
+                        anyDuplicateName = true;
+                    }
+                }
+            }
+            if (!anyDuplicateName)
+            {
+                return Status::Ok();
+            }
+            // Two tests with the same class, name and tags cannot be told apart
+            // by any filter, history record or report, so they are refused.
+            std::vector<const Catch::TestCaseInfo *> sorted;
+            sorted.reserve(handles.size());
+            for (const auto &handle : handles)
+            {
+                sorted.push_back(&handle.getTestCaseInfo());
+            }
+            std::stable_sort(sorted.begin(),
+                             sorted.end(),
+                             [](const auto *lhs, const auto *rhs) {
+                                 return *lhs < *rhs;
+                             });
+            const auto duplicate
+                = std::adjacent_find(sorted.begin(),
+                                     sorted.end(),
+                                     [](const auto *lhs, const auto *rhs) {
+                                         return *lhs == *rhs;
+                                     });
+            if (duplicate != sorted.end())
+            {
+                const auto *first = *duplicate;
+                const auto *again = *std::next(duplicate);
+                return Error{ "test case \"" + again->name + "\", with tags \""
+                              + again->tagsAsString() + "\" already defined.\n"
+                              + "\tFirst seen at "
+                              + std::string{ first->lineInfo.file } + ":"
+                              + std::to_string(first->lineInfo.line) + "\n"
+                              + "\tRedefined at "
+                              + std::string{ again->lineInfo.file } + ":"
+                              + std::to_string(again->lineInfo.line) };
+            }
+            return Status::Ok();
+        }
+
+        Expected<TestEntry>
+        BuildTestEntry(
+            std::size_t index,
+            const Catch::TestCaseInfo &info,
+            const std::unordered_map<std::string_view, std::size_t>
+                &plainNameCounts,
+            const std::unordered_map<std::string, std::size_t> &classNameCounts)
+        {
             TestEntry entry;
             entry.index = index;
             entry.name = info.name;
@@ -11417,7 +11621,9 @@ namespace Progmasoft::Catch3::Runner
             if (entry.className.empty())
             {
                 entry.key = entry.name;
-                duplicateName = plainNameCounts[info.name] > 1;
+                const auto found = plainNameCounts.find(info.name);
+                duplicateName
+                    = found != plainNameCounts.end() && found->second > 1;
             }
             else
             {
@@ -11426,16 +11632,106 @@ namespace Progmasoft::Catch3::Runner
                 entry.key.append(entry.className);
                 entry.key.append("::");
                 entry.key.append(entry.name);
-                duplicateName = classNameCounts[entry.key] > 1;
+                const auto found = classNameCounts.find(entry.key);
+                duplicateName
+                    = found != classNameCounts.end() && found->second > 1;
             }
             if (duplicateName)
             {
                 entry.key.push_back(' ');
                 entry.key.append(info.tagsAsString());
             }
-            catalog.tests_.push_back(std::move(entry));
+            return entry;
+        }
+    } // namespace
+
+    Status
+    Catalog::ValidateRegistry()
+    {
+        const auto &handles
+            = Catch::getRegistryHub().getTestCaseRegistry().getAllTests();
+        std::unordered_map<std::string_view, std::size_t> plainNameCounts;
+        std::unordered_map<std::string, std::size_t> classNameCounts;
+        return CheckDuplicateTestCases(handles,
+                                       plainNameCounts,
+                                       classNameCounts);
+    }
+
+    Expected<Catalog>
+    Catalog::Load()
+    {
+        Catalog catalog;
+        const auto &handles
+            = Catch::getRegistryHub().getTestCaseRegistry().getAllTests();
+        std::unordered_map<std::string_view, std::size_t> plainNameCounts;
+        std::unordered_map<std::string, std::size_t> classNameCounts;
+        if (auto status = CheckDuplicateTestCases(handles,
+                                                  plainNameCounts,
+                                                  classNameCounts);
+            !status)
+        {
+            return status.GetError();
+        }
+        catalog.handles_ = handles;
+        catalog.tests_.reserve(handles.size());
+        for (std::size_t index = 0; index < handles.size(); ++index)
+        {
+            auto entry = BuildTestEntry(index,
+                                        handles[index].getTestCaseInfo(),
+                                        plainNameCounts,
+                                        classNameCounts);
+            if (!entry)
+            {
+                return entry.GetError();
+            }
+            catalog.tests_.push_back(std::move(*entry));
         }
         return catalog;
+    }
+
+    Expected<std::optional<Catalog>>
+    Catalog::LoadExact(std::string_view exactName, bool allowThrows)
+    {
+        const auto &handles
+            = Catch::getRegistryHub().getTestCaseRegistry().getAllTests();
+        std::unordered_map<std::string_view, std::size_t> plainNameCounts;
+        std::unordered_map<std::string, std::size_t> classNameCounts;
+        if (auto status = CheckDuplicateTestCases(handles,
+                                                  plainNameCounts,
+                                                  classNameCounts);
+            !status)
+        {
+            return status.GetError();
+        }
+        Catalog catalog;
+        for (const auto &handle : handles)
+        {
+            const auto &info = handle.getTestCaseInfo();
+            if (!EqualsIgnoreCase(info.name, exactName))
+            {
+                continue;
+            }
+            if (info.throws() && !allowThrows)
+            {
+                continue;
+            }
+            auto entry = BuildTestEntry(catalog.handles_.size(),
+                                        info,
+                                        plainNameCounts,
+                                        classNameCounts);
+            if (!entry)
+            {
+                return entry.GetError();
+            }
+            if (!entry->dependsOn.empty())
+            {
+                // Dependencies need the full catalog to resolve targets.
+                return std::optional<Catalog>{ std::nullopt };
+            }
+            catalog.handles_.push_back(handle);
+            catalog.tests_.push_back(std::move(*entry));
+        }
+        return std::optional<Catalog>{ std::move(catalog) };
     }
 
     Catalog
@@ -12984,11 +13280,13 @@ namespace Progmasoft::Catch3::Runner
                              EventSink sink,
                              TestEndSink endSink,
                              bool includeSuccessful,
-                             bool trackAssertionStarts)
+                             bool trackAssertionStarts,
+                             bool skipRootSection)
                 : IEventListener{ config }
                 , sink_{ std::move(sink) }
                 , endSink_{ std::move(endSink) }
                 , includeSuccessful_{ includeSuccessful }
+                , skipRootSection_{ skipRootSection }
             {
                 // Captured output belongs to the test that printed it.
                 m_preferences.shouldRedirectStdOut = true;
@@ -13012,7 +13310,7 @@ namespace Progmasoft::Catch3::Runner
                 keepTempOnFailure_ = keepTempOnFailure;
                 recordSections_ = recordSections;
                 tempDirNeedsReset_ = false;
-                depth_ = 0;
+                depth_ = skipRootSection_ ? 1 : 0;
                 sections_.clear();
                 sectionStarts_.clear();
                 openSectionLines_.clear();
@@ -13050,7 +13348,7 @@ namespace Progmasoft::Catch3::Runner
             {
                 // Every run through the test case enters the sections
                 // again; depth starts over.
-                depth_ = 0;
+                depth_ = skipRootSection_ ? 1 : 0;
                 sections_.clear();
                 sectionStarts_.clear();
                 openSectionLines_.clear();
@@ -13475,6 +13773,7 @@ namespace Progmasoft::Catch3::Runner
             EventSink sink_;
             TestEndSink endSink_;
             bool includeSuccessful_;
+            bool skipRootSection_ = false;
             std::size_t index_ = 0;
             std::size_t attempt_ = 0;
             std::string tempDir_;
@@ -13584,12 +13883,8 @@ namespace Progmasoft::Catch3::Runner
                                           catalog) }
     {
         Catch::getCurrentMutableContext().setConfig(&state_->config);
-        auto multi = std::make_unique<Catch::MultiReporter>(&state_->config);
-        for (const auto &factory :
-             Catch::getRegistryHub().getReporterRegistry().getListeners())
-        {
-            multi->addListener(factory->create(&state_->config));
-        }
+        const auto &listeners
+            = Catch::getRegistryHub().getReporterRegistry().getListeners();
 #if !defined(_WIN32) && !defined(CATCH_CONFIG_THREAD_SAFE_ASSERTIONS)
         // On POSIX, hang diagnostics are delivered on demand via SIGUSR1 so
         // both in-process runs and workers use the zero-overhead inline
@@ -13598,16 +13893,38 @@ namespace Progmasoft::Catch3::Runner
 #else
         const bool trackAssertionStarts = !options.inProcess;
 #endif
+        const bool skipRootSection
+            = listeners.empty() && !options.warnNoAssertions;
         auto listener
             = std::make_unique<ProtocolListener>(&state_->config,
                                                  std::move(sink),
                                                  std::move(endSink),
                                                  options.includeSuccessful,
-                                                 trackAssertionStarts);
+                                                 trackAssertionStarts,
+                                                 skipRootSection);
         state_->listener = listener.get();
-        multi->addReporter(std::move(listener));
+        Catch::IEventListenerPtr reporter;
+        if (listeners.empty())
+        {
+            reporter = std::move(listener);
+        }
+        else
+        {
+            auto multi
+                = std::make_unique<Catch::MultiReporter>(&state_->config);
+            for (const auto &factory : listeners)
+            {
+                multi->addListener(factory->create(&state_->config));
+            }
+            multi->addReporter(std::move(listener));
+            reporter = std::move(multi);
+        }
         Catch::seedRng(state_->config);
-        state_->context.emplace(&state_->config, std::move(multi));
+        state_->context.emplace(&state_->config, std::move(reporter));
+        if (skipRootSection)
+        {
+            state_->context->setSkipRootSectionEvents(true);
+        }
         state_->context->engageFatalConditionHandler();
         static const bool registered
             = std::atexit(&WriteCapturedOutputAtExit) == 0;
@@ -13804,7 +14121,7 @@ namespace Progmasoft::Catch3::Runner
         }
 
         bool
-        AppendText(char *&ptr, char *end, std::string_view text) noexcept
+        AppendText(char *&ptr, const char *end, std::string_view text) noexcept
         {
             if (static_cast<std::size_t>(end - ptr) < text.size())
             {
@@ -13860,7 +14177,7 @@ namespace Progmasoft::Catch3::Runner
                 {
                     char buf[256];
                     char *ptr = buf;
-                    char *const end = buf + sizeof(buf);
+                    char *const end = std::end(buf);
                     if (AppendText(ptr, end, R"({"t":"end","index":)")
                         && AppendInt(ptr, end, event.index)
                         && AppendText(ptr, end, R"(,"attempt":)")
@@ -18133,14 +18450,36 @@ namespace Progmasoft::Catch3::Runner
     bool
     IsSecretVariable(std::string_view name)
     {
-        std::string upper;
-        upper.reserve(name.size());
-        for (const char character : name)
-        {
-            upper.push_back(character >= 'a' && character <= 'z'
-                                ? static_cast<char>(character - 'a' + 'A')
-                                : character);
-        }
+        auto containsInsensitive
+            = [](std::string_view haystack, std::string_view needle) noexcept {
+                  if (needle.size() > haystack.size())
+                  {
+                      return false;
+                  }
+                  const std::size_t limit = haystack.size() - needle.size();
+                  for (std::size_t i = 0; i <= limit; ++i)
+                  {
+                      bool matched = true;
+                      for (std::size_t j = 0; j < needle.size(); ++j)
+                      {
+                          char ch = haystack[i + j];
+                          if (ch >= 'a' && ch <= 'z')
+                          {
+                              ch = static_cast<char>(ch - 'a' + 'A');
+                          }
+                          if (ch != needle[j])
+                          {
+                              matched = false;
+                              break;
+                          }
+                      }
+                      if (matched)
+                      {
+                          return true;
+                      }
+                  }
+                  return false;
+              };
         constexpr std::string_view kSecretWords[] = {
             "TOKEN",   "SECRET", "PASSWORD",    "PASSWD",     "CREDENTIAL",
             "API_KEY", "APIKEY", "PRIVATE_KEY", "ACCESS_KEY",
@@ -18148,7 +18487,7 @@ namespace Progmasoft::Catch3::Runner
         return std::any_of(std::begin(kSecretWords),
                            std::end(kSecretWords),
                            [&](std::string_view word) {
-                               return upper.find(word) != std::string::npos;
+                               return containsInsensitive(name, word);
                            });
     }
 
@@ -19379,37 +19718,44 @@ namespace Progmasoft::Catch3::Runner
 #            undef CATCH3_DISABLE_FORK_WORKERS
         return false;
 #        else
-        const int fd = open("/proc/self/status", O_RDONLY | O_CLOEXEC);
-        if (fd < 0)
+#            if !defined(CATCH_CONFIG_DISABLE_EXCEPTIONS)
+        try
+#            endif
+        {
+            std::ifstream status{ "/proc/self/status" };
+            if (!status)
+            {
+                return false;
+            }
+            std::string line;
+            while (std::getline(status, line))
+            {
+                if (line.size() >= 8 && line.compare(0, 8, "Threads:") == 0)
+                {
+                    std::size_t i = 8;
+                    while (i < line.size()
+                           && (line[i] == ' ' || line[i] == '\t'))
+                    {
+                        ++i;
+                    }
+                    unsigned threads = 0;
+                    while (i < line.size() && line[i] >= '0' && line[i] <= '9')
+                    {
+                        threads = threads * 10U
+                                  + static_cast<unsigned>(line[i] - '0');
+                        ++i;
+                    }
+                    return threads == 1U;
+                }
+            }
+            return false;
+        }
+#            if !defined(CATCH_CONFIG_DISABLE_EXCEPTIONS)
+        catch (...)
         {
             return false;
         }
-        char buf[2048];
-        const ssize_t n = read(fd, buf, sizeof(buf) - 1);
-        close(fd);
-        if (n <= 0 || static_cast<std::size_t>(n) >= sizeof(buf))
-        {
-            return false;
-        }
-        buf[static_cast<std::size_t>(n)] = '\0';
-        const std::string_view view{ buf, static_cast<std::size_t>(n) };
-        const auto pos = view.find("\nThreads:");
-        if (pos == std::string_view::npos)
-        {
-            return false;
-        }
-        std::size_t i = pos + 9;
-        while (i < view.size() && (view[i] == ' ' || view[i] == '\t'))
-        {
-            ++i;
-        }
-        unsigned threads = 0;
-        while (i < view.size() && view[i] >= '0' && view[i] <= '9')
-        {
-            threads = threads * 10U + static_cast<unsigned>(view[i] - '0');
-            ++i;
-        }
-        return threads == 1U;
+#            endif
 #        endif
 #    else
         return false;
@@ -23208,38 +23554,139 @@ namespace Progmasoft::Catch3
             {
                 ApplyBazel(options, notes);
             }
-            if (!options.seedGiven)
+            if (options.mode == Runner::Mode::kListTests
+                && options.listFormat == Runner::ListFormat::kNames
+                && options.testSpecs.empty()
+                && options.selection == Runner::Selection::kAll
+                && options.shard.count <= 1 && options.coverageMap.empty()
+                && !options.historyEnabled)
+            {
+                if (auto status = Runner::Catalog::ValidateRegistry(); !status)
+                {
+                    PrintError(status.GetError().Message());
+                    return Catch::UnspecifiedErrorExitCode;
+                }
+                const auto &handles = Catch::getRegistryHub()
+                                          .getTestCaseRegistry()
+                                          .getAllTests();
+                std::string out;
+                out.reserve(handles.size() * 32);
+                for (const auto &handle : handles)
+                {
+                    const auto &info = handle.getTestCaseInfo();
+                    if (info.isHidden() || (options.noThrow && info.throws()))
+                    {
+                        continue;
+                    }
+                    out.append(info.name);
+                    out.push_back('\n');
+                }
+                if (!out.empty())
+                {
+                    std::fwrite(out.data(), 1, out.size(), stdout);
+                }
+                return 0;
+            }
+            if (!options.seedGiven && options.mode != Runner::Mode::kListTests
+                && options.mode != Runner::Mode::kListTags)
             {
                 std::random_device device;
                 options.seed = device();
             }
 
-            auto catalog = Runner::Catalog::Load();
-            if (!catalog)
-            {
-                PrintError(catalog.GetError().Message());
-                return Catch::UnspecifiedErrorExitCode;
-            }
-            const Catch::Config config{ Runner::ToConfigData(options,
-                                                             programName) };
-            const auto &invalid = config.testSpec().getInvalidSpecs();
-            if (!invalid.empty())
-            {
-                for (const auto &spec : invalid)
+            const auto isPlainExactSpec = [](std::string_view spec) noexcept {
+                if (spec.empty() || spec.front() == ' ' || spec.front() == '\t'
+                    || spec.back() == ' ' || spec.back() == '\t')
                 {
-                    PrintError("invalid test spec: " + spec);
+                    return false;
                 }
-                return Catch::InvalidTestSpecExitCode;
-            }
+                return spec.find_first_of(R"(*,[]~\"#)")
+                       == std::string_view::npos;
+            };
+            std::optional<Runner::Catalog> loadedCatalog;
+            std::vector<std::size_t> matched;
+            std::vector<std::string> unmatched;
             std::optional<Canonique::Catch3::Runner::CoverageImpactMap>
                 coverageMap;
             if (!LoadCoverageMapIfRequested(options, coverageMap))
             {
                 return Catch::UnspecifiedErrorExitCode;
             }
-
-            std::vector<std::string> unmatched;
-            auto matched = catalog->Match(config, unmatched);
+            if (options.mode == Runner::Mode::kRun && options.inProcess
+                && options.testSpecs.size() == 1
+                && isPlainExactSpec(options.testSpecs.front())
+                && options.sections.empty() && options.paths.empty()
+                && !options.historyEnabled && !options.incremental
+                && options.selection == Runner::Selection::kAll
+                && options.shard.count <= 1 && options.coverageMap.empty()
+                && options.coverageDirectory.empty() && !options.replayFailures)
+            {
+                auto exact
+                    = Runner::Catalog::LoadExact(options.testSpecs.front(),
+                                                 !options.noThrow);
+                if (!exact)
+                {
+                    PrintError(exact.GetError().Message());
+                    return Catch::UnspecifiedErrorExitCode;
+                }
+                if (exact->has_value())
+                {
+                    loadedCatalog = std::move(**exact);
+                    matched.reserve(loadedCatalog->Tests().size());
+                    for (std::size_t i = 0; i < loadedCatalog->Tests().size();
+                         ++i)
+                    {
+                        matched.push_back(i);
+                    }
+                    if (matched.empty())
+                    {
+                        unmatched.push_back(options.testSpecs.front());
+                    }
+                }
+            }
+            if (!loadedCatalog)
+            {
+                auto fullCatalog = Runner::Catalog::Load();
+                if (!fullCatalog)
+                {
+                    PrintError(fullCatalog.GetError().Message());
+                    return Catch::UnspecifiedErrorExitCode;
+                }
+                loadedCatalog = std::move(*fullCatalog);
+                if (options.testSpecs.empty() && options.sections.empty()
+                    && options.paths.empty())
+                {
+                    matched.reserve(loadedCatalog->Tests().size());
+                    for (const auto &entry : loadedCatalog->Tests())
+                    {
+                        if (!entry.hidden
+                            && (!options.noThrow
+                                || !loadedCatalog->Handles()[entry.index]
+                                        .getTestCaseInfo()
+                                        .throws()))
+                        {
+                            matched.push_back(entry.index);
+                        }
+                    }
+                }
+                else
+                {
+                    const Catch::Config config{
+                        Runner::ToConfigData(options, programName)
+                    };
+                    const auto &invalid = config.testSpec().getInvalidSpecs();
+                    if (!invalid.empty())
+                    {
+                        for (const auto &spec : invalid)
+                        {
+                            PrintError("invalid test spec: " + spec);
+                        }
+                        return Catch::InvalidTestSpecExitCode;
+                    }
+                    matched = loadedCatalog->Match(config, unmatched);
+                }
+            }
+            const Runner::Catalog &catalog = *loadedCatalog;
             const std::filesystem::path historyFile
                 = HistoryFileOf(options, program, programName);
             std::optional<Runner::Changes> changes;
@@ -23247,7 +23694,7 @@ namespace Progmasoft::Catch3
                 || options.mode == Runner::Mode::kListTags)
             {
                 if (!ResolveListSelection(options,
-                                          *catalog,
+                                          catalog,
                                           historyFile,
                                           coverageMap ? &*coverageMap : nullptr,
                                           changes,
@@ -23256,7 +23703,7 @@ namespace Progmasoft::Catch3
                 {
                     return Catch::UnspecifiedErrorExitCode;
                 }
-                return List(options, *catalog, matched, programName);
+                return List(options, catalog, matched, programName);
             }
 
             Runner::History history;
@@ -23290,11 +23737,11 @@ namespace Progmasoft::Catch3
                 || options.selection == Runner::Selection::kSmart
                 || coverageMap.has_value())
             {
-                ReadChangesOnce(options, *catalog, changes, notes);
+                ReadChangesOnce(options, catalog, changes, notes);
             }
 
             Runner::PlanInputs inputs;
-            inputs.catalog = &*catalog;
+            inputs.catalog = &catalog;
             inputs.matched = matched;
             inputs.unmatchedSpecs = unmatched;
             inputs.history = options.historyEnabled ? &history : nullptr;
@@ -23439,7 +23886,7 @@ namespace Progmasoft::Catch3
 
             auto outcome = Runner::RunPlan(options,
                                            *plan,
-                                           *catalog,
+                                           catalog,
                                            program.string(),
                                            programName,
                                            events);
@@ -23483,7 +23930,7 @@ namespace Progmasoft::Catch3
                               });
             if (anyFailure)
             {
-                ReadChangesOnce(options, *catalog, changes, notes);
+                ReadChangesOnce(options, catalog, changes, notes);
             }
             Runner::AnalysisInputs analysis;
             analysis.history = options.historyEnabled ? &history : nullptr;
@@ -23550,6 +23997,7 @@ namespace Progmasoft::Catch3
 
 #if !defined(_WIN32)
 #    include <poll.h>
+#    include <unistd.h>
 #endif
 
 
@@ -23666,6 +24114,7 @@ namespace Progmasoft::Catch3::Runner
                     RunInWorkers();
                 }
                 ScheduleOutcome outcome;
+                outcome.tests.reserve(states_.size());
                 for (auto &state : states_)
                 {
                     if (!state.finished)
@@ -24599,8 +25048,16 @@ namespace Progmasoft::Catch3::Runner
                 }
                 if (!keepWorkerTemp && !worker.tempDir.empty())
                 {
+#if !defined(_WIN32)
+                    if (::rmdir(worker.tempDir.c_str()) != 0)
+                    {
+                        std::error_code error;
+                        std::filesystem::remove_all(worker.tempDir, error);
+                    }
+#else
                     std::error_code error;
                     std::filesystem::remove_all(worker.tempDir, error);
+#endif
                 }
             }
 
@@ -25360,8 +25817,16 @@ namespace Progmasoft::Catch3::Runner
                         }
                     }
                 }
+#if !defined(_WIN32)
+                if (::rmdir(local.tempDir.c_str()) != 0)
+                {
+                    std::error_code error;
+                    std::filesystem::remove_all(local.tempDir, error);
+                }
+#else
                 std::error_code error;
                 std::filesystem::remove_all(local.tempDir, error);
+#endif
                 for (const auto &job : queue_)
                 {
                     --states_[job.test].pendingJobs;
@@ -25473,12 +25938,37 @@ namespace Progmasoft::Catch3::Runner
         {
             return;
         }
+#if !defined(_WIN32)
+        bool created = (::mkdir(directory.c_str(), 0700) == 0);
+        if (!created && errno == ENOENT)
+        {
+            const auto slash = directory.rfind('/');
+            if (slash != std::string::npos && slash > 0)
+            {
+                const std::string parent = directory.substr(0, slash);
+                if (::mkdir(parent.c_str(), 0700) == 0 || errno == EEXIST)
+                {
+                    created = (::mkdir(directory.c_str(), 0700) == 0);
+                }
+            }
+        }
+        if (!created && errno != EEXIST)
+        {
+            std::error_code error;
+            std::filesystem::create_directories(directory, error);
+            if (error)
+            {
+                return;
+            }
+        }
+#else
         std::error_code error;
         std::filesystem::create_directories(directory, error);
         if (error)
         {
             return;
         }
+#endif
         active_ = true;
         for (std::size_t index = 0; index < kVariables.size(); ++index)
         {

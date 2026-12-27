@@ -11,6 +11,7 @@
 #include "TemporaryDirectory.hpp"
 
 #if !defined(_WIN32)
+#    include <cerrno>
 #    include <dirent.h>
 #    include <fcntl.h>
 #    include <sys/stat.h>
@@ -63,12 +64,37 @@ namespace Progmasoft::Catch3::Runner
         {
             return;
         }
+#if !defined(_WIN32)
+        bool created = (::mkdir(directory.c_str(), 0700) == 0);
+        if (!created && errno == ENOENT)
+        {
+            const auto slash = directory.rfind('/');
+            if (slash != std::string::npos && slash > 0)
+            {
+                const std::string parent = directory.substr(0, slash);
+                if (::mkdir(parent.c_str(), 0700) == 0 || errno == EEXIST)
+                {
+                    created = (::mkdir(directory.c_str(), 0700) == 0);
+                }
+            }
+        }
+        if (!created && errno != EEXIST)
+        {
+            std::error_code error;
+            std::filesystem::create_directories(directory, error);
+            if (error)
+            {
+                return;
+            }
+        }
+#else
         std::error_code error;
         std::filesystem::create_directories(directory, error);
         if (error)
         {
             return;
         }
+#endif
         active_ = true;
         for (std::size_t index = 0; index < kVariables.size(); ++index)
         {

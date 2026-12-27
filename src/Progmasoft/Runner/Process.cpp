@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <iterator>
 #include <limits>
 #include <mutex>
@@ -52,14 +53,36 @@ namespace Progmasoft::Catch3::Runner
     bool
     IsSecretVariable(std::string_view name)
     {
-        std::string upper;
-        upper.reserve(name.size());
-        for (const char character : name)
-        {
-            upper.push_back(character >= 'a' && character <= 'z'
-                                ? static_cast<char>(character - 'a' + 'A')
-                                : character);
-        }
+        auto containsInsensitive
+            = [](std::string_view haystack, std::string_view needle) noexcept {
+                  if (needle.size() > haystack.size())
+                  {
+                      return false;
+                  }
+                  const std::size_t limit = haystack.size() - needle.size();
+                  for (std::size_t i = 0; i <= limit; ++i)
+                  {
+                      bool matched = true;
+                      for (std::size_t j = 0; j < needle.size(); ++j)
+                      {
+                          char ch = haystack[i + j];
+                          if (ch >= 'a' && ch <= 'z')
+                          {
+                              ch = static_cast<char>(ch - 'a' + 'A');
+                          }
+                          if (ch != needle[j])
+                          {
+                              matched = false;
+                              break;
+                          }
+                      }
+                      if (matched)
+                      {
+                          return true;
+                      }
+                  }
+                  return false;
+              };
         constexpr std::string_view kSecretWords[] = {
             "TOKEN",   "SECRET", "PASSWORD",    "PASSWD",     "CREDENTIAL",
             "API_KEY", "APIKEY", "PRIVATE_KEY", "ACCESS_KEY",
@@ -67,7 +90,7 @@ namespace Progmasoft::Catch3::Runner
         return std::any_of(std::begin(kSecretWords),
                            std::end(kSecretWords),
                            [&](std::string_view word) {
-                               return upper.find(word) != std::string::npos;
+                               return containsInsensitive(name, word);
                            });
     }
 
@@ -1298,37 +1321,44 @@ namespace Progmasoft::Catch3::Runner
 #            undef CATCH3_DISABLE_FORK_WORKERS
         return false;
 #        else
-        const int fd = open("/proc/self/status", O_RDONLY | O_CLOEXEC);
-        if (fd < 0)
+#            if !defined(CATCH_CONFIG_DISABLE_EXCEPTIONS)
+        try
+#            endif
+        {
+            std::ifstream status{ "/proc/self/status" };
+            if (!status)
+            {
+                return false;
+            }
+            std::string line;
+            while (std::getline(status, line))
+            {
+                if (line.size() >= 8 && line.compare(0, 8, "Threads:") == 0)
+                {
+                    std::size_t i = 8;
+                    while (i < line.size()
+                           && (line[i] == ' ' || line[i] == '\t'))
+                    {
+                        ++i;
+                    }
+                    unsigned threads = 0;
+                    while (i < line.size() && line[i] >= '0' && line[i] <= '9')
+                    {
+                        threads = threads * 10U
+                                  + static_cast<unsigned>(line[i] - '0');
+                        ++i;
+                    }
+                    return threads == 1U;
+                }
+            }
+            return false;
+        }
+#            if !defined(CATCH_CONFIG_DISABLE_EXCEPTIONS)
+        catch (...)
         {
             return false;
         }
-        char buf[2048];
-        const ssize_t n = read(fd, buf, sizeof(buf) - 1);
-        close(fd);
-        if (n <= 0 || static_cast<std::size_t>(n) >= sizeof(buf))
-        {
-            return false;
-        }
-        buf[static_cast<std::size_t>(n)] = '\0';
-        const std::string_view view{ buf, static_cast<std::size_t>(n) };
-        const auto pos = view.find("\nThreads:");
-        if (pos == std::string_view::npos)
-        {
-            return false;
-        }
-        std::size_t i = pos + 9;
-        while (i < view.size() && (view[i] == ' ' || view[i] == '\t'))
-        {
-            ++i;
-        }
-        unsigned threads = 0;
-        while (i < view.size() && view[i] >= '0' && view[i] <= '9')
-        {
-            threads = threads * 10U + static_cast<unsigned>(view[i] - '0');
-            ++i;
-        }
-        return threads == 1U;
+#            endif
 #        endif
 #    else
         return false;

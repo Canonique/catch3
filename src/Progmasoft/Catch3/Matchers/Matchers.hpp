@@ -282,20 +282,50 @@ namespace Catch::Matchers
 // clang-format off
 #if !defined(CATCH_CONFIG_DISABLE)
 
-#    define INTERNAL_CATCH_THAT(macroName, disposition, value, matcher)                           \
-        do                                                                                        \
-        {                                                                                         \
-            Catch::AssertionHandler catchAssertionHandler(                                        \
-                macroName##_catch_sr, CATCH_INTERNAL_LINEINFO,                                    \
-                CATCH_INTERNAL_STRINGIFY(value) ", " CATCH_INTERNAL_STRINGIFY(matcher),           \
-                disposition);                                                                     \
-            INTERNAL_CATCH_TRY                                                                    \
-            {                                                                                     \
-                catchAssertionHandler.handleExpr(Catch::Matchers::Detail::Judge(value, matcher)); \
-            }                                                                                     \
-            INTERNAL_CATCH_CATCH(catchAssertionHandler)                                           \
-            catchAssertionHandler.complete();                                                     \
-        } while (false)
+#    if !defined(CATCH_CONFIG_THREAD_SAFE_ASSERTIONS) && !defined(CATCH_CONFIG_FAST_COMPILE) && !defined(CATCH_CONFIG_DISABLE_EXCEPTIONS)
+#        define INTERNAL_CATCH_THAT(macroName, disposition, value, matcher)                                     \
+            do                                                                                                  \
+            {                                                                                                   \
+                const bool catchAssertionFast = Catch::Detail::enterFastAssertion(                              \
+                    macroName##_catch_sr, CATCH_INTERNAL_LINEINFO,                                              \
+                    CATCH_INTERNAL_STRINGIFY(value) ", " CATCH_INTERNAL_STRINGIFY(matcher),                     \
+                    disposition);                                                                               \
+                std::uint8_t catchAssertionReaction = 0;                                                        \
+                try                                                                                             \
+                {                                                                                               \
+                    catchAssertionReaction = Catch::Detail::handleFastOrSlowExpr(                               \
+                        catchAssertionFast, macroName##_catch_sr, CATCH_INTERNAL_LINEINFO,                      \
+                        CATCH_INTERNAL_STRINGIFY(value) ", " CATCH_INTERNAL_STRINGIFY(matcher),                 \
+                        disposition, Catch::Matchers::Detail::Judge(value, matcher));                           \
+                }                                                                                               \
+                catch (...)                                                                                     \
+                {                                                                                               \
+                    catchAssertionReaction = Catch::Detail::finishSlowAssertionException(                       \
+                        macroName##_catch_sr, CATCH_INTERNAL_LINEINFO,                                          \
+                        CATCH_INTERNAL_STRINGIFY(value) ", " CATCH_INTERNAL_STRINGIFY(matcher),                 \
+                        disposition);                                                                           \
+                }                                                                                               \
+                if (CATCH_INTERNAL_UNLIKELY(catchAssertionReaction != 0))                                       \
+                {                                                                                               \
+                    Catch::Detail::applySlowReaction(catchAssertionReaction);                                   \
+                }                                                                                               \
+            } while (false)
+#    else
+#        define INTERNAL_CATCH_THAT(macroName, disposition, value, matcher)                           \
+            do                                                                                        \
+            {                                                                                         \
+                Catch::AssertionHandler catchAssertionHandler(                                        \
+                    macroName##_catch_sr, CATCH_INTERNAL_LINEINFO,                                    \
+                    CATCH_INTERNAL_STRINGIFY(value) ", " CATCH_INTERNAL_STRINGIFY(matcher),           \
+                    disposition);                                                                     \
+                INTERNAL_CATCH_TRY                                                                    \
+                {                                                                                     \
+                    catchAssertionHandler.handleExpr(Catch::Matchers::Detail::Judge(value, matcher)); \
+                }                                                                                     \
+                INTERNAL_CATCH_CATCH(catchAssertionHandler)                                           \
+                catchAssertionHandler.complete();                                                     \
+            } while (false)
+#    endif
 
 #    define INTERNAL_CATCH_THROWS_MATCHES(macroName, disposition, expression, type, matcher)           \
         do                                                                                             \

@@ -115,6 +115,7 @@ namespace Catch {
 
         void engageFatalConditionHandler() { m_fatalConditionhandler.engage(); }
         void disengageFatalConditionHandler() noexcept { m_fatalConditionhandler.disengage(); }
+        void setSkipRootSectionEvents( bool skip ) noexcept { m_skipRootSectionEvents = skip; }
 
     private:
         void assertionPassedFastPath( SourceLineInfo lineInfo );
@@ -168,6 +169,7 @@ namespace Catch {
         bool m_includeSuccessfulResults;
         // Caches m_config->shouldDebugBreak() to avoid vptr calls/allow inlining
         bool m_shouldDebugBreak;
+        bool m_skipRootSectionEvents = false;
 #if !defined( CATCH_CONFIG_THREAD_SAFE_ASSERTIONS )
         bool m_prevFastAssertionEnabled = false;
 #endif

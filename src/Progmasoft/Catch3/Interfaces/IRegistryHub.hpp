@@ -26,6 +26,8 @@ namespace Catch {
 
     class StartupExceptionRegistry;
     class EventListenerFactory;
+    struct NameAndTags;
+    class StringRef;
 
 
     class IRegistryHub {
@@ -46,6 +48,10 @@ namespace Catch {
         virtual ~IMutableRegistryHub(); // = default
         virtual void registerListener( std::unique_ptr<EventListenerFactory> factory ) = 0;
         virtual void registerTest(std::unique_ptr<TestCaseInfo>&& testInfo, std::unique_ptr<ITestInvoker>&& invoker) = 0;
+        virtual void registerFunctionTest( void ( *testAsFunction )(),
+                                           SourceLineInfo const& lineInfo,
+                                           StringRef className,
+                                           NameAndTags const& nameAndTags ) = 0;
         virtual void registerTranslator( std::unique_ptr<IExceptionTranslator>&& translator ) = 0;
         virtual void registerTagAlias( std::string const& alias, std::string const& tag, SourceLineInfo const& lineInfo ) = 0;
         virtual void registerStartupException() noexcept = 0;

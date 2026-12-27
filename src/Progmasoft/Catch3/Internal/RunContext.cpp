@@ -806,8 +806,11 @@ namespace Catch {
 
     void RunContext::runCurrentTest() {
         auto const& testCaseInfo = m_activeTestCase->getTestCaseInfo();
-        SectionInfo testCaseSection(testCaseInfo.lineInfo, testCaseInfo.name);
-        m_reporter->sectionStarting(testCaseSection);
+        std::optional<SectionInfo> testCaseSection;
+        if ( !m_skipRootSectionEvents ) {
+            testCaseSection.emplace( testCaseInfo.lineInfo, testCaseInfo.name );
+            m_reporter->sectionStarting( *testCaseSection );
+        }
         updateTotalsFromAtomics();
         Counts prevAssertions = m_totals.assertions;
         double duration = 0;
@@ -818,10 +821,14 @@ namespace Catch {
         CATCH_TRY {
             {
                 auto _ = scopedActivate( *m_outputRedirect );
-                timer.start();
+                if ( !m_skipRootSectionEvents ) {
+                    timer.start();
+                }
                 invokeActiveTestCase();
             }
-            duration = timer.getElapsedSeconds();
+            if ( !m_skipRootSectionEvents ) {
+                duration = timer.getElapsedSeconds();
+            }
         } CATCH_CATCH_ANON (TestFailureException&) {
             // This just means the test was aborted due to failure
         } CATCH_CATCH_ANON (TestSkipException&) {
@@ -847,8 +854,10 @@ namespace Catch {
         assert( msgHolder.getMessages().empty() &&
                 "There should be no leftover messages after the test ends" );
 
-        SectionStats testCaseSectionStats(std::move( testCaseSection ), assertions, duration, missingAssertions);
-        m_reporter->sectionEnded(testCaseSectionStats);
+        if ( !m_skipRootSectionEvents ) {
+            SectionStats testCaseSectionStats(std::move( *testCaseSection ), assertions, duration, missingAssertions);
+            m_reporter->sectionEnded(testCaseSectionStats);
+        }
     }
 
     void RunContext::invokeActiveTestCase() {

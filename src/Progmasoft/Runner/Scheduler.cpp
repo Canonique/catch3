@@ -18,6 +18,7 @@
 #    include <cerrno>
 #    include <csignal>
 #    include <poll.h>
+#    include <unistd.h>
 #endif
 
 #include "Execution.hpp"
@@ -142,6 +143,7 @@ namespace Progmasoft::Catch3::Runner
                     RunInWorkers();
                 }
                 ScheduleOutcome outcome;
+                outcome.tests.reserve(states_.size());
                 for (auto &state : states_)
                 {
                     if (!state.finished)
@@ -1075,8 +1077,16 @@ namespace Progmasoft::Catch3::Runner
                 }
                 if (!keepWorkerTemp && !worker.tempDir.empty())
                 {
+#if !defined(_WIN32)
+                    if (::rmdir(worker.tempDir.c_str()) != 0)
+                    {
+                        std::error_code error;
+                        std::filesystem::remove_all(worker.tempDir, error);
+                    }
+#else
                     std::error_code error;
                     std::filesystem::remove_all(worker.tempDir, error);
+#endif
                 }
             }
 
@@ -1836,8 +1846,16 @@ namespace Progmasoft::Catch3::Runner
                         }
                     }
                 }
+#if !defined(_WIN32)
+                if (::rmdir(local.tempDir.c_str()) != 0)
+                {
+                    std::error_code error;
+                    std::filesystem::remove_all(local.tempDir, error);
+                }
+#else
                 std::error_code error;
                 std::filesystem::remove_all(local.tempDir, error);
+#endif
                 for (const auto &job : queue_)
                 {
                     --states_[job.test].pendingJobs;

@@ -21,6 +21,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <iterator>
 #include <mutex>
 #include <optional>
 #include <sstream>
@@ -213,11 +214,13 @@ namespace Progmasoft::Catch3::Runner
                              EventSink sink,
                              TestEndSink endSink,
                              bool includeSuccessful,
-                             bool trackAssertionStarts)
+                             bool trackAssertionStarts,
+                             bool skipRootSection)
                 : IEventListener{ config }
                 , sink_{ std::move(sink) }
                 , endSink_{ std::move(endSink) }
                 , includeSuccessful_{ includeSuccessful }
+                , skipRootSection_{ skipRootSection }
             {
                 // Captured output belongs to the test that printed it.
                 m_preferences.shouldRedirectStdOut = true;
@@ -241,7 +244,7 @@ namespace Progmasoft::Catch3::Runner
                 keepTempOnFailure_ = keepTempOnFailure;
                 recordSections_ = recordSections;
                 tempDirNeedsReset_ = false;
-                depth_ = 0;
+                depth_ = skipRootSection_ ? 1 : 0;
                 sections_.clear();
                 sectionStarts_.clear();
                 openSectionLines_.clear();
@@ -279,7 +282,7 @@ namespace Progmasoft::Catch3::Runner
             {
                 // Every run through the test case enters the sections
                 // again; depth starts over.
-                depth_ = 0;
+                depth_ = skipRootSection_ ? 1 : 0;
                 sections_.clear();
                 sectionStarts_.clear();
                 openSectionLines_.clear();
@@ -704,6 +707,7 @@ namespace Progmasoft::Catch3::Runner
             EventSink sink_;
             TestEndSink endSink_;
             bool includeSuccessful_;
+            bool skipRootSection_ = false;
             std::size_t index_ = 0;
             std::size_t attempt_ = 0;
             std::string tempDir_;
@@ -813,12 +817,8 @@ namespace Progmasoft::Catch3::Runner
                                           catalog) }
     {
         Catch::getCurrentMutableContext().setConfig(&state_->config);
-        auto multi = std::make_unique<Catch::MultiReporter>(&state_->config);
-        for (const auto &factory :
-             Catch::getRegistryHub().getReporterRegistry().getListeners())
-        {
-            multi->addListener(factory->create(&state_->config));
-        }
+        const auto &listeners
+            = Catch::getRegistryHub().getReporterRegistry().getListeners();
 #if !defined(_WIN32) && !defined(CATCH_CONFIG_THREAD_SAFE_ASSERTIONS)
         // On POSIX, hang diagnostics are delivered on demand via SIGUSR1 so
         // both in-process runs and workers use the zero-overhead inline
@@ -827,16 +827,38 @@ namespace Progmasoft::Catch3::Runner
 #else
         const bool trackAssertionStarts = !options.inProcess;
 #endif
+        const bool skipRootSection
+            = listeners.empty() && !options.warnNoAssertions;
         auto listener
             = std::make_unique<ProtocolListener>(&state_->config,
                                                  std::move(sink),
                                                  std::move(endSink),
                                                  options.includeSuccessful,
-                                                 trackAssertionStarts);
+                                                 trackAssertionStarts,
+                                                 skipRootSection);
         state_->listener = listener.get();
-        multi->addReporter(std::move(listener));
+        Catch::IEventListenerPtr reporter;
+        if (listeners.empty())
+        {
+            reporter = std::move(listener);
+        }
+        else
+        {
+            auto multi
+                = std::make_unique<Catch::MultiReporter>(&state_->config);
+            for (const auto &factory : listeners)
+            {
+                multi->addListener(factory->create(&state_->config));
+            }
+            multi->addReporter(std::move(listener));
+            reporter = std::move(multi);
+        }
         Catch::seedRng(state_->config);
-        state_->context.emplace(&state_->config, std::move(multi));
+        state_->context.emplace(&state_->config, std::move(reporter));
+        if (skipRootSection)
+        {
+            state_->context->setSkipRootSectionEvents(true);
+        }
         state_->context->engageFatalConditionHandler();
         static const bool registered
             = std::atexit(&WriteCapturedOutputAtExit) == 0;
@@ -1033,7 +1055,7 @@ namespace Progmasoft::Catch3::Runner
         }
 
         bool
-        AppendText(char *&ptr, char *end, std::string_view text) noexcept
+        AppendText(char *&ptr, const char *end, std::string_view text) noexcept
         {
             if (static_cast<std::size_t>(end - ptr) < text.size())
             {
@@ -1089,7 +1111,7 @@ namespace Progmasoft::Catch3::Runner
                 {
                     char buf[256];
                     char *ptr = buf;
-                    char *const end = buf + sizeof(buf);
+                    char *const end = std::end(buf);
                     if (AppendText(ptr, end, R"({"t":"end","index":)")
                         && AppendInt(ptr, end, event.index)
                         && AppendText(ptr, end, R"(,"attempt":)")

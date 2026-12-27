@@ -14,6 +14,16 @@
 #include <cstdint>
 #include <string>
 
+#if defined( __GNUC__ ) || defined( __clang__ )
+#    define CATCH_INTERNAL_LIKELY( expr ) __builtin_expect( !!( expr ), 1 )
+#    define CATCH_INTERNAL_UNLIKELY( expr ) __builtin_expect( !!( expr ), 0 )
+#    define CATCH_INTERNAL_COLD __attribute__( ( cold ) )
+#else
+#    define CATCH_INTERNAL_LIKELY( expr ) ( expr )
+#    define CATCH_INTERNAL_UNLIKELY( expr ) ( expr )
+#    define CATCH_INTERNAL_COLD
+#endif
+
 namespace Catch {
 
     class RunContext;
@@ -30,6 +40,91 @@ namespace Catch {
 
 #if !defined( CATCH_CONFIG_THREAD_SAFE_ASSERTIONS )
         extern FastAssertionState g_fastAssertionState;
+
+        CATCH_INTERNAL_COLD void notifySlowAssertionStart(
+            StringRef macroName,
+            SourceLineInfo const& lineInfo,
+            StringRef capturedExpression,
+            ResultDisposition::Flags resultDisposition );
+
+        CATCH_INTERNAL_COLD std::uint8_t finishSlowAssertion(
+            StringRef macroName,
+            SourceLineInfo const& lineInfo,
+            StringRef capturedExpression,
+            ResultDisposition::Flags resultDisposition,
+            ITransientExpression const& expr );
+
+        template <typename T>
+        CATCH_INTERNAL_COLD std::uint8_t finishSlowAssertion(
+            StringRef macroName,
+            SourceLineInfo const& lineInfo,
+            StringRef capturedExpression,
+            ResultDisposition::Flags resultDisposition,
+            ExprLhs<T> const& expr ) {
+            return finishSlowAssertion( macroName,
+                                        lineInfo,
+                                        capturedExpression,
+                                        resultDisposition,
+                                        expr.makeUnaryExpr() );
+        }
+
+        CATCH_INTERNAL_COLD std::uint8_t finishSlowAssertionException(
+            StringRef macroName,
+            SourceLineInfo const& lineInfo,
+            StringRef capturedExpression,
+            ResultDisposition::Flags resultDisposition ) noexcept;
+
+        CATCH_INTERNAL_COLD void applySlowReaction( std::uint8_t reaction );
+
+        inline bool enterFastAssertion(
+            StringRef macroName,
+            SourceLineInfo const& lineInfo,
+            StringRef capturedExpression,
+            ResultDisposition::Flags resultDisposition ) {
+            if ( CATCH_INTERNAL_LIKELY( g_fastAssertionState.enabled ) ) {
+                g_fastAssertionState.lastKnownLineInfo = lineInfo;
+                return true;
+            }
+            notifySlowAssertionStart(
+                macroName, lineInfo, capturedExpression, resultDisposition );
+            return false;
+        }
+
+        inline bool fastExprPassed(
+            ITransientExpression const& expr,
+            ResultDisposition::Flags resultDisposition ) noexcept {
+            return expr.getResult() != isFalseTest( resultDisposition );
+        }
+
+        template <typename T>
+        constexpr bool fastExprPassed(
+            ExprLhs<T> const& expr,
+            ResultDisposition::Flags resultDisposition ) {
+            return expr.getFastResult() != isFalseTest( resultDisposition );
+        }
+
+        inline void recordFastAssertionPass() noexcept {
+            g_fastAssertionState.lastPassed = true;
+            g_fastAssertionState.clearMessageScopes = true;
+            ++g_fastAssertionState.passedCount;
+        }
+
+        template <typename ExprT>
+        inline std::uint8_t handleFastOrSlowExpr(
+            bool fast,
+            StringRef macroName,
+            SourceLineInfo const& lineInfo,
+            StringRef capturedExpression,
+            ResultDisposition::Flags resultDisposition,
+            ExprT const& expr ) {
+            if ( CATCH_INTERNAL_LIKELY(
+                     fast && fastExprPassed( expr, resultDisposition ) ) ) {
+                recordFastAssertionPass();
+                return 0;
+            }
+            return finishSlowAssertion(
+                macroName, lineInfo, capturedExpression, resultDisposition, expr );
+        }
 #endif
     } // namespace Detail
 
@@ -45,34 +140,17 @@ namespace Catch {
         bool m_completed = false;
         // Since all uses are hidden in the .cpp file, we can directly use
         // the final type and avoid going through virtual dispatch, without
-        // massive compilation time overhead. Null while deferred on the
-        // inline fast path.
-        RunContext* m_resultCapture = nullptr;
+        // massive compilation time overhead.
+        RunContext& m_resultCapture;
 
-        void startSlow();
-        void handleExprSlow( ITransientExpression const& expr );
-        void completeSlow();
         void finishIncomplete();
-        RunContext& ensureResultCapture();
 
     public:
         AssertionHandler
             (   StringRef macroName,
                 SourceLineInfo const& lineInfo,
                 StringRef capturedExpression,
-                ResultDisposition::Flags resultDisposition )
-        :   m_assertionInfo{ macroName, lineInfo, capturedExpression, resultDisposition }
-        {
-#if !defined( CATCH_CONFIG_THREAD_SAFE_ASSERTIONS )
-            if ( Detail::g_fastAssertionState.enabled ) {
-                Detail::g_fastAssertionState.lastKnownLineInfo = lineInfo;
-            } else {
-                startSlow();
-            }
-#else
-            startSlow();
-#endif
-        }
+                ResultDisposition::Flags resultDisposition );
         ~AssertionHandler() {
             // We want the common fast path inlinable, and the virtual
             // dispatch in a function in single TU.
@@ -84,19 +162,7 @@ namespace Catch {
         constexpr void handleExpr( ExprLhs<T> const& expr ) {
             handleExpr( expr.makeUnaryExpr() );
         }
-        void handleExpr( ITransientExpression const& expr ) {
-#if !defined( CATCH_CONFIG_THREAD_SAFE_ASSERTIONS )
-            if ( Detail::g_fastAssertionState.enabled &&
-                 expr.getResult() != isFalseTest( m_assertionInfo.resultDisposition ) ) {
-                Detail::g_fastAssertionState.lastPassed = true;
-                Detail::g_fastAssertionState.clearMessageScopes = true;
-                ++Detail::g_fastAssertionState.passedCount;
-                m_completed = true;
-                return;
-            }
-#endif
-            handleExprSlow( expr );
-        }
+        void handleExpr( ITransientExpression const& expr );
 
         void handleMessage(ResultWas::OfType resultType, std::string&& message);
 
@@ -119,10 +185,7 @@ namespace Catch {
         // function, but right now it would worsen the behaviour of
         // preexisting custom reporters that throw from event handlers.
 
-        void complete() {
-            if ( m_completed ) { return; }
-            completeSlow();
-        }
+        void complete();
 
         // query
         auto allowThrows() const -> bool;

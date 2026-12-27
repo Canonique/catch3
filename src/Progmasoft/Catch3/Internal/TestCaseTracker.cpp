@@ -84,11 +84,15 @@ namespace TestCaseTracking {
     }
 
     ITracker& TrackerContext::startRun() {
-        using namespace std::string_literals;
-        m_rootTracker = std::make_unique<SectionTracker>(
-            NameAndLocation( "{root}"s, CATCH_INTERNAL_LINEINFO ),
-            *this,
-            nullptr );
+        if ( !m_rootTracker ) {
+            using namespace std::string_literals;
+            m_rootTracker = std::make_unique<SectionTracker>(
+                NameAndLocation( "{root}"s, CATCH_INTERNAL_LINEINFO ),
+                *this,
+                nullptr );
+        } else {
+            m_rootTracker->resetRootForReuse();
+        }
         m_currentTracker = nullptr;
         m_runState = Executing;
         return *m_rootTracker;
@@ -223,12 +227,27 @@ namespace TestCaseTracking {
 
     bool SectionTracker::isSectionTracker() const { return true; }
 
+    void SectionTracker::resetTestCase( NameAndLocationRef const& nameAndLoc,
+                                        std::vector<PathFilter> const* filters,
+                                        bool newStyleFilters ) {
+        resetForReuse( nameAndLoc );
+        setFilters( filters, newStyleFilters );
+        m_trimmed_name = trim( StringRef( ITracker::nameAndLocation().name ) );
+    }
+
     SectionTracker& SectionTracker::acquire( TrackerContext& ctx, NameAndLocationRef const& nameAndLocation ) {
         SectionTracker* tracker;
 
         ITracker& currentTracker = ctx.currentTracker();
-        if ( ITracker* childTracker =
-                 currentTracker.findChild( nameAndLocation ) ) {
+        if ( currentTracker.parent() == nullptr &&
+             currentTracker.reusableSingleChild() != nullptr ) {
+            tracker = static_cast<SectionTracker*>(
+                currentTracker.reusableSingleChild() );
+            tracker->resetTestCase( nameAndLocation,
+                                    currentTracker.filters(),
+                                    currentTracker.newStyleFilters() );
+        } else if ( ITracker* childTracker =
+                        currentTracker.findChild( nameAndLocation ) ) {
             assert( childTracker );
             assert( childTracker->isSectionTracker() );
             tracker = static_cast<SectionTracker*>( childTracker );

@@ -9,6 +9,9 @@
 
 #include <Progmasoft/Catch3/Interfaces/ITestCaseRegistry.hpp>
 #include <Progmasoft/Catch3/Interfaces/IConfig.hpp>
+#include <Progmasoft/Catch3/Interfaces/ITestInvoker.hpp>
+#include <Progmasoft/Catch3/TestCaseInfo.hpp>
+#include <deque>
 #include <memory>
 
 #include <vector>
@@ -19,6 +22,7 @@ namespace Catch {
     class ITestInvoker;
     class TestCaseHandle;
     class TestSpec;
+    struct NameAndTags;
 
     std::vector<TestCaseHandle> sortTests( IConfig const& config, std::vector<TestCaseHandle> const& unsortedTestCases );
 
@@ -30,6 +34,10 @@ namespace Catch {
     class TestRegistry final : public ITestCaseRegistry {
     public:
         void registerTest( std::unique_ptr<TestCaseInfo> testInfo, std::unique_ptr<ITestInvoker> testInvoker );
+        void registerFunctionTest( void ( *testAsFunction )(),
+                                   SourceLineInfo const& lineInfo,
+                                   StringRef className,
+                                   NameAndTags const& nameAndTags );
         void enableFilenameTags() override;
 
         std::vector<TestCaseHandle> const& getAllTests() const override;
@@ -39,6 +47,15 @@ namespace Catch {
         ~TestRegistry() override; // = default
 
     private:
+        class FunctionInvoker final : public ITestInvoker {
+            void ( *m_fn )();
+
+        public:
+            explicit constexpr FunctionInvoker( void ( *fn )() ) noexcept:
+                m_fn( fn ) {}
+            void invoke() const override { m_fn(); }
+        };
+
         // Owns the test infos for handles
         // Used in the .cpp file; Cppcheck reading this header alone cannot see it.
         // cppcheck-suppress [unusedStructMember, unmatchedSuppression]
@@ -46,6 +63,11 @@ namespace Catch {
         // Owns the test invokers for handles
         // cppcheck-suppress [unusedStructMember, unmatchedSuppression]
         std::vector<std::unique_ptr<ITestInvoker>> m_invokers;
+        // Contiguous slab storage for function-pointer TEST_CASE registrations.
+        // cppcheck-suppress [unusedStructMember, unmatchedSuppression]
+        std::deque<TestCaseInfo> m_owned_infos;
+        // cppcheck-suppress [unusedStructMember, unmatchedSuppression]
+        std::deque<FunctionInvoker> m_owned_fn_invokers;
 
         std::vector<TestCaseHandle> m_handles;
         mutable TestRunOrder m_currentSortOrder = TestRunOrder::Declared;
