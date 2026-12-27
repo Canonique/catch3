@@ -62,15 +62,16 @@ namespace Catch {
     do { /* NOLINT(bugprone-infinite-loop) */ \
         /* The expression should not be evaluated, but warnings should hopefully be checked */ \
         CATCH_INTERNAL_IGNORE_BUT_WARN(__VA_ARGS__); \
-        const bool catchAssertionFast = Catch::Detail::enterFastAssertion( macroName##_catch_sr, CATCH_INTERNAL_LINEINFO, CATCH_INTERNAL_STRINGIFY(__VA_ARGS__), resultDisposition ); \
+        static constexpr Catch::AssertionInfo catchAssertionInfo{ macroName##_catch_sr, CATCH_INTERNAL_LINEINFO, CATCH_INTERNAL_STRINGIFY(__VA_ARGS__), resultDisposition }; \
+        const bool catchAssertionFast = Catch::Detail::enterFastAssertion( catchAssertionInfo ); \
         std::uint8_t catchAssertionReaction = 0; \
         try { \
             CATCH_INTERNAL_START_WARNINGS_SUPPRESSION \
             CATCH_INTERNAL_SUPPRESS_PARENTHESES_WARNINGS \
-            catchAssertionReaction = Catch::Detail::handleFastOrSlowExpr( catchAssertionFast, macroName##_catch_sr, CATCH_INTERNAL_LINEINFO, CATCH_INTERNAL_STRINGIFY(__VA_ARGS__), resultDisposition, Catch::Decomposer() <= __VA_ARGS__ ); /* NOLINT(bugprone-chained-comparison) */ \
+            catchAssertionReaction = Catch::Detail::handleFastOrSlowExpr( catchAssertionFast, catchAssertionInfo, Catch::Decomposer() <= __VA_ARGS__ ); /* NOLINT(bugprone-chained-comparison) */ \
             CATCH_INTERNAL_STOP_WARNINGS_SUPPRESSION \
         } catch( ... ) { \
-            catchAssertionReaction = Catch::Detail::finishSlowAssertionException( macroName##_catch_sr, CATCH_INTERNAL_LINEINFO, CATCH_INTERNAL_STRINGIFY(__VA_ARGS__), resultDisposition ); \
+            catchAssertionReaction = Catch::Detail::finishSlowAssertionException( catchAssertionInfo ); \
         } \
         if ( CATCH_INTERNAL_UNLIKELY( catchAssertionReaction != 0 ) ) { \
             Catch::Detail::applySlowReaction( catchAssertionReaction ); \

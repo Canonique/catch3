@@ -286,24 +286,22 @@ namespace Catch::Matchers
 #        define INTERNAL_CATCH_THAT(macroName, disposition, value, matcher)                                     \
             do                                                                                                  \
             {                                                                                                   \
-                const bool catchAssertionFast = Catch::Detail::enterFastAssertion(                              \
+                static constexpr Catch::AssertionInfo catchAssertionInfo{                                       \
                     macroName##_catch_sr, CATCH_INTERNAL_LINEINFO,                                              \
                     CATCH_INTERNAL_STRINGIFY(value) ", " CATCH_INTERNAL_STRINGIFY(matcher),                     \
-                    disposition);                                                                               \
+                    disposition                                                                                 \
+                };                                                                                              \
+                const bool catchAssertionFast = Catch::Detail::enterFastAssertion(catchAssertionInfo);          \
                 std::uint8_t catchAssertionReaction = 0;                                                        \
                 try                                                                                             \
                 {                                                                                               \
                     catchAssertionReaction = Catch::Detail::handleFastOrSlowExpr(                               \
-                        catchAssertionFast, macroName##_catch_sr, CATCH_INTERNAL_LINEINFO,                      \
-                        CATCH_INTERNAL_STRINGIFY(value) ", " CATCH_INTERNAL_STRINGIFY(matcher),                 \
-                        disposition, Catch::Matchers::Detail::Judge(value, matcher));                           \
+                        catchAssertionFast, catchAssertionInfo,                                                 \
+                        Catch::Matchers::Detail::Judge(value, matcher));                                        \
                 }                                                                                               \
                 catch (...)                                                                                     \
                 {                                                                                               \
-                    catchAssertionReaction = Catch::Detail::finishSlowAssertionException(                       \
-                        macroName##_catch_sr, CATCH_INTERNAL_LINEINFO,                                          \
-                        CATCH_INTERNAL_STRINGIFY(value) ", " CATCH_INTERNAL_STRINGIFY(matcher),                 \
-                        disposition);                                                                           \
+                    catchAssertionReaction = Catch::Detail::finishSlowAssertionException(catchAssertionInfo);   \
                 }                                                                                               \
                 if (CATCH_INTERNAL_UNLIKELY(catchAssertionReaction != 0))                                       \
                 {                                                                                               \

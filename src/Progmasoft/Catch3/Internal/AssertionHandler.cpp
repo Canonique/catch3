@@ -51,25 +51,14 @@ namespace Catch {
 
 #if !defined( CATCH_CONFIG_THREAD_SAFE_ASSERTIONS )
     namespace Detail {
-        void notifySlowAssertionStart(
-            StringRef macroName,
-            SourceLineInfo const& lineInfo,
-            StringRef capturedExpression,
-            ResultDisposition::Flags resultDisposition ) {
-            AssertionInfo const info{
-                macroName, lineInfo, capturedExpression, resultDisposition };
+        void notifySlowAssertionStart( AssertionInfo const& info ) {
             static_cast<RunContext&>( getResultCapture() )
                 .notifyAssertionStarted( info );
         }
 
         std::uint8_t finishSlowAssertion(
-            StringRef macroName,
-            SourceLineInfo const& lineInfo,
-            StringRef capturedExpression,
-            ResultDisposition::Flags resultDisposition,
+            AssertionInfo const& info,
             ITransientExpression const& expr ) {
-            AssertionInfo const info{
-                macroName, lineInfo, capturedExpression, resultDisposition };
             AssertionReaction reaction;
             static_cast<RunContext&>( getResultCapture() )
                 .handleExpr( info, expr, reaction );
@@ -77,12 +66,7 @@ namespace Catch {
         }
 
         std::uint8_t finishSlowAssertionException(
-            StringRef macroName,
-            SourceLineInfo const& lineInfo,
-            StringRef capturedExpression,
-            ResultDisposition::Flags resultDisposition ) noexcept {
-            AssertionInfo const info{
-                macroName, lineInfo, capturedExpression, resultDisposition };
+            AssertionInfo const& info ) noexcept {
             AssertionReaction reaction;
             static_cast<RunContext&>( getResultCapture() )
                 .handleUnexpectedInflightException(

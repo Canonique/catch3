@@ -53,7 +53,7 @@ namespace Catch {
         public:
             explicit constexpr FunctionInvoker( void ( *fn )() ) noexcept:
                 m_fn( fn ) {}
-            void invoke() const override { m_fn(); }
+            void invoke() const override;
         };
 
         // Owns the test infos for handles

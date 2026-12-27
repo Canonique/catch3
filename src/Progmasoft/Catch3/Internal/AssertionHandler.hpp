@@ -42,51 +42,30 @@ namespace Catch {
         extern FastAssertionState g_fastAssertionState;
 
         CATCH_INTERNAL_COLD void notifySlowAssertionStart(
-            StringRef macroName,
-            SourceLineInfo const& lineInfo,
-            StringRef capturedExpression,
-            ResultDisposition::Flags resultDisposition );
+            AssertionInfo const& info );
 
         CATCH_INTERNAL_COLD std::uint8_t finishSlowAssertion(
-            StringRef macroName,
-            SourceLineInfo const& lineInfo,
-            StringRef capturedExpression,
-            ResultDisposition::Flags resultDisposition,
+            AssertionInfo const& info,
             ITransientExpression const& expr );
 
         template <typename T>
         CATCH_INTERNAL_COLD std::uint8_t finishSlowAssertion(
-            StringRef macroName,
-            SourceLineInfo const& lineInfo,
-            StringRef capturedExpression,
-            ResultDisposition::Flags resultDisposition,
+            AssertionInfo const& info,
             ExprLhs<T> const& expr ) {
-            return finishSlowAssertion( macroName,
-                                        lineInfo,
-                                        capturedExpression,
-                                        resultDisposition,
-                                        expr.makeUnaryExpr() );
+            return finishSlowAssertion( info, expr.makeUnaryExpr() );
         }
 
         CATCH_INTERNAL_COLD std::uint8_t finishSlowAssertionException(
-            StringRef macroName,
-            SourceLineInfo const& lineInfo,
-            StringRef capturedExpression,
-            ResultDisposition::Flags resultDisposition ) noexcept;
+            AssertionInfo const& info ) noexcept;
 
         CATCH_INTERNAL_COLD void applySlowReaction( std::uint8_t reaction );
 
-        inline bool enterFastAssertion(
-            StringRef macroName,
-            SourceLineInfo const& lineInfo,
-            StringRef capturedExpression,
-            ResultDisposition::Flags resultDisposition ) {
+        inline bool enterFastAssertion( AssertionInfo const& info ) {
             if ( CATCH_INTERNAL_LIKELY( g_fastAssertionState.enabled ) ) {
-                g_fastAssertionState.lastKnownLineInfo = lineInfo;
+                g_fastAssertionState.lastKnownLineInfo = info.lineInfo;
                 return true;
             }
-            notifySlowAssertionStart(
-                macroName, lineInfo, capturedExpression, resultDisposition );
+            notifySlowAssertionStart( info );
             return false;
         }
 
@@ -109,21 +88,29 @@ namespace Catch {
             ++g_fastAssertionState.passedCount;
         }
 
-        template <typename ExprT>
         inline std::uint8_t handleFastOrSlowExpr(
             bool fast,
-            StringRef macroName,
-            SourceLineInfo const& lineInfo,
-            StringRef capturedExpression,
-            ResultDisposition::Flags resultDisposition,
-            ExprT const& expr ) {
+            AssertionInfo const& info,
+            ITransientExpression const& expr ) {
             if ( CATCH_INTERNAL_LIKELY(
-                     fast && fastExprPassed( expr, resultDisposition ) ) ) {
+                     fast && fastExprPassed( expr, info.resultDisposition ) ) ) {
                 recordFastAssertionPass();
                 return 0;
             }
-            return finishSlowAssertion(
-                macroName, lineInfo, capturedExpression, resultDisposition, expr );
+            return finishSlowAssertion( info, expr );
+        }
+
+        template <typename T>
+        inline std::uint8_t handleFastOrSlowExpr(
+            bool fast,
+            AssertionInfo const& info,
+            ExprLhs<T> const& expr ) {
+            if ( CATCH_INTERNAL_LIKELY(
+                     fast && fastExprPassed( expr, info.resultDisposition ) ) ) {
+                recordFastAssertionPass();
+                return 0;
+            }
+            return finishSlowAssertion( info, expr );
         }
 #endif
     } // namespace Detail

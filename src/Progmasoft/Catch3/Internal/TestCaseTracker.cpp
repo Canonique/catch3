@@ -244,8 +244,8 @@ namespace TestCaseTracking {
             tracker = static_cast<SectionTracker*>(
                 currentTracker.reusableSingleChild() );
             tracker->resetTestCase( nameAndLocation,
-                                    currentTracker.filters(),
-                                    currentTracker.newStyleFilters() );
+                                    currentTracker.getFilters(),
+                                    currentTracker.usesNewStyleFilters() );
         } else if ( ITracker* childTracker =
                         currentTracker.findChild( nameAndLocation ) ) {
             assert( childTracker );

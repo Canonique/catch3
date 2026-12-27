@@ -165,10 +165,10 @@ namespace TestCaseTracking {
             }
         }
 
-        std::vector<PathFilter> const* filters() const noexcept {
+        std::vector<PathFilter> const* getFilters() const noexcept {
             return m_filterRef;
         }
-        bool newStyleFilters() const noexcept {
+        bool usesNewStyleFilters() const noexcept {
             return m_newStyleFilters;
         }
 

@@ -142,6 +142,10 @@ namespace Catch {
     }
 
 
+    void TestRegistry::FunctionInvoker::invoke() const {
+        m_fn();
+    }
+
     TestRegistry::TestRegistry() {
         // We pre-reserve some reasonable number of tests to avoid the
         // initial geometric growth churning during test registration.
