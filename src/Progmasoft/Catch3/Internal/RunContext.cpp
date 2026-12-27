@@ -222,6 +222,12 @@ namespace Catch {
         // make them thread-local magic statics. (Class-level statics have the
         // desired semantics on GCC, but not on MSVC).
 
+#if !defined( CATCH_CONFIG_THREAD_SAFE_ASSERTIONS )
+        FastAssertionState g_fastAssertionState;
+        static bool& g_lastAssertionPassed = g_fastAssertionState.lastPassed;
+        static SourceLineInfo& g_lastKnownLineInfo = g_fastAssertionState.lastKnownLineInfo;
+        static bool& g_clearMessageScopes = g_fastAssertionState.clearMessageScopes;
+#else
         // This is used for the "if" part of CHECKED_IF/CHECKED_ELSE
         static CATCH_INTERNAL_THREAD_LOCAL bool g_lastAssertionPassed = false;
 
@@ -235,6 +241,7 @@ namespace Catch {
         // reporter? Set in `assertionPassedFastPath` to avoid doing the full
         // clear there for performance reasons.
         static CATCH_INTERNAL_THREAD_LOCAL bool g_clearMessageScopes = false;
+#endif
 
 
         // Holds the data for both scoped and unscoped messages together,
@@ -344,6 +351,10 @@ namespace Catch {
         m_shouldDebugBreak( m_config->shouldDebugBreak() )
     {
         getCurrentMutableContext().setResultCapture( this );
+#if !defined( CATCH_CONFIG_THREAD_SAFE_ASSERTIONS )
+        m_prevFastAssertionEnabled = Detail::g_fastAssertionState.enabled;
+        Detail::g_fastAssertionState.enabled = !m_includeSuccessfulResults && !m_reportAssertionStarting;
+#endif
         m_reporter->testRunStarting(m_runInfo);
 
         // TODO: HACK!
@@ -356,6 +367,9 @@ namespace Catch {
 
     RunContext::~RunContext() {
         updateTotalsFromAtomics();
+#if !defined( CATCH_CONFIG_THREAD_SAFE_ASSERTIONS )
+        Detail::g_fastAssertionState.enabled = m_prevFastAssertionEnabled;
+#endif
         m_reporter->testRunEnded(TestRunStats(m_runInfo, m_totals, aborting()));
         // What outlives the run, such as a mock of static lifetime, must not
         // find a capture that is gone.
@@ -764,6 +778,12 @@ namespace Catch {
     }
 
     void RunContext::updateTotalsFromAtomics() {
+#if !defined( CATCH_CONFIG_THREAD_SAFE_ASSERTIONS )
+        if ( Detail::g_fastAssertionState.passedCount != 0 ) {
+            m_atomicAssertionCount.passed += Detail::g_fastAssertionState.passedCount;
+            Detail::g_fastAssertionState.passedCount = 0;
+        }
+#endif
         m_totals.assertions = Counts{
             m_atomicAssertionCount.passed,
             m_atomicAssertionCount.failed,

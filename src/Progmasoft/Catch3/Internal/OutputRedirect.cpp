@@ -92,11 +92,15 @@ namespace Catch {
                 m_cerr.stopRedirect();
                 m_clog.stopRedirect();
             }
-            std::string getStdout() override { return m_redirectedOut.str(); }
-            std::string getStderr() override { return m_redirectedErr.str(); }
+            std::string getStdout() override {
+                return m_redirectedOut.empty() ? std::string{} : m_redirectedOut.str();
+            }
+            std::string getStderr() override {
+                return m_redirectedErr.empty() ? std::string{} : m_redirectedErr.str();
+            }
             void clearBuffers() override {
-                m_redirectedOut.str( "" );
-                m_redirectedErr.str( "" );
+                if ( !m_redirectedOut.empty() ) { m_redirectedOut.str( "" ); }
+                if ( !m_redirectedErr.empty() ) { m_redirectedErr.str( "" ); }
             }
         };
 

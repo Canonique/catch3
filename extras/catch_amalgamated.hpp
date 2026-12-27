@@ -623,6 +623,8 @@ namespace Catch {
 
         //! Returns the serialized state
         std::string str() const;
+        //! Returns true when nothing has been written to the stream.
+        bool empty() const;
         //! Sets internal state to `str`
         void str(std::string const& str);
 
@@ -6034,6 +6036,21 @@ namespace Catch {
 
     class RunContext;
 
+    namespace Detail {
+        struct FastAssertionState {
+            bool enabled = false;
+            bool lastPassed = false;
+            bool clearMessageScopes = false;
+            std::uint64_t passedCount = 0;
+            SourceLineInfo lastKnownLineInfo{ "DummyLocation",
+                                              static_cast<std::size_t>( -1 ) };
+        };
+
+#if !defined( CATCH_CONFIG_THREAD_SAFE_ASSERTIONS )
+        extern FastAssertionState g_fastAssertionState;
+#endif
+    } // namespace Detail
+
     struct AssertionReaction {
         bool shouldDebugBreak = false;
         bool shouldThrow = false;
@@ -6046,17 +6063,32 @@ namespace Catch {
         bool m_completed = false;
         // Since all uses are hidden in the .cpp file, we can directly use
         // the final type and avoid going through virtual dispatch, without
-        // massive compilation time overhead.
-        RunContext& m_resultCapture;
+        // massive compilation time overhead. Null while deferred on the
+        // inline fast path.
+        RunContext* m_resultCapture = nullptr;
 
+        void startSlow();
+        void handleExprSlow( ITransientExpression const& expr );
+        void completeSlow();
         void finishIncomplete();
+        RunContext& ensureResultCapture();
 
     public:
         AssertionHandler
             (   StringRef macroName,
                 SourceLineInfo const& lineInfo,
                 StringRef capturedExpression,
-                ResultDisposition::Flags resultDisposition );
+                ResultDisposition::Flags resultDisposition )
+        :   m_assertionInfo{ macroName, lineInfo, capturedExpression, resultDisposition }
+        {
+#if !defined( CATCH_CONFIG_THREAD_SAFE_ASSERTIONS )
+            if ( !Detail::g_fastAssertionState.enabled ) {
+                startSlow();
+            }
+#else
+            startSlow();
+#endif
+        }
         ~AssertionHandler() {
             // We want the common fast path inlinable, and the virtual
             // dispatch in a function in single TU.
@@ -6068,7 +6100,20 @@ namespace Catch {
         constexpr void handleExpr( ExprLhs<T> const& expr ) {
             handleExpr( expr.makeUnaryExpr() );
         }
-        void handleExpr( ITransientExpression const& expr );
+        void handleExpr( ITransientExpression const& expr ) {
+#if !defined( CATCH_CONFIG_THREAD_SAFE_ASSERTIONS )
+            if ( Detail::g_fastAssertionState.enabled &&
+                 expr.getResult() != isFalseTest( m_assertionInfo.resultDisposition ) ) {
+                Detail::g_fastAssertionState.lastKnownLineInfo = m_assertionInfo.lineInfo;
+                Detail::g_fastAssertionState.lastPassed = true;
+                Detail::g_fastAssertionState.clearMessageScopes = true;
+                ++Detail::g_fastAssertionState.passedCount;
+                m_completed = true;
+                return;
+            }
+#endif
+            handleExprSlow( expr );
+        }
 
         void handleMessage(ResultWas::OfType resultType, std::string&& message);
 
@@ -6091,7 +6136,10 @@ namespace Catch {
         // function, but right now it would worsen the behaviour of
         // preexisting custom reporters that throw from event handlers.
 
-        void complete();
+        void complete() {
+            if ( m_completed ) { return; }
+            completeSlow();
+        }
 
         // query
         auto allowThrows() const -> bool;
@@ -6454,7 +6502,7 @@ namespace Catch {
      * is caught, the binary will end up terminating. Thus, there
      */
     class FatalConditionHandler {
-        bool m_started = false;
+        unsigned m_depth = 0;
 
         // Install/disengage implementation for specific platform.
         // Should be if-defed to work on current platform, can assume
@@ -6467,15 +6515,16 @@ namespace Catch {
         ~FatalConditionHandler();
 
         void engage() {
-            assert(!m_started && "Handler cannot be installed twice.");
-            m_started = true;
-            engage_platform();
+            if ( m_depth++ == 0 ) {
+                engage_platform();
+            }
         }
 
         void disengage() noexcept {
-            assert(m_started && "Handler cannot be uninstalled without being installed first");
-            m_started = false;
-            disengage_platform();
+            assert( m_depth > 0 && "Handler cannot be uninstalled without being installed first" );
+            if ( --m_depth == 0 ) {
+                disengage_platform();
+            }
         }
     };
 
@@ -8115,6 +8164,9 @@ namespace Catch {
         //! which may be gone by then.
         std::string endCapture();
 
+        void engageFatalConditionHandler() { m_fatalConditionhandler.engage(); }
+        void disengageFatalConditionHandler() noexcept { m_fatalConditionhandler.disengage(); }
+
     private:
         void assertionPassedFastPath( SourceLineInfo lineInfo );
         // Update the non-thread-safe m_totals from the atomic assertion counts.
@@ -8167,6 +8219,7 @@ namespace Catch {
         bool m_includeSuccessfulResults;
         // Caches m_config->shouldDebugBreak() to avoid vptr calls/allow inlining
         bool m_shouldDebugBreak;
+        bool m_prevFastAssertionEnabled = false;
     };
 
     void seedRng(IConfig const& config);

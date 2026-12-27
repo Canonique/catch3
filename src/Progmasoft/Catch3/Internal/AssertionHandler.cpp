@@ -18,33 +18,34 @@
 
 namespace Catch {
 
+    RunContext& AssertionHandler::ensureResultCapture() {
+        if ( m_resultCapture == nullptr ) {
+            startSlow();
+        }
+        return *m_resultCapture;
+    }
+
+    void AssertionHandler::startSlow() {
+        m_resultCapture = &static_cast<RunContext&>( getResultCapture() );
+        m_resultCapture->notifyAssertionStarted( m_assertionInfo );
+    }
+
     void AssertionHandler::finishIncomplete() {
-        m_resultCapture.handleIncomplete( m_assertionInfo );
+        ensureResultCapture().handleIncomplete( m_assertionInfo );
     }
 
-    AssertionHandler::AssertionHandler
-        (   StringRef macroName,
-            SourceLineInfo const& lineInfo,
-            StringRef capturedExpression,
-            ResultDisposition::Flags resultDisposition )
-    :   m_assertionInfo{ macroName, lineInfo, capturedExpression, resultDisposition },
-        m_resultCapture( static_cast<RunContext&>(getResultCapture()) )
-    {
-        m_resultCapture.notifyAssertionStarted( m_assertionInfo );
-    }
-
-    void AssertionHandler::handleExpr( ITransientExpression const& expr ) {
-        m_resultCapture.handleExpr( m_assertionInfo, expr, m_reaction );
+    void AssertionHandler::handleExprSlow( ITransientExpression const& expr ) {
+        ensureResultCapture().handleExpr( m_assertionInfo, expr, m_reaction );
     }
     void AssertionHandler::handleMessage(ResultWas::OfType resultType, std::string&& message) {
-        m_resultCapture.handleMessage( m_assertionInfo, resultType, std::move( message ), m_reaction );
+        ensureResultCapture().handleMessage( m_assertionInfo, resultType, std::move( message ), m_reaction );
     }
 
     auto AssertionHandler::allowThrows() const -> bool {
         return getCurrentContext().getConfig()->allowThrows();
     }
 
-    void AssertionHandler::complete() {
+    void AssertionHandler::completeSlow() {
         m_completed = true;
         if( m_reaction.shouldDebugBreak ) {
 
@@ -63,22 +64,22 @@ namespace Catch {
     }
 
     void AssertionHandler::handleUnexpectedInflightException() noexcept {
-        m_resultCapture.handleUnexpectedInflightException( m_assertionInfo, Catch::translateActiveException(), m_reaction );
+        ensureResultCapture().handleUnexpectedInflightException( m_assertionInfo, Catch::translateActiveException(), m_reaction );
     }
 
     void AssertionHandler::handleExceptionThrownAsExpected() {
-        m_resultCapture.handleNonExpr(m_assertionInfo, ResultWas::Ok, m_reaction);
+        ensureResultCapture().handleNonExpr(m_assertionInfo, ResultWas::Ok, m_reaction);
     }
     void AssertionHandler::handleExceptionNotThrownAsExpected() {
-        m_resultCapture.handleNonExpr(m_assertionInfo, ResultWas::Ok, m_reaction);
+        ensureResultCapture().handleNonExpr(m_assertionInfo, ResultWas::Ok, m_reaction);
     }
 
     void AssertionHandler::handleUnexpectedExceptionNotThrown() {
-        m_resultCapture.handleUnexpectedExceptionNotThrown( m_assertionInfo, m_reaction );
+        ensureResultCapture().handleUnexpectedExceptionNotThrown( m_assertionInfo, m_reaction );
     }
 
     void AssertionHandler::handleThrowingCallSkipped() {
-        m_resultCapture.handleNonExpr(m_assertionInfo, ResultWas::Ok, m_reaction);
+        ensureResultCapture().handleNonExpr(m_assertionInfo, ResultWas::Ok, m_reaction);
     }
 
     // This is the overload that takes a string and infers the Equals matcher from it

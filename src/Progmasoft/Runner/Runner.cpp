@@ -2,19 +2,19 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #include <Canonique/Runner/ApprovalPromotion.hpp>
 #include <Canonique/Runner/Mutation.hpp>
-#include <Progmasoft/Catch3/Runner.hpp>
-#include <Progmasoft/Catch3/Version.hpp>
-#include <Progmasoft/Catch3/XmlWriter.hpp>
-#include <algorithm>
 #include <Progmasoft/Catch3/Config.hpp>
-#include <Progmasoft/Catch3/Session.hpp>
-#include <Progmasoft/Catch3/UserConfig.hpp>
 #include <Progmasoft/Catch3/Interfaces/IRegistryHub.hpp>
 #include <Progmasoft/Catch3/Interfaces/ITestCaseRegistry.hpp>
 #include <Progmasoft/Catch3/Internal/CompilerCapabilities.hpp>
 #include <Progmasoft/Catch3/Internal/Context.hpp>
 #include <Progmasoft/Catch3/Internal/StartupExceptionRegistry.hpp>
 #include <Progmasoft/Catch3/Internal/TestCaseRegistryImpl.hpp>
+#include <Progmasoft/Catch3/Runner.hpp>
+#include <Progmasoft/Catch3/Session.hpp>
+#include <Progmasoft/Catch3/UserConfig.hpp>
+#include <Progmasoft/Catch3/Version.hpp>
+#include <Progmasoft/Catch3/XmlWriter.hpp>
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -25,10 +25,10 @@
 #include <random>
 #include <system_error>
 
-#include "CoverageReport.hpp"
 #include "Analysis.hpp"
 #include "Catalog.hpp"
 #include "Console.hpp"
+#include "CoverageReport.hpp"
 #include "Execution.hpp"
 #include "Files.hpp"
 #include "Git.hpp"
@@ -273,12 +273,20 @@ namespace Progmasoft::Catch3
                                stdout);
                     break;
                 case Runner::ListFormat::kNames:
+                {
+                    std::string out;
+                    out.reserve(matched.size() * 32);
                     for (const std::size_t index : matched)
                     {
-                        std::printf("%s\n",
-                                    catalog.Tests()[index].name.c_str());
+                        out.append(catalog.Tests()[index].name);
+                        out.push_back('\n');
+                    }
+                    if (!out.empty())
+                    {
+                        std::fwrite(out.data(), 1, out.size(), stdout);
                     }
                     break;
+                }
                 case Runner::ListFormat::kText:
                     for (const std::size_t index : matched)
                     {
@@ -573,11 +581,8 @@ namespace Progmasoft::Catch3
             {
                 record.failed += test.FailsRun() ? 1 : 0;
             }
-            auto committed = Runner::History::Commit(file,
-                                                     run,
-                                                     record,
-                                                     fingerprints,
-                                                     {});
+            auto committed
+                = Runner::History::Commit(file, run, record, fingerprints, {});
             if (!committed)
             {
                 std::fprintf(stderr,
@@ -678,8 +683,8 @@ namespace Progmasoft::Catch3
                 = HistoryFileOf(options, program, programName);
             Runner::History history;
             RunResult run;
-            run.binary = options.importName.empty() ? "imported"
-                                                    : options.importName;
+            run.binary
+                = options.importName.empty() ? "imported" : options.importName;
             if (options.historyEnabled)
             {
                 auto loaded = Runner::History::Load(historyFile);
@@ -922,8 +927,8 @@ namespace Progmasoft::Catch3
                         searchDir = first.parent_path();
                     }
                 }
-                auto read = Runner::ReadChanges(searchDir,
-                                                options.changesSince);
+                auto read
+                    = Runner::ReadChanges(searchDir, options.changesSince);
                 if (!read)
                 {
                     PrintError(read.GetError().Message());
@@ -942,8 +947,7 @@ namespace Progmasoft::Catch3
                 = std::filesystem::current_path(here);
             mutationOptions.buildCommand = options.mutateBuildCommand;
             mutationOptions.testBinary = program;
-            mutationOptions.coverageMap
-                = coverageMap ? &*coverageMap : nullptr;
+            mutationOptions.coverageMap = coverageMap ? &*coverageMap : nullptr;
             mutationOptions.changedLines
                 = changes ? &changes->lineChanges : nullptr;
             mutationOptions.limit = options.mutateLimit;
@@ -991,8 +995,9 @@ namespace Progmasoft::Catch3
                 rest.assign(arguments.begin() + 1, arguments.end());
             }
             std::error_code here;
-            auto parsed = Runner::ParseCommandLine(
-                rest, std::filesystem::current_path(here));
+            auto parsed
+                = Runner::ParseCommandLine(rest,
+                                           std::filesystem::current_path(here));
             if (!parsed)
             {
                 PrintError(parsed.GetError().Message());
@@ -1092,14 +1097,13 @@ namespace Progmasoft::Catch3
             if (options.mode == Runner::Mode::kListTests
                 || options.mode == Runner::Mode::kListTags)
             {
-                if (!ResolveListSelection(
-                        options,
-                        *catalog,
-                        historyFile,
-                        coverageMap ? &*coverageMap : nullptr,
-                        changes,
-                        matched,
-                        notes))
+                if (!ResolveListSelection(options,
+                                          *catalog,
+                                          historyFile,
+                                          coverageMap ? &*coverageMap : nullptr,
+                                          changes,
+                                          matched,
+                                          notes))
                 {
                     return Catch::UnspecifiedErrorExitCode;
                 }
@@ -1152,13 +1156,14 @@ namespace Progmasoft::Catch3
             {
                 // The variables handed to the tests on purpose are inputs
                 // whether or not they were declared.
-                std::vector<std::string> variables =
-                    options.incrementalEnvironment;
+                std::vector<std::string> variables
+                    = options.incrementalEnvironment;
                 variables.insert(variables.end(),
                                  options.passedEnvironment.begin(),
                                  options.passedEnvironment.end());
-                inputs.inputsFingerprint = Runner::DeclaredInputsDigest(
-                    options.incrementalInputs, std::move(variables));
+                inputs.inputsFingerprint
+                    = Runner::DeclaredInputsDigest(options.incrementalInputs,
+                                                   std::move(variables));
             }
             auto plan = Runner::MakePlan(options, inputs);
             if (!plan)
@@ -1256,8 +1261,7 @@ namespace Progmasoft::Catch3
 
                 ScopedPropertyDatabase(const ScopedPropertyDatabase &) = delete;
                 ScopedPropertyDatabase &
-                operator=(const ScopedPropertyDatabase &)
-                    = delete;
+                operator=(const ScopedPropertyDatabase &) = delete;
 
                 ~ScopedPropertyDatabase()
                 {
@@ -1346,8 +1350,9 @@ namespace Progmasoft::Catch3
             // second time to the console.
             if (!plan->notes.empty())
             {
-                run.notes.insert(
-                    run.notes.begin(), plan->notes.begin(), plan->notes.end());
+                run.notes.insert(run.notes.begin(),
+                                 plan->notes.begin(),
+                                 plan->notes.end());
             }
 
             const bool reportMissing

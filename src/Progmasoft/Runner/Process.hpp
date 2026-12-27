@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -79,6 +80,12 @@ namespace Progmasoft::Catch3::Runner
         [[nodiscard]] bool
         IsOpen() const noexcept;
 
+        [[nodiscard]] std::intptr_t
+        NativeHandle() const noexcept
+        {
+            return handle_;
+        }
+
     private:
         std::intptr_t handle_ = -1;
     };
@@ -108,6 +115,12 @@ namespace Progmasoft::Catch3::Runner
 
         [[nodiscard]] bool
         IsOpen() const noexcept;
+
+        [[nodiscard]] std::intptr_t
+        NativeHandle() const noexcept
+        {
+            return handle_;
+        }
 
     private:
         std::intptr_t handle_ = -1;
@@ -146,6 +159,20 @@ namespace Progmasoft::Catch3::Runner
 
         [[nodiscard]] static Expected<std::unique_ptr<ChildProcess>>
         Start(const ChildOptions &options);
+
+#if !defined(_WIN32)
+        /// Forks this single-threaded process into a child with standard
+        /// streams connected to pipes, applies `options` environment
+        /// filtering, closes `closeFds`, and runs `entry` before `_exit`.
+        [[nodiscard]] static Expected<std::unique_ptr<ChildProcess>>
+        Fork(const ChildOptions &options,
+             const std::vector<int> &closeFds,
+             const std::function<int()> &entry);
+#endif
+
+        /// Sends a POSIX signal to the child process (no-op on Windows).
+        bool
+        Signal(int signum) noexcept;
 
         /// The child's standard input.
         [[nodiscard]] PipeWriter &
@@ -232,6 +259,11 @@ namespace Progmasoft::Catch3::Runner
     /// The number of hardware threads, at least 1.
     [[nodiscard]] unsigned
     HardwareThreads() noexcept;
+
+    /// Returns true when the current process is guaranteed to have only one
+    /// OS thread and safe for fork-without-exec worker spawning.
+    [[nodiscard]] bool
+    IsSingleThreadedProcess() noexcept;
 
     /// Whether a variable of this name holds a secret that a child does not
     /// inherit: its name contains, in any case, TOKEN, SECRET, PASSWORD,

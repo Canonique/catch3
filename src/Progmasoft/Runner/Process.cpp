@@ -850,6 +850,18 @@ namespace Progmasoft::Catch3::Runner
         return Wait();
     }
 
+    bool
+    ChildProcess::Signal(int) noexcept
+    {
+        return false;
+    }
+
+    bool
+    IsSingleThreadedProcess() noexcept
+    {
+        return false;
+    }
+
     Expected<WorkerStreams>
     TakeStandardStreams()
     {
@@ -1164,6 +1176,151 @@ namespace Progmasoft::Catch3::Runner
         child->process_ = pid;
         child->group_ = pid;
         return child;
+    }
+
+    Expected<std::unique_ptr<ChildProcess>>
+    ChildProcess::Fork(const ChildOptions &options,
+                       const std::vector<int> &closeFds,
+                       const std::function<int()> &entry)
+    {
+        int input[2] = { -1, -1 };
+        int output[2] = { -1, -1 };
+        int errors[2] = { -1, -1 };
+        auto closeAll = [&] {
+            for (int *p : { input, output, errors })
+            {
+                for (int i = 0; i < 2; ++i)
+                {
+                    if (p[i] != -1)
+                    {
+                        close(p[i]);
+                        p[i] = -1;
+                    }
+                }
+            }
+        };
+        if (!MakePipe(input) || !MakePipe(output) || !MakePipe(errors))
+        {
+            const int err = errno;
+            closeAll();
+            return Error{ ErrnoMessage("cannot create a pipe", err) };
+        }
+        std::fflush(nullptr);
+        const pid_t pid = fork();
+        if (pid < 0)
+        {
+            const int err = errno;
+            closeAll();
+            return Error{ ErrnoMessage("cannot fork worker", err) };
+        }
+        if (pid == 0)
+        {
+            setpgid(0, 0);
+            std::signal(SIGPIPE, SIG_DFL);
+            sigset_t mask;
+            sigemptyset(&mask);
+            sigprocmask(SIG_SETMASK, &mask, nullptr);
+            dup2(input[0], 0);
+            dup2(output[1], 1);
+            dup2(errors[1], 2);
+            closeAll();
+            for (const int fd : closeFds)
+            {
+                if (fd > 2)
+                {
+                    close(fd);
+                }
+            }
+            std::vector<std::string> removeVars;
+            for (char **e = CurrentEnvironment(); e != nullptr && *e != nullptr;
+                 ++e)
+            {
+                const std::string_view text{ *e };
+                const std::string_view name = text.substr(0, text.find('='));
+                if (Withheld(name, options.keptEnvironment))
+                {
+                    removeVars.emplace_back(name);
+                }
+            }
+            for (const auto &name : removeVars)
+            {
+                unsetenv(name.c_str());
+            }
+            for (const auto &[name, value] : options.environment)
+            {
+                setenv(name.c_str(), value.c_str(), 1);
+            }
+            const int code = entry();
+            std::fflush(nullptr);
+            _exit(code);
+        }
+        close(input[0]);
+        close(output[1]);
+        close(errors[1]);
+        setpgid(pid, pid);
+        std::unique_ptr<ChildProcess> child{ new ChildProcess{} };
+        child->input_ = PipeWriter{ input[1] };
+        child->output_ = PipeReader{ output[0] };
+        child->errors_ = PipeReader{ errors[0] };
+        child->id_ = pid;
+        child->process_ = pid;
+        child->group_ = pid;
+        return child;
+    }
+
+    bool
+    ChildProcess::Signal(int signum) noexcept
+    {
+        if (exit_ || process_ == -1)
+        {
+            return false;
+        }
+        return kill(static_cast<pid_t>(process_), signum) == 0;
+    }
+
+    bool
+    IsSingleThreadedProcess() noexcept
+    {
+#    if defined(__linux__) && !defined(__SANITIZE_THREAD__)
+#        if defined(__has_feature)
+#            if __has_feature(thread_sanitizer)
+        return false;
+#            endif
+#        endif
+        const int fd = open("/proc/self/status", O_RDONLY | O_CLOEXEC);
+        if (fd < 0)
+        {
+            return false;
+        }
+        char buf[2048];
+        const auto n = read(fd, buf, sizeof(buf) - 1);
+        close(fd);
+        if (n <= 0)
+        {
+            return false;
+        }
+        buf[n] = '\0';
+        const std::string_view view{ buf, static_cast<std::size_t>(n) };
+        const auto pos = view.find("\nThreads:");
+        if (pos == std::string_view::npos)
+        {
+            return false;
+        }
+        std::size_t i = pos + 9;
+        while (i < view.size() && (view[i] == ' ' || view[i] == '\t'))
+        {
+            ++i;
+        }
+        unsigned threads = 0;
+        while (i < view.size() && view[i] >= '0' && view[i] <= '9')
+        {
+            threads = threads * 10U + static_cast<unsigned>(view[i] - '0');
+            ++i;
+        }
+        return threads == 1U;
+#    else
+        return false;
+#    endif
     }
 
     // Non-const: it ends the process this object stands for.

@@ -13,6 +13,12 @@
 #include <set>
 #include <thread>
 
+#if !defined(_WIN32)
+#    include <cerrno>
+#    include <csignal>
+#    include <poll.h>
+#endif
+
 #include "Execution.hpp"
 #include "Files.hpp"
 #include "Process.hpp"
@@ -74,6 +80,8 @@ namespace Progmasoft::Catch3::Runner
                     1,
                     std::min(maximumWorkers_, plan.tests.size()));
                 retryBudget_ = std::max<std::size_t>(5, plan.tests.size() / 10);
+                canForkWorkers_ = options.coverageDirectory.empty()
+                                  && IsSingleThreadedProcess();
                 states_.resize(plan.tests.size());
                 for (std::size_t position = 0; position < plan.tests.size();
                      ++position)
@@ -790,7 +798,10 @@ namespace Progmasoft::Catch3::Runner
                 const std::string &kind = message["t"].AsString();
                 if (kind == "hello")
                 {
-                    if (message["identity"].AsString() != catalog_.Identity())
+                    const std::string &identity
+                        = message["identity"].AsString();
+                    if (!(worker.forked && identity == "forked")
+                        && identity != catalog_.Identity())
                     {
                         notes_.push_back(
                             "a worker saw different tests than the runner; "
@@ -826,6 +837,8 @@ namespace Progmasoft::Catch3::Runner
             {
                 Running running = std::move(*worker.running);
                 worker.running.reset();
+                worker.timeoutProbed = false;
+                worker.killDeadline = Clock::time_point::max();
                 worker.history.push_back(running.catalogIndex);
                 if (!running.target)
                 {
@@ -1051,7 +1064,50 @@ namespace Progmasoft::Catch3::Runner
                                                    base + ".gcov");
                 }
                 child.keptEnvironment = options_.passedEnvironment;
-                auto process = ChildProcess::Start(child);
+                bool forked = false;
+                Expected<std::unique_ptr<ChildProcess>> process
+                    = Error{ "uninitialized" };
+#if !defined(_WIN32)
+                if (canForkWorkers_)
+                {
+                    std::vector<int> closeFds;
+                    closeFds.reserve(workers_.size() * 3);
+                    for (const auto &existing : workers_)
+                    {
+                        if (!existing->process)
+                        {
+                            continue;
+                        }
+                        if (existing->process->Input().IsOpen())
+                        {
+                            closeFds.push_back(static_cast<int>(
+                                existing->process->Input().NativeHandle()));
+                        }
+                        if (existing->process->Output().IsOpen())
+                        {
+                            closeFds.push_back(static_cast<int>(
+                                existing->process->Output().NativeHandle()));
+                        }
+                        if (existing->process->Errors().IsOpen())
+                        {
+                            closeFds.push_back(static_cast<int>(
+                                existing->process->Errors().NativeHandle()));
+                        }
+                    }
+                    process = ChildProcess::Fork(child, closeFds, [&] {
+                        return RunForkedWorker(workerOptions,
+                                               catalog_,
+                                               programName_);
+                    });
+                    forked = static_cast<bool>(process);
+                }
+                else
+                {
+                    process = ChildProcess::Start(child);
+                }
+#else
+                process = ChildProcess::Start(child);
+#endif
                 if (!process)
                 {
                     ++startupFailures_;
@@ -1064,6 +1120,7 @@ namespace Progmasoft::Catch3::Runner
                 }
                 auto worker = std::make_unique<Worker>();
                 worker->id = id;
+                worker->forked = forked;
                 worker->dedicated = dedicated;
                 worker->seed = seed;
                 worker->coverageProfile = std::move(coverageProfile);
@@ -1072,6 +1129,7 @@ namespace Progmasoft::Catch3::Runner
                 worker->started = Clock::now();
                 worker->process = std::move(*process);
                 Worker *raw = worker.get();
+#if defined(_WIN32)
                 worker->outputReader = std::thread([this, raw] {
                     LineReader reader{ raw->process->Output() };
                     while (auto line = reader.Next())
@@ -1098,10 +1156,12 @@ namespace Progmasoft::Catch3::Runner
                     }
                     Push({ raw->id, Event::Kind::kErrorsClosed, {} });
                 });
+#endif
                 workers_.push_back(std::move(worker));
                 return raw;
             }
 
+#if defined(_WIN32)
             void
             Push(Event event)
             {
@@ -1111,6 +1171,7 @@ namespace Progmasoft::Catch3::Runner
                 }
                 eventReady_.notify_one();
             }
+#endif
 
             Worker *
             FindWorker(std::size_t id)
@@ -1250,6 +1311,22 @@ namespace Progmasoft::Catch3::Runner
                     if (worker->running && !worker->killedForTimeout
                         && now >= worker->running->deadline)
                     {
+#if !defined(_WIN32)
+                        if (!worker->timeoutProbed)
+                        {
+                            worker->timeoutProbed = true;
+                            worker->killDeadline = now + milliseconds{ 50 };
+                            if (worker->process
+                                && worker->process->Signal(SIGUSR1))
+                            {
+                                continue;
+                            }
+                        }
+                        if (now < worker->killDeadline)
+                        {
+                            continue;
+                        }
+#endif
                         worker->killedForTimeout = true;
                         Attempt &attempt = worker->running->attempt;
                         attempt.durationMicroseconds
@@ -1276,6 +1353,10 @@ namespace Progmasoft::Catch3::Runner
                     {
                         deadline
                             = std::min(deadline, worker->running->deadline);
+                        if (worker->timeoutProbed)
+                        {
+                            deadline = std::min(deadline, worker->killDeadline);
+                        }
                     }
                 }
                 return deadline;
@@ -1334,6 +1415,7 @@ namespace Progmasoft::Catch3::Runner
                     {
                         break;
                     }
+#if defined(_WIN32)
                     std::deque<Event> events;
                     {
                         std::unique_lock lock{ eventMutex_ };
@@ -1346,6 +1428,9 @@ namespace Progmasoft::Catch3::Runner
                     {
                         Handle(event);
                     }
+#else
+                    PollWorkers();
+#endif
                     CheckDeadlines();
                     Reap();
                     if (queue_.empty() && workers_.empty())
@@ -1362,6 +1447,158 @@ namespace Progmasoft::Catch3::Runner
             }
 
             void
+            HandleErrors(Worker &worker, std::string_view text)
+            {
+                if (worker.running)
+                {
+                    AppendBounded(worker.running->attempt.processOutput, text);
+                }
+                else
+                {
+                    // Output of no test: listeners and global set-up of the
+                    // worker. It is passed on, not lost.
+                    AppendBounded(worker.startupOutput, text);
+                    std::fwrite(text.data(), 1, text.size(), stderr);
+                    std::fflush(stderr);
+                }
+            }
+
+#if !defined(_WIN32)
+            void
+            PollWorkers()
+            {
+                std::vector<struct pollfd> fds;
+                std::vector<std::pair<std::size_t, bool>> targets;
+                fds.reserve(workers_.size() * 2);
+                targets.reserve(workers_.size() * 2);
+                for (const auto &worker : workers_)
+                {
+                    if (!worker->process)
+                    {
+                        continue;
+                    }
+                    if (!worker->outputClosed
+                        && worker->process->Output().IsOpen())
+                    {
+                        fds.push_back(
+                            { static_cast<int>(
+                                  worker->process->Output().NativeHandle()),
+                              POLLIN,
+                              0 });
+                        targets.emplace_back(worker->id, true);
+                    }
+                    if (!worker->errorsClosed
+                        && worker->process->Errors().IsOpen())
+                    {
+                        fds.push_back(
+                            { static_cast<int>(
+                                  worker->process->Errors().NativeHandle()),
+                              POLLIN,
+                              0 });
+                        targets.emplace_back(worker->id, false);
+                    }
+                }
+                if (fds.empty())
+                {
+                    return;
+                }
+                const auto now = Clock::now();
+                const auto deadline = NextDeadline();
+                const int timeoutMs
+                    = deadline > now
+                          ? static_cast<int>(
+                                std::chrono::duration_cast<milliseconds>(
+                                    deadline - now)
+                                    .count())
+                          : 0;
+                const int ready = ::poll(fds.data(), fds.size(), timeoutMs);
+                if (ready <= 0)
+                {
+                    return;
+                }
+                char buffer[16384];
+                for (std::size_t i = 0; i < fds.size(); ++i)
+                {
+                    if ((fds[i].revents & (POLLIN | POLLHUP | POLLERR)) == 0)
+                    {
+                        continue;
+                    }
+                    Worker *worker = FindWorker(targets[i].first);
+                    if (worker == nullptr || !worker->process)
+                    {
+                        continue;
+                    }
+                    if (targets[i].second)
+                    {
+                        const auto count
+                            = worker->process->Output().Read(buffer,
+                                                             sizeof(buffer));
+                        if (count <= 0)
+                        {
+                            if (!worker->outputBuffer.empty())
+                            {
+                                if (worker->outputBuffer.back() == '\r')
+                                {
+                                    worker->outputBuffer.pop_back();
+                                }
+                                std::string trailing
+                                    = std::move(worker->outputBuffer);
+                                worker->outputBuffer.clear();
+                                HandleLine(*worker, trailing);
+                            }
+                            worker->process->Output().Close();
+                            worker->outputClosed = true;
+                            continue;
+                        }
+                        worker->outputBuffer.append(
+                            buffer,
+                            static_cast<std::size_t>(count));
+                        std::size_t start = 0;
+                        while (true)
+                        {
+                            const auto nl
+                                = worker->outputBuffer.find('\n', start);
+                            if (nl == std::string::npos)
+                            {
+                                break;
+                            }
+                            std::size_t end = nl;
+                            if (end > start
+                                && worker->outputBuffer[end - 1] == '\r')
+                            {
+                                --end;
+                            }
+                            HandleLine(
+                                *worker,
+                                worker->outputBuffer.substr(start,
+                                                            end - start));
+                            start = nl + 1;
+                        }
+                        if (start > 0)
+                        {
+                            worker->outputBuffer.erase(0, start);
+                        }
+                    }
+                    else
+                    {
+                        const auto count
+                            = worker->process->Errors().Read(buffer,
+                                                             sizeof(buffer));
+                        if (count <= 0)
+                        {
+                            worker->process->Errors().Close();
+                            worker->errorsClosed = true;
+                            continue;
+                        }
+                        HandleErrors(
+                            *worker,
+                            std::string_view(buffer,
+                                             static_cast<std::size_t>(count)));
+                    }
+                }
+            }
+#else
+            void
             Handle(Event &event)
             {
                 Worker *worker = FindWorker(event.worker);
@@ -1375,23 +1612,7 @@ namespace Progmasoft::Catch3::Runner
                         HandleLine(*worker, event.text);
                         break;
                     case Event::Kind::kErrors:
-                        if (worker->running)
-                        {
-                            AppendBounded(
-                                worker->running->attempt.processOutput,
-                                event.text);
-                        }
-                        else
-                        {
-                            // Output of no test: listeners and global set-up
-                            // of the worker. It is passed on, not lost.
-                            AppendBounded(worker->startupOutput, event.text);
-                            std::fwrite(event.text.data(),
-                                        1,
-                                        event.text.size(),
-                                        stderr);
-                            std::fflush(stderr);
-                        }
+                        HandleErrors(*worker, event.text);
                         break;
                     case Event::Kind::kOutputClosed:
                         worker->outputClosed = true;
@@ -1401,6 +1622,7 @@ namespace Progmasoft::Catch3::Runner
                         break;
                 }
             }
+#endif
 
             /// Collects workers whose streams have both closed.
             void
@@ -1413,8 +1635,10 @@ namespace Progmasoft::Catch3::Runner
                         ++worker;
                         continue;
                     }
+#if defined(_WIN32)
                     (*worker)->outputReader.join();
                     (*worker)->errorReader.join();
+#endif
                     WorkerEnded(**worker);
                     worker = workers_.erase(worker);
                 }
@@ -1429,12 +1653,44 @@ namespace Progmasoft::Catch3::Runner
                 local.tempDir = (temporaryRoot_ / "w0").string();
                 workersStarted_ = 1;
                 {
-                    TestExecutor executor{ options_,
-                                           catalog_,
-                                           programName_,
-                                           [&](const JsonValue &message) {
-                                               HandleMessage(local, message);
-                                           } };
+                    TestExecutor executor{
+                        options_,
+                        catalog_,
+                        programName_,
+                        [&](const JsonValue &message) {
+                            HandleMessage(local, message);
+                        },
+                        [&](TestEndEvent &&end) {
+                            if (!local.running)
+                            {
+                                return;
+                            }
+                            Attempt &attempt = local.running->attempt;
+                            attempt.outcome = local.running->fatal
+                                                  ? Outcome::kCrashed
+                                                  : end.outcome;
+                            attempt.category = local.running->fatal
+                                                   ? FailureCategory::kCrash
+                                                   : end.category;
+                            attempt.assertionsPassed = end.assertionsPassed;
+                            attempt.assertionsFailed = end.assertionsFailed;
+                            attempt.durationMicroseconds
+                                = end.durationMicroseconds;
+                            attempt.standardOutput
+                                = std::move(end.standardOutput);
+                            attempt.standardError
+                                = std::move(end.standardError);
+                            if (!end.keptTemp.empty())
+                            {
+                                attempt.temporaryDirectory
+                                    = std::move(end.keptTemp);
+                            }
+                            if (!local.running->fatal)
+                            {
+                                StepEnded(local);
+                            }
+                        }
+                    };
                     while (true)
                     {
                         SettleBlocked();
@@ -1499,6 +1755,7 @@ namespace Progmasoft::Catch3::Runner
             std::size_t retryBudget_ = 0;
             bool hasDependencies_ = false;
             bool dependencyStateChanged_ = false;
+            bool canForkWorkers_ = false;
             std::vector<TestState> states_;
             std::deque<Job> queue_;
             std::vector<std::unique_ptr<Worker>> workers_;
@@ -1512,9 +1769,11 @@ namespace Progmasoft::Catch3::Runner
             bool stopping_ = false;
             std::size_t failedTests_ = 0;
             std::vector<std::string> notes_;
+#if defined(_WIN32)
             std::mutex eventMutex_;
             std::condition_variable eventReady_;
             std::deque<Event> eventQueue_;
+#endif
         };
     } // namespace
 

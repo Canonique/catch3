@@ -1,15 +1,15 @@
 // Copyright (c) 2026 Progmasoft.
 // SPDX-License-Identifier: LGPL-3.0-or-later
-#include <algorithm>
-#include <Progmasoft/Catch3/TestCaseInfo.hpp>
-#include <Progmasoft/Catch3/TestSpec.hpp>
 #include <Progmasoft/Catch3/Interfaces/IConfig.hpp>
 #include <Progmasoft/Catch3/Interfaces/IRegistryHub.hpp>
 #include <Progmasoft/Catch3/Interfaces/ITestCaseRegistry.hpp>
 #include <Progmasoft/Catch3/Internal/TestCaseRegistryImpl.hpp>
+#include <Progmasoft/Catch3/TestCaseInfo.hpp>
+#include <Progmasoft/Catch3/TestSpec.hpp>
+#include <algorithm>
 #include <cmath>
 #include <iterator>
-#include <map>
+#include <unordered_map>
 
 #include "Catalog.hpp"
 #include "Hash.hpp"
@@ -93,9 +93,8 @@ namespace Progmasoft::Catch3::Runner
                                   + " needs a number of seconds, such as "
                                     "[!timeout:30]" };
                 }
-                entry.timeout = std::chrono::milliseconds{
-                    std::llround(*seconds * 1000.0)
-                };
+                entry.timeout = std::chrono::milliseconds{ std::llround(
+                    *seconds * 1000.0) };
             }
             else if (HasPrefix(tag, "!retries:"))
             {
@@ -151,16 +150,26 @@ namespace Progmasoft::Catch3::Runner
                           + std::string{ again->lineInfo.file } + ":"
                           + std::to_string(again->lineInfo.line) };
         }
-        std::map<std::string, std::size_t> nameCounts;
+        std::unordered_map<std::string_view, std::size_t> plainNameCounts;
+        plainNameCounts.reserve(handles.size());
+        std::unordered_map<std::string, std::size_t> classNameCounts;
         for (const auto &handle : handles)
         {
             const auto &info = handle.getTestCaseInfo();
-            const std::string className{ info.className.data(),
-                                         info.className.size() };
-            ++nameCounts[className.empty() ? info.name
-                                           : className + "::" + info.name];
+            if (info.className.empty())
+            {
+                ++plainNameCounts[info.name];
+            }
+            else
+            {
+                std::string combined;
+                combined.reserve(info.className.size() + 2 + info.name.size());
+                combined.append(info.className.data(), info.className.size());
+                combined.append("::");
+                combined.append(info.name);
+                ++classNameCounts[std::move(combined)];
+            }
         }
-        Sha256 identity;
         catalog.tests_.reserve(handles.size());
         for (std::size_t index = 0; index < handles.size(); ++index)
         {
@@ -168,44 +177,57 @@ namespace Progmasoft::Catch3::Runner
             TestEntry entry;
             entry.index = index;
             entry.name = info.name;
-            entry.className
-                = std::string{ info.className.data(), info.className.size() };
-            entry.file = std::string{ info.lineInfo.file };
+            if (!info.className.empty())
+            {
+                entry.className.assign(info.className.data(),
+                                       info.className.size());
+            }
+            entry.file.assign(info.lineInfo.file);
             entry.line = info.lineInfo.line;
             entry.hidden = info.isHidden();
             entry.mayFail = info.okToFail() && !info.expectedToFail();
             entry.shouldFail = info.expectedToFail();
+            entry.tags.reserve(info.tags.size());
             for (const auto &tag : info.tags)
             {
                 entry.tags.emplace_back(tag.original.data(),
                                         tag.original.size());
-            }
-            entry.benchmark
-                = std::find(entry.tags.begin(), entry.tags.end(), "!benchmark")
-                  != entry.tags.end();
-            for (const auto &tag : entry.tags)
-            {
-                if (!tag.empty() && tag.front() == '!')
+                const std::string &added = entry.tags.back();
+                if (!added.empty() && added.front() == '!')
                 {
-                    if (auto status = ApplyRunnerTag(entry, tag); !status)
+                    if (added == "!benchmark")
+                    {
+                        entry.benchmark = true;
+                    }
+                    else if (auto status = ApplyRunnerTag(entry, added);
+                             !status)
                     {
                         return status.GetError();
                     }
                 }
             }
-            const std::string base = entry.className.empty()
-                                         ? entry.name
-                                         : entry.className + "::" + entry.name;
-            entry.key = base;
-            if (nameCounts[base] > 1)
+            bool duplicateName = false;
+            if (entry.className.empty())
             {
-                entry.key += " " + info.tagsAsString();
+                entry.key = entry.name;
+                duplicateName = plainNameCounts[info.name] > 1;
             }
-            identity.Update(entry.key);
-            identity.Update("\n");
+            else
+            {
+                entry.key.reserve(entry.className.size() + 2
+                                  + entry.name.size());
+                entry.key.append(entry.className);
+                entry.key.append("::");
+                entry.key.append(entry.name);
+                duplicateName = classNameCounts[entry.key] > 1;
+            }
+            if (duplicateName)
+            {
+                entry.key.push_back(' ');
+                entry.key.append(info.tagsAsString());
+            }
             catalog.tests_.push_back(std::move(entry));
         }
-        catalog.identity_ = identity.HexDigest();
         return catalog;
     }
 
@@ -213,7 +235,6 @@ namespace Progmasoft::Catch3::Runner
     Catalog::FromEntries(std::vector<TestEntry> entries)
     {
         Catalog catalog;
-        Sha256 identity;
         for (std::size_t index = 0; index < entries.size(); ++index)
         {
             TestEntry &entry = entries[index];
@@ -222,12 +243,25 @@ namespace Progmasoft::Catch3::Runner
             {
                 entry.key = entry.name;
             }
-            identity.Update(entry.key);
-            identity.Update("\n");
         }
         catalog.tests_ = std::move(entries);
-        catalog.identity_ = identity.HexDigest();
         return catalog;
+    }
+
+    const std::string &
+    Catalog::Identity() const
+    {
+        if (identity_.empty())
+        {
+            Sha256 identity;
+            for (const auto &entry : tests_)
+            {
+                identity.Update(entry.key);
+                identity.Update("\n");
+            }
+            identity_ = identity.HexDigest();
+        }
+        return identity_;
     }
 
     const TestEntry *

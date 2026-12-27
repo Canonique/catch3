@@ -106,11 +106,15 @@ namespace Progmasoft::Catch3::Runner::Scheduling
         std::thread outputReader;
         std::thread errorReader;
         bool ready = false;
+        bool forked = false;
         bool dedicated = false;
         bool quitting = false;
         bool outputClosed = false;
         bool errorsClosed = false;
+        bool timeoutProbed = false;
         bool killedForTimeout = false;
+        Clock::time_point killDeadline = Clock::time_point::max();
+        std::string outputBuffer;
         std::optional<std::uint32_t> seed;
         Clock::time_point started;
         std::optional<Job> job;

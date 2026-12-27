@@ -12,6 +12,8 @@
 
 #if !defined(_WIN32)
 #    include <dirent.h>
+#    include <fcntl.h>
+#    include <sys/stat.h>
 #endif
 
 namespace Progmasoft::Catch3::Runner
@@ -78,6 +80,7 @@ namespace Progmasoft::Catch3::Runner
         }
         const std::scoped_lock lock{ CurrentMutex() };
         Current() = directory;
+        Restamp(directory);
     }
 
     TemporaryDirectoryScope::~TemporaryDirectoryScope()
@@ -94,8 +97,28 @@ namespace Progmasoft::Catch3::Runner
         Current().clear();
     }
 
+    void
+    TemporaryDirectoryScope::EnsureEnvironment(
+        const std::string &directory) const
+    {
+        if (!active_ || directory.empty())
+        {
+            return;
+        }
+        for (const char *name : kVariables)
+        {
+            // NOLINTNEXTLINE(concurrency-mt-unsafe): worker test setup runs on
+            // the test thread
+            const char *current = std::getenv(name);
+            if (current == nullptr || directory != current)
+            {
+                SetVariable(name, directory);
+            }
+        }
+    }
+
     bool
-    TemporaryDirectoryScope::EnsureActive(const std::string &directory) const
+    TemporaryDirectoryScope::EnsureActive(const std::string &directory)
     {
         if (!active_ || directory.empty())
         {
@@ -109,22 +132,90 @@ namespace Progmasoft::Catch3::Runner
             std::filesystem::create_directories(directory, error);
             if (error || !IsRealDirectory(directory))
             {
+                stamped_ = false;
                 return false;
             }
+            Restamp(directory);
         }
         else if (error || !std::filesystem::is_directory(status)
                  || std::filesystem::is_symlink(status))
         {
+            stamped_ = false;
             return false;
         }
-        for (const char *name : kVariables)
-        {
-            if (ReadEnvironment(name) != directory)
-            {
-                SetVariable(name, directory);
-            }
-        }
+        EnsureEnvironment(directory);
         return true;
+    }
+
+    bool
+    TemporaryDirectoryScope::IsUntouchedEmpty(
+        const std::string &directory) const
+    {
+#if !defined(_WIN32)
+        if (!active_ || !stamped_ || directory.empty())
+        {
+            return false;
+        }
+        struct stat st{};
+        if (lstat(directory.c_str(), &st) != 0 || !S_ISDIR(st.st_mode))
+        {
+            return false;
+        }
+        if (static_cast<std::uint64_t>(st.st_dev) != dev_
+            || static_cast<std::uint64_t>(st.st_ino) != ino_)
+        {
+            return false;
+        }
+#    if defined(__APPLE__)
+        return st.st_mtimespec.tv_sec == 1 && st.st_mtimespec.tv_nsec == 0;
+#    else
+        return st.st_mtim.tv_sec == 1 && st.st_mtim.tv_nsec == 0;
+#    endif
+#else
+        static_cast<void>(directory);
+        return false;
+#endif
+    }
+
+    void
+    TemporaryDirectoryScope::Restamp(const std::string &directory)
+    {
+        stamped_ = false;
+#if !defined(_WIN32)
+        if (!active_ || directory.empty())
+        {
+            return;
+        }
+        struct timespec times[2]{};
+        times[0].tv_sec = 1;
+        times[0].tv_nsec = 0;
+        times[1].tv_sec = 1;
+        times[1].tv_nsec = 0;
+        if (utimensat(AT_FDCWD, directory.c_str(), times, AT_SYMLINK_NOFOLLOW)
+            != 0)
+        {
+            return;
+        }
+        struct stat st{};
+        if (lstat(directory.c_str(), &st) != 0 || !S_ISDIR(st.st_mode))
+        {
+            return;
+        }
+#    if defined(__APPLE__)
+        const bool matched
+            = st.st_mtimespec.tv_sec == 1 && st.st_mtimespec.tv_nsec == 0;
+#    else
+        const bool matched = st.st_mtim.tv_sec == 1 && st.st_mtim.tv_nsec == 0;
+#    endif
+        if (matched)
+        {
+            dev_ = static_cast<std::uint64_t>(st.st_dev);
+            ino_ = static_cast<std::uint64_t>(st.st_ino);
+            stamped_ = true;
+        }
+#else
+        static_cast<void>(directory);
+#endif
     }
 
     bool

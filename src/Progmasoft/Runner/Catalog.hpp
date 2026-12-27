@@ -89,10 +89,7 @@ namespace Progmasoft::Catch3::Runner
         /// A digest of every key in order. A worker reports it, so the runner
         /// knows the worker sees the same tests.
         [[nodiscard]] const std::string &
-        Identity() const noexcept
-        {
-            return identity_;
-        }
+        Identity() const;
 
         /// The tests the specs of `config` select, in registration order, as
         /// Catch2 selects them: hidden tests only when a spec names them.
@@ -104,6 +101,6 @@ namespace Progmasoft::Catch3::Runner
     private:
         std::vector<TestEntry> tests_;
         std::vector<Catch::TestCaseHandle> handles_;
-        std::string identity_;
+        mutable std::string identity_;
     };
 } // namespace Progmasoft::Catch3::Runner

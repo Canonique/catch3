@@ -113,6 +113,9 @@ namespace Catch {
         //! which may be gone by then.
         std::string endCapture();
 
+        void engageFatalConditionHandler() { m_fatalConditionhandler.engage(); }
+        void disengageFatalConditionHandler() noexcept { m_fatalConditionhandler.disengage(); }
+
     private:
         void assertionPassedFastPath( SourceLineInfo lineInfo );
         // Update the non-thread-safe m_totals from the atomic assertion counts.
@@ -165,6 +168,7 @@ namespace Catch {
         bool m_includeSuccessfulResults;
         // Caches m_config->shouldDebugBreak() to avoid vptr calls/allow inlining
         bool m_shouldDebugBreak;
+        bool m_prevFastAssertionEnabled = false;
     };
 
     void seedRng(IConfig const& config);
