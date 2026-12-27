@@ -32,6 +32,7 @@ Catch2 release.
 * [Data Generators (value parameterized tests)](generators.md#top)
 * [Other macros](other-macros.md#top)
 * [Micro benchmarking](benchmarks.md#top)
+* [Micro-benchmarking building blocks](micro-benchmarking.md#top)
 
 **Fine tuning:**
 * [Supplying your own main()](own-main.md#top)

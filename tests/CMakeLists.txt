@@ -172,6 +172,12 @@ add_executable(ProgmasoftSelfTest
   Progmasoft/Snapshot.tests.cpp
   Canonique/StructuredSnapshot.tests.cpp
   Canonique/Approval.tests.cpp
+  Canonique/BenchmarkClock.tests.cpp
+  Canonique/BenchmarkCompare.tests.cpp
+  Canonique/BenchmarkComplexity.tests.cpp
+  Canonique/BenchmarkDiagnosis.tests.cpp
+  Canonique/BenchmarkOptimizer.tests.cpp
+  Canonique/BenchmarkStats.tests.cpp
   Canonique/ChangeImpact.tests.cpp
   Canonique/Fixture.tests.cpp
   Canonique/GuidedGeneration.tests.cpp
