@@ -1,6 +1,4 @@
-<a id="top"></a>
-
-# Micro-benchmarking building blocks
+# <a id="top"></a>Micro-benchmarking building blocks
 
 `<Canonique/Catch3/Benchmark.hpp>` holds the parts needed to measure small
 pieces of code and to judge the numbers: barriers against the optimizer, clock
