@@ -7,6 +7,7 @@ based on Catch2 3.16.1; Catch2's own history is in
 [its release notes](https://github.com/catchorg/Catch2/blob/devel/docs/release-notes.md).
 
 **Contents**<br>
+[0.8.2](#082)<br>
 [0.8.1](#081)<br>
 [0.8.0](#080)<br>
 [0.7.0](#070)<br>
@@ -18,6 +19,37 @@ based on Catch2 3.16.1; Catch2's own history is in
 [0.3.0](#030)<br>
 [0.2.0](#020)<br>
 [0.1.0](#010)<br>
+
+
+## 0.8.2
+
+Released 2026-12-27.
+
+### Improvements
+
+* Zero-bloat inline assertion fast path: `INTERNAL_CATCH_TEST` and
+  `INTERNAL_CATCH_THAT` store `Catch::AssertionInfo` as `static constexpr` in
+  `.rodata` and skip out-of-line calls on passing assertions via a single
+  `CATCH_INTERNAL_LIKELY` branch and `CATCH_INTERNAL_COLD` slow helpers,
+  cutting both compilation time and runtime overhead while preserving full
+  temporary lifetime and failure/exception diagnostics.
+* Contiguous test registration and zero-allocation per-test engine path:
+  function-pointer `TEST_CASE` registrations are emplaced in contiguous
+  `std::deque` slabs, `TestCaseInfo` avoids unused filename-tag reservations,
+  `TrackerContext` reuses root and test-case `SectionTracker` instances across
+  tests, `FatalConditionHandler` is reference-counted once per run instead of
+  re-engaging per test, `OutputRedirect` skips empty stream copies, and
+  `TestExecutor` dispatches directly to `ProtocolListener` when no custom
+  listeners are registered.
+* Fast discovery, O(N) planning, and POSIX worker supervision: `Catalog::Load`
+  checks duplicate test names in O(N) before sorting, `--list=names` streams
+  from the registry without copying entries, single exact-name in-process
+  filters load only matching entries, `MakePlan` skips SHA-256 fingerprinting
+  and tree maps when history/incremental/dependencies are inactive, POSIX
+  workers fork single-threaded coordinators and multiplex via single-threaded
+  `poll()` with `pidfd_open` exit waits, zero-JSON passing-test wire paths,
+  `SIGUSR1` on-demand hang probing, and symlink-safe sentinel temporary
+  directories.
 
 
 ## 0.8.1
