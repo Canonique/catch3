@@ -1,24 +1,26 @@
 // Copyright (c) 2026 Progmasoft.
 // SPDX-License-Identifier: LGPL-3.0-or-later
-#include <atomic>
 #include <Progmasoft/Catch3/AssertionResult.hpp>
 #include <Progmasoft/Catch3/Config.hpp>
-#include <Progmasoft/Catch3/TestCaseInfo.hpp>
-#include <Progmasoft/Catch3/Interfaces/IRegistryHub.hpp>
-#include <Progmasoft/Catch3/Interfaces/IEventListener.hpp>
 #include <Progmasoft/Catch3/Interfaces/EventListenerFactory.hpp>
+#include <Progmasoft/Catch3/Interfaces/IEventListener.hpp>
+#include <Progmasoft/Catch3/Interfaces/IRegistryHub.hpp>
 #include <Progmasoft/Catch3/Internal/Context.hpp>
 #include <Progmasoft/Catch3/Internal/ReporterRegistry.hpp>
 #include <Progmasoft/Catch3/Internal/RunContext.hpp>
 #include <Progmasoft/Catch3/Internal/StdStreams.hpp>
 #include <Progmasoft/Catch3/Internal/StringManip.hpp>
 #include <Progmasoft/Catch3/Reporters/Multi.hpp>
+#include <Progmasoft/Catch3/TestCaseInfo.hpp>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <mutex>
 #include <optional>
 #include <sstream>
+#include <system_error>
 #include <utility>
 
 #include "Execution.hpp"
@@ -74,7 +76,8 @@ namespace Progmasoft::Catch3::Runner
         public:
             ProtocolListener(const Catch::IConfig *config,
                              EventSink sink,
-                             bool includeSuccessful)
+                             bool includeSuccessful,
+                             bool trackAssertionStarts)
                 : IEventListener{ config }
                 , sink_{ std::move(sink) }
                 , includeSuccessful_{ includeSuccessful }
@@ -82,21 +85,33 @@ namespace Progmasoft::Catch3::Runner
                 // Captured output belongs to the test that printed it.
                 m_preferences.shouldRedirectStdOut = true;
                 m_preferences.shouldReportAllAssertions = includeSuccessful;
-                // The start of every assertion, for the location of a crash
-                // or a hang.
-                m_preferences.shouldReportAllAssertionStarts = true;
+                // Only worker processes report periodic assertion locations
+                // for external hang/crash diagnostics; in-process runs have
+                // no external watchdog and take the zero-overhead fast path.
+                m_preferences.shouldReportAllAssertionStarts
+                    = trackAssertionStarts;
             }
 
             void
-            Begin(std::size_t index, std::size_t attempt)
+            Begin(std::size_t index,
+                  std::size_t attempt,
+                  const std::string &tempDir,
+                  bool keepTempOnFailure,
+                  bool recordSections)
             {
                 index_ = index;
                 attempt_ = attempt;
+                tempDir_ = tempDir;
+                keepTempOnFailure_ = keepTempOnFailure;
+                recordSections_ = recordSections;
                 depth_ = 0;
                 sections_.clear();
                 sectionStarts_.clear();
+                openSectionLines_.clear();
+                flushedSectionCount_ = 0;
                 firstCategory_ = FailureCategory::kNone;
-                lastLocation_.clear();
+                lastLineInfo_ = Catch::SourceLineInfo{ nullptr, 0 };
+                assertionStarts_ = 0;
                 lastSentLocation_ = Clock::time_point{};
             }
 
@@ -116,10 +131,6 @@ namespace Progmasoft::Catch3::Runner
             testCaseStarting(const Catch::TestCaseInfo &) override
             {
                 start_ = Clock::now();
-                JsonValue message = Message("start");
-                message.Set("index", index_);
-                message.Set("attempt", attempt_);
-                sink_(message);
             }
 
             void
@@ -131,6 +142,8 @@ namespace Progmasoft::Catch3::Runner
                 depth_ = 0;
                 sections_.clear();
                 sectionStarts_.clear();
+                openSectionLines_.clear();
+                flushedSectionCount_ = 0;
             }
 
             void
@@ -143,15 +156,24 @@ namespace Progmasoft::Catch3::Runner
                     return;
                 }
                 sections_.push_back(info.name);
-                sectionStarts_.push_back(Clock::now());
-                JsonValue message = Message("section");
-                message.Set("begin", true);
-                message.Set("name", info.name);
-                message.Set("file", std::string{ info.lineInfo.file });
-                message.Set("line", info.lineInfo.line);
-                message.Set("depth", sections_.size() - 1);
-                message.Set("at", MicrosecondsBetween(start_, Clock::now()));
-                sink_(message);
+                if (recordSections_)
+                {
+                    const auto now = Clock::now();
+                    sectionStarts_.push_back(now);
+                    JsonValue message = Message("section");
+                    message.Set("begin", true);
+                    message.Set("name", info.name);
+                    message.Set("file", std::string{ info.lineInfo.file });
+                    message.Set("line", info.lineInfo.line);
+                    message.Set("depth", sections_.size() - 1);
+                    message.Set("at", MicrosecondsBetween(start_, now));
+                    sink_(message);
+                    flushedSectionCount_ = sections_.size();
+                }
+                else
+                {
+                    openSectionLines_.push_back(info.lineInfo);
+                }
             }
 
             void
@@ -185,31 +207,61 @@ namespace Progmasoft::Catch3::Runner
                 {
                     return;
                 }
-                const auto now = Clock::now();
-                JsonValue message = Message("section");
-                message.Set("begin", false);
-                message.Set("depth", sections_.size() - 1);
-                message.Set("at", MicrosecondsBetween(start_, now));
-                message.Set("duration",
-                            MicrosecondsBetween(sectionStarts_.back(), now));
-                sink_(message);
+                const std::size_t depthIndex = sections_.size() - 1;
+                if (recordSections_ || depthIndex < flushedSectionCount_)
+                {
+                    const auto now = Clock::now();
+                    JsonValue message = Message("section");
+                    message.Set("begin", false);
+                    message.Set("depth", depthIndex);
+                    message.Set("at", MicrosecondsBetween(start_, now));
+                    const auto startedAt = depthIndex < sectionStarts_.size()
+                                               ? sectionStarts_[depthIndex]
+                                               : start_;
+                    message.Set("duration",
+                                MicrosecondsBetween(startedAt, now));
+                    sink_(message);
+                    if (depthIndex < flushedSectionCount_)
+                    {
+                        flushedSectionCount_ = depthIndex;
+                    }
+                }
                 sections_.pop_back();
-                sectionStarts_.pop_back();
+                if (!sectionStarts_.empty())
+                {
+                    sectionStarts_.pop_back();
+                }
+                if (!openSectionLines_.empty())
+                {
+                    openSectionLines_.pop_back();
+                }
             }
 
             void
             assertionStarting(const Catch::AssertionInfo &info) override
             {
-                lastLocation_ = Location(info.lineInfo);
-                // A hang is only noticed from outside, so the location goes
-                // out now and then rather than with every assertion.
-                const auto now = Clock::now();
-                if (now - lastSentLocation_ > std::chrono::milliseconds(200))
+                lastLineInfo_ = info.lineInfo;
+                // A hang is only noticed from outside: report the first
+                // assertion so a hang right after it has a location, then poll
+                // sparsely and emit again only every 200 ms.
+                const std::uint64_t count = assertionStarts_++;
+                if (count < 8U || (count & 255U) == 0U)
                 {
-                    lastSentLocation_ = now;
-                    JsonValue message = Message("at");
-                    message.Set("location", lastLocation_);
-                    sink_(message);
+                    const auto now = Clock::now();
+                    const bool first = lastSentLocation_ == Clock::time_point{};
+                    if (first
+                        || now - lastSentLocation_
+                               > std::chrono::milliseconds(200))
+                    {
+                        lastSentLocation_ = now;
+                        if (!first)
+                        {
+                            FlushOpenSections(now);
+                        }
+                        JsonValue message = Message("at");
+                        message.Set("location", Location(lastLineInfo_));
+                        sink_(message);
+                    }
                 }
             }
 
@@ -342,6 +394,28 @@ namespace Progmasoft::Catch3::Runner
                 {
                     message.Set("stderr", stats.stdErr);
                 }
+                if (!tempDir_.empty() && !IsDirectoryEmpty(tempDir_))
+                {
+                    if (keepTempOnFailure_ && IsFailure(outcome))
+                    {
+                        const std::string preserved
+                            = tempDir_ + "-keep-" + std::to_string(index_) + "-"
+                              + std::to_string(attempt_) + "-"
+                              + std::to_string(++keptCounter_);
+                        std::error_code error;
+                        std::filesystem::rename(tempDir_, preserved, error);
+                        if (!error)
+                        {
+                            std::filesystem::create_directories(tempDir_,
+                                                                error);
+                            message.Set("keptTemp", preserved);
+                        }
+                    }
+                    else
+                    {
+                        ClearDirectoryContents(tempDir_);
+                    }
+                }
                 sink_(message);
             }
 
@@ -352,23 +426,63 @@ namespace Progmasoft::Catch3::Runner
             void
             fatalErrorEncountered(Catch::StringRef error) override
             {
+                FlushOpenSections(Clock::now());
                 JsonValue message = Message("fatal");
                 message.Set("message", std::string{ error });
-                message.Set("location", lastLocation_);
+                message.Set("location",
+                            lastLineInfo_.file != nullptr
+                                ? Location(lastLineInfo_)
+                                : std::string{});
                 sink_(message);
             }
 
         private:
+            void
+            FlushOpenSections(Clock::time_point now)
+            {
+                if (recordSections_ || flushedSectionCount_ >= sections_.size())
+                {
+                    return;
+                }
+                for (std::size_t depth = flushedSectionCount_;
+                     depth < sections_.size();
+                     ++depth)
+                {
+                    JsonValue message = Message("section");
+                    message.Set("begin", true);
+                    message.Set("name", sections_[depth]);
+                    if (depth < openSectionLines_.size()
+                        && openSectionLines_[depth].file != nullptr)
+                    {
+                        message.Set(
+                            "file",
+                            std::string{ openSectionLines_[depth].file });
+                        message.Set("line", openSectionLines_[depth].line);
+                    }
+                    message.Set("depth", depth);
+                    message.Set("at", MicrosecondsBetween(start_, now));
+                    sink_(message);
+                }
+                flushedSectionCount_ = sections_.size();
+            }
+
             EventSink sink_;
             bool includeSuccessful_;
             std::size_t index_ = 0;
             std::size_t attempt_ = 0;
+            std::string tempDir_;
+            bool keepTempOnFailure_ = true;
+            bool recordSections_ = false;
+            std::size_t keptCounter_ = 0;
             std::size_t depth_ = 0;
             std::vector<std::string> sections_;
             std::vector<Clock::time_point> sectionStarts_;
+            std::vector<Catch::SourceLineInfo> openSectionLines_;
+            std::size_t flushedSectionCount_ = 0;
             Clock::time_point start_;
             FailureCategory firstCategory_ = FailureCategory::kNone;
-            std::string lastLocation_;
+            Catch::SourceLineInfo lastLineInfo_{ nullptr, 0 };
+            std::uint64_t assertionStarts_ = 0;
             Clock::time_point lastSentLocation_;
         };
     } // namespace
@@ -441,6 +555,8 @@ namespace Progmasoft::Catch3::Runner
         const Catalog &catalog;
         ProtocolListener *listener = nullptr;
         std::optional<Catch::RunContext> context;
+        std::string activeTempDir;
+        std::optional<TemporaryDirectoryScope> tempScope;
 
         State(const Catch::ConfigData &data, const Catalog &knownTests)
             : config{ data }
@@ -456,21 +572,21 @@ namespace Progmasoft::Catch3::Runner
                                           catalog) }
     {
         Catch::getCurrentMutableContext().setConfig(&state_->config);
-        auto multi
-            = std::make_unique<Catch::MultiReporter>(&state_->config);
+        auto multi = std::make_unique<Catch::MultiReporter>(&state_->config);
         for (const auto &factory :
              Catch::getRegistryHub().getReporterRegistry().getListeners())
         {
             multi->addListener(factory->create(&state_->config));
         }
-        auto listener = std::make_unique<ProtocolListener>(
-            &state_->config,
-            std::move(sink),
-            options.includeSuccessful);
+        auto listener
+            = std::make_unique<ProtocolListener>(&state_->config,
+                                                 std::move(sink),
+                                                 options.includeSuccessful,
+                                                 !options.inProcess);
         state_->listener = listener.get();
-        multi->addReporter(std::move( listener ));
+        multi->addReporter(std::move(listener));
         Catch::seedRng(state_->config);
-        state_->context.emplace(&state_->config, std::move( multi ));
+        state_->context.emplace(&state_->config, std::move(multi));
         static const bool registered
             = std::atexit(&WriteCapturedOutputAtExit) == 0;
         static_cast<void>(registered);
@@ -480,20 +596,35 @@ namespace Progmasoft::Catch3::Runner
     {
         // The run context reports the end of the run to the listeners.
         state_->context.reset();
+        state_->tempScope.reset();
         Catch::getCurrentMutableContext().setConfig(nullptr);
     }
 
     void
     TestExecutor::Run(std::size_t index,
                       std::size_t attempt,
-                      const std::string &temporaryDirectory)
+                      const std::string &temporaryDirectory,
+                      bool keepTempOnFailure,
+                      bool recordSections)
     {
         if (index >= state_->catalog.Handles().size())
         {
             return;
         }
-        const TemporaryDirectoryScope scope{ temporaryDirectory };
-        state_->listener->Begin(index, attempt);
+        if (temporaryDirectory != state_->activeTempDir)
+        {
+            state_->tempScope.reset();
+            state_->activeTempDir = temporaryDirectory;
+            if (!temporaryDirectory.empty())
+            {
+                state_->tempScope.emplace(temporaryDirectory);
+            }
+        }
+        state_->listener->Begin(index,
+                                attempt,
+                                temporaryDirectory,
+                                keepTempOnFailure,
+                                recordSections);
         runningState.store(state_.get());
         static_cast<void>(
             state_->context->runTest(state_->catalog.Handles()[index]));
@@ -588,11 +719,16 @@ namespace Progmasoft::Catch3::Runner
             }
             if (kind == "run")
             {
+                const bool keepTemp = (*command)["keepTemp"].AsBoolean(true);
+                const bool recordSections
+                    = (*command)["sections"].AsBoolean(false);
                 executor.Run(
                     static_cast<std::size_t>((*command)["index"].AsUnsigned()),
                     static_cast<std::size_t>(
                         (*command)["attempt"].AsUnsigned()),
-                    (*command)["temp"].AsString());
+                    (*command)["temp"].AsString(),
+                    keepTemp,
+                    recordSections);
             }
         }
         return 0;

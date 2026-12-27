@@ -506,6 +506,7 @@ namespace Catch {
     }
 
     void RunContext::notifyAssertionStarted( AssertionInfo const& info ) {
+        Detail::g_lastKnownLineInfo = info.lineInfo;
         if (m_reportAssertionStarting) {
             // A scope guard: it is never read.
             // cppcheck-suppress unreadVariable

@@ -139,7 +139,9 @@ TEST_CASE("Matchers say whether they only refer to their operands",
     STATIC_REQUIRE_FALSE(kBorrows<decltype(generic)>);
 
     const std::vector<int> numbers{ 1 };
-    const auto isOne = [](int number) { return number == 1; };
+    const auto isOne = [](int number) {
+        return number == 1;
+    };
     STATIC_REQUIRE(kBorrows<decltype(Matchers::AllMatch(typed))>);
     STATIC_REQUIRE(kBorrows<decltype(Matchers::AnyMatch(typed && typed))>);
     STATIC_REQUIRE(kBorrows<decltype(Matchers::Contains(typed))>);
@@ -191,6 +193,17 @@ TEST_CASE("Text is compared at both ends and in the middle",
     CHECK_THAT("Ab", Matchers::EndsWith("aB", Catch::CaseSensitive::No));
     CHECK_THAT("b", !Matchers::EndsWith("ab"));
     CHECK_THAT("ab", !Matchers::Equals("a"));
+    CHECK_THAT("alpha beta gamma", Matchers::ContainsSubstring("beta"));
+    CHECK_THAT("alpha beta gamma", !Matchers::ContainsSubstring("Beta"));
+    CHECK_THAT("alpha", Matchers::ContainsSubstring(""));
+    CHECK_THAT("alpha", Matchers::StartsWith("alp"));
+    CHECK_THAT("alpha", !Matchers::StartsWith("Alp"));
+    CHECK_THAT("alpha", !Matchers::StartsWith("alphabet"));
+    CHECK_THAT("alpha", Matchers::EndsWith("pha"));
+    CHECK_THAT("alpha", !Matchers::EndsWith("Pha"));
+    CHECK_THAT("alpha", !Matchers::EndsWith("prealpha"));
+    CHECK_THAT("alpha", Matchers::Equals("alpha"));
+    CHECK_THAT("alpha", !Matchers::Equals("Alpha"));
     CHECK(Matchers::Equals("A", Catch::CaseSensitive::No).toString()
           == "equals: \"A\" (case insensitive)");
 }

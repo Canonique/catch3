@@ -1,22 +1,25 @@
 // Copyright (c) 2026 Progmasoft.
 // SPDX-License-Identifier: LGPL-3.0-or-later
-#include "TemporaryDirectory.hpp"
-
-#include "Process.hpp"
-
 #include <Progmasoft/Catch3/Runner.hpp>
-
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <mutex>
 #include <system_error>
+
+#include "Process.hpp"
+#include "TemporaryDirectory.hpp"
+
+#if !defined(_WIN32)
+#    include <dirent.h>
+#endif
 
 namespace Progmasoft::Catch3::Runner
 {
     namespace
     {
-        constexpr std::array<const char *, 3> kVariables = {
-            "TMPDIR", "TMP", "TEMP"};
+        constexpr std::array<const char *, 3> kVariables
+            = { "TMPDIR", "TMP", "TEMP" };
 
         std::mutex &
         CurrentMutex()
@@ -73,7 +76,7 @@ namespace Progmasoft::Catch3::Runner
             }
             SetVariable(kVariables[index], directory);
         }
-        const std::scoped_lock lock{CurrentMutex()};
+        const std::scoped_lock lock{ CurrentMutex() };
         Current() = directory;
     }
 
@@ -87,8 +90,60 @@ namespace Progmasoft::Catch3::Runner
         {
             SetVariable(kVariables[index], previous_[index]);
         }
-        const std::scoped_lock lock{CurrentMutex()};
+        const std::scoped_lock lock{ CurrentMutex() };
         Current().clear();
+    }
+
+    bool
+    IsDirectoryEmpty(const std::string &directory)
+    {
+        if (directory.empty())
+        {
+            return true;
+        }
+#if !defined(_WIN32)
+        DIR *dir = opendir(directory.c_str());
+        if (dir == nullptr)
+        {
+            return true;
+        }
+        bool empty = true;
+        while (const dirent *entry = readdir(dir))
+        {
+            if (std::strcmp(entry->d_name, ".") != 0
+                && std::strcmp(entry->d_name, "..") != 0)
+            {
+                empty = false;
+                break;
+            }
+        }
+        closedir(dir);
+        return empty;
+#else
+        std::error_code error;
+        const bool empty = std::filesystem::is_empty(directory, error);
+        return error ? true : empty;
+#endif
+    }
+
+    void
+    ClearDirectoryContents(const std::string &directory)
+    {
+        if (directory.empty())
+        {
+            return;
+        }
+        std::error_code error;
+        for (const auto &entry :
+             std::filesystem::directory_iterator(directory, error))
+        {
+            if (error)
+            {
+                break;
+            }
+            std::error_code removeError;
+            std::filesystem::remove_all(entry.path(), removeError);
+        }
     }
 } // namespace Progmasoft::Catch3::Runner
 
@@ -98,14 +153,14 @@ namespace Progmasoft::Catch3
     TestTemporaryDirectory()
     {
         {
-            const std::scoped_lock lock{Runner::CurrentMutex()};
+            const std::scoped_lock lock{ Runner::CurrentMutex() };
             if (!Runner::Current().empty())
             {
-                return std::filesystem::path{Runner::Current()};
+                return std::filesystem::path{ Runner::Current() };
             }
         }
         std::error_code error;
         auto directory = std::filesystem::temp_directory_path(error);
-        return error ? std::filesystem::path{"."} : directory;
+        return error ? std::filesystem::path{ "." } : directory;
     }
 } // namespace Progmasoft::Catch3

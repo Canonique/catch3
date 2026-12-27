@@ -1,5 +1,8 @@
 // Copyright (c) 2026 Progmasoft.
 // SPDX-License-Identifier: LGPL-3.0-or-later
+#include <Progmasoft/Catch3.hpp>
+#include <Progmasoft/Catch3/Matchers/String.hpp>
+#include <Progmasoft/Catch3/TestMacros.hpp>
 #include <Progmasoft/Runner/Analysis.hpp>
 #include <Progmasoft/Runner/Files.hpp>
 #include <Progmasoft/Runner/Git.hpp>
@@ -9,14 +12,10 @@
 #include <Progmasoft/Runner/Options.hpp>
 #include <Progmasoft/Runner/Planner.hpp>
 #include <Progmasoft/Runner/ResultsJson.hpp>
-
-#include <Progmasoft/Catch3.hpp>
-
-#include <Progmasoft/Catch3/TestMacros.hpp>
-#include <Progmasoft/Catch3/Matchers/String.hpp>
-
+#include <Progmasoft/Runner/TemporaryDirectory.hpp>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <set>
 #include <thread>
 #include <vector>
@@ -28,7 +27,7 @@ namespace
     using Catch::Matchers::ContainsSubstring;
 
     Runner::Options
-    Parse(const std::vector<std::string>& arguments)
+    Parse(const std::vector<std::string> &arguments)
     {
         auto options = Runner::ParseOptions(arguments);
         INFO((options ? std::string{} : options.GetError().Message()));
@@ -37,7 +36,7 @@ namespace
     }
 
     std::string
-    ParseError(const std::vector<std::string>& arguments)
+    ParseError(const std::vector<std::string> &arguments)
     {
         auto options = Runner::ParseOptions(arguments);
         REQUIRE_FALSE(options);
@@ -71,7 +70,7 @@ TEST_CASE("JSON reads back what it writes", "[progmasoft][runner][json]")
     list.Append(Runner::JsonValue::Object());
     value.Set("list", list);
 
-    for (const std::string &text : {value.ToString(), value.ToPrettyString()})
+    for (const std::string &text : { value.ToString(), value.ToPrettyString() })
     {
         auto parsed = Runner::ParseJson(text);
         REQUIRE(parsed);
@@ -92,8 +91,15 @@ TEST_CASE("JSON reads back what it writes", "[progmasoft][runner][json]")
 
 TEST_CASE("JSON refuses what is not JSON", "[progmasoft][runner][json]")
 {
-    for (const char *text : {"", "{", "[1,]", "{\"a\" 1}", "tru", "1 2",
-                             "\"unterminated", R"("\x")", "01e"})
+    for (const char *text : { "",
+                              "{",
+                              "[1,]",
+                              "{\"a\" 1}",
+                              "tru",
+                              "1 2",
+                              "\"unterminated",
+                              R"("\x")",
+                              "01e" })
     {
         CAPTURE(text);
         CHECK_FALSE(Runner::ParseJson(text));
@@ -103,38 +109,41 @@ TEST_CASE("JSON refuses what is not JSON", "[progmasoft][runner][json]")
     CHECK_FALSE(Runner::ParseJson(deep));
 }
 
-TEST_CASE("Any string survives a trip through JSON", "[progmasoft][runner][json]")
+TEST_CASE("Any string survives a trip through JSON",
+          "[progmasoft][runner][json]")
 {
-    const auto result = ForAll(Gen::Strings(Gen::Integers<char>(),
-                                            SizeRange{0, 64}),
-                               [](const std::string &text) {
-                                   Runner::JsonValue value{text};
-                                   auto parsed =
-                                       Runner::ParseJson(value.ToString());
-                                   return parsed && parsed->AsString() == text;
-                               });
+    const auto result
+        = ForAll(Gen::Strings(Gen::Integers<char>(), SizeRange{ 0, 64 }),
+                 [](const std::string &text) {
+                     Runner::JsonValue value{ text };
+                     auto parsed = Runner::ParseJson(value.ToString());
+                     return parsed && parsed->AsString() == text;
+                 });
     INFO(result.Describe());
     CHECK(result.Status == PropertyStatus::kPassed);
 }
 
-TEST_CASE("The command line is typed and checked", "[progmasoft][runner][options]")
+TEST_CASE("The command line is typed and checked",
+          "[progmasoft][runner][options]")
 {
-    const auto options = Parse({"--jobs=8",
-                                "-j", "3",
-                                "--timeout=1.5",
-                                "--retries=4",
-                                "--shard=2/5",
-                                "--order=declared",
-                                "--seed=17",
-                                "--select=smart",
-                                "-c", "outer",
-                                "--path-filter=g:2",
-                                "[fast]",
-                                "~[slow]",
-                                "--",
-                                "--looks-like-an-option"});
+    const auto options = Parse({ "--jobs=8",
+                                 "-j",
+                                 "3",
+                                 "--timeout=1.5",
+                                 "--retries=4",
+                                 "--shard=2/5",
+                                 "--order=declared",
+                                 "--seed=17",
+                                 "--select=smart",
+                                 "-c",
+                                 "outer",
+                                 "--path-filter=g:2",
+                                 "[fast]",
+                                 "~[slow]",
+                                 "--",
+                                 "--looks-like-an-option" });
     CHECK(options.jobs == 3);
-    CHECK(options.timeout == std::chrono::milliseconds{1500});
+    CHECK(options.timeout == std::chrono::milliseconds{ 1500 });
     CHECK(options.timeoutGiven);
     CHECK(options.retryMode == Runner::RetryMode::kAlways);
     CHECK(options.retries == 4);
@@ -144,58 +153,73 @@ TEST_CASE("The command line is typed and checked", "[progmasoft][runner][options
     CHECK(options.seed == 17);
     CHECK(options.seedGiven);
     CHECK(options.selection == Runner::Selection::kSmart);
-    CHECK(options.sections == std::vector<std::string>{"outer"});
-    CHECK(options.paths == std::vector<std::string>{"g:2"});
-    CHECK(options.testSpecs ==
-          std::vector<std::string>{"[fast]", "~[slow]", "--looks-like-an-option"});
+    CHECK(options.sections == std::vector<std::string>{ "outer" });
+    CHECK(options.paths == std::vector<std::string>{ "g:2" });
+    CHECK(options.testSpecs
+          == std::vector<std::string>{ "[fast]",
+                                       "~[slow]",
+                                       "--looks-like-an-option" });
 
-    CHECK(Parse({"--fail-fast"}).failFast == 1);
-    CHECK(Parse({"--fail-fast=3"}).failFast == 3);
-    CHECK(Parse({"--list=json"}).mode == Runner::Mode::kListTests);
-    CHECK(Parse({"--retries=off"}).retryMode == Runner::RetryMode::kOff);
+    CHECK(Parse({ "--fail-fast" }).failFast == 1);
+    CHECK(Parse({ "--fail-fast=3" }).failFast == 3);
+    CHECK(Parse({ "--list=json" }).mode == Runner::Mode::kListTests);
+    CHECK(Parse({ "--retries=off" }).retryMode == Runner::RetryMode::kOff);
 }
 
-TEST_CASE("Command line mistakes are explained", "[progmasoft][runner][options]")
+TEST_CASE("Command line mistakes are explained",
+          "[progmasoft][runner][options]")
 {
-    CHECK_THAT(ParseError({"--jbos=2"}), ContainsSubstring("did you mean --jobs?"));
-    CHECK_THAT(ParseError({"--jobs"}), ContainsSubstring("needs a value"));
-    CHECK_THAT(ParseError({"--jobs=many"}), ContainsSubstring("whole number"));
-    CHECK_THAT(ParseError({"--shard=4/4"}), ContainsSubstring("INDEX below"));
-    CHECK_THAT(ParseError({"--order=sideways"}),
+    CHECK_THAT(ParseError({ "--jbos=2" }),
+               ContainsSubstring("did you mean --jobs?"));
+    CHECK_THAT(ParseError({ "--jobs" }), ContainsSubstring("needs a value"));
+    CHECK_THAT(ParseError({ "--jobs=many" }),
+               ContainsSubstring("whole number"));
+    CHECK_THAT(ParseError({ "--shard=4/4" }), ContainsSubstring("INDEX below"));
+    CHECK_THAT(ParseError({ "--order=sideways" }),
                ContainsSubstring("priority, declared, name, random"));
-    CHECK_THAT(ParseError({"--success=yes"}), ContainsSubstring("takes no value"));
-    CHECK_THAT(ParseError({"--path-filter=x:1"}), ContainsSubstring("c:SECTION"));
+    CHECK_THAT(ParseError({ "--success=yes" }),
+               ContainsSubstring("takes no value"));
+    CHECK_THAT(ParseError({ "--path-filter=x:1" }),
+               ContainsSubstring("c:SECTION"));
 }
 
 TEST_CASE("A worker is started with what changes how tests behave",
           "[progmasoft][runner][options]")
 {
-    auto options = Parse({"--success", "--seed=99", "--section=s", "--warn=no-assertions"});
+    auto options = Parse(
+        { "--success", "--seed=99", "--section=s", "--warn=no-assertions" });
     const auto arguments = Runner::WorkerArguments(options);
     auto worker = Runner::ParseOptions(arguments);
     REQUIRE(worker);
     CHECK(worker->mode == Runner::Mode::kWorker);
     CHECK(worker->includeSuccessful);
     CHECK(worker->seed == 99);
-    CHECK(worker->sections == std::vector<std::string>{"s"});
+    CHECK(worker->sections == std::vector<std::string>{ "s" });
     CHECK(worker->warnNoAssertions);
-    CHECK(worker->benchmarkConfidenceInterval == options.benchmarkConfidenceInterval);
+    CHECK(worker->benchmarkConfidenceInterval
+          == options.benchmarkConfidenceInterval);
 }
 
-TEST_CASE("SHA-256 matches the published test vectors", "[progmasoft][runner][hash]")
+TEST_CASE("SHA-256 matches the published test vectors",
+          "[progmasoft][runner][hash]")
 {
-    CHECK(Runner::Sha256Hex("") ==
-          "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
-    CHECK(Runner::Sha256Hex("abc") ==
-          "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
-    CHECK(Runner::Sha256Hex(
-              "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq") ==
-          "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
-    CHECK(Runner::Sha256Hex(std::string(1000000, 'a')) ==
-          "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
+    CHECK(
+        Runner::Sha256Hex("")
+        == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    CHECK(
+        Runner::Sha256Hex("abc")
+        == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    CHECK(
+        Runner::Sha256Hex(
+            "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")
+        == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
+    CHECK(
+        Runner::Sha256Hex(std::string(1000000, 'a'))
+        == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
 }
 
-TEST_CASE("History predicts failures and finds flakiness", "[progmasoft][runner][history]")
+TEST_CASE("History predicts failures and finds flakiness",
+          "[progmasoft][runner][history]")
 {
     Runner::TestHistory fresh;
     CHECK(fresh.FailureProbability() == 0.3);
@@ -225,11 +249,12 @@ TEST_CASE("History predicts failures and finds flakiness", "[progmasoft][runner]
     CHECK(flaky.FlakyEvents(20) == 2);
 }
 
-TEST_CASE("History quarantines flaky tests and releases them", "[progmasoft][runner][history]")
+TEST_CASE("History quarantines flaky tests and releases them",
+          "[progmasoft][runner][history]")
 {
     std::error_code error;
-    const auto directory = std::filesystem::temp_directory_path(error) /
-                           ("catch3-history-" + Runner::UniqueName());
+    const auto directory = std::filesystem::temp_directory_path(error)
+                           / ("catch3-history-" + Runner::UniqueName());
     const auto file = Runner::HistoryFile(directory, "binary name");
     CHECK(file.filename() == "binary_name.history.json");
 
@@ -269,8 +294,8 @@ TEST_CASE("A history held by another run is left alone",
           "[progmasoft][runner][history]")
 {
     std::error_code error;
-    const auto directory = std::filesystem::temp_directory_path(error) /
-                           ("catch3-history-" + Runner::UniqueName());
+    const auto directory = std::filesystem::temp_directory_path(error)
+                           / ("catch3-history-" + Runner::UniqueName());
     const auto file = Runner::HistoryFile(directory, "locked");
     RunResult run;
     TestResult test;
@@ -278,10 +303,14 @@ TEST_CASE("A history held by another run is left alone",
     test.outcome = Outcome::kPassed;
     run.tests.push_back(test);
     {
-        const Runner::FileLock held{file, std::chrono::seconds(1)};
+        const Runner::FileLock held{ file, std::chrono::seconds(1) };
         REQUIRE(held.Held());
-        auto blocked = Runner::History::Commit(
-            file, run, {}, {}, {}, std::chrono::milliseconds(50));
+        auto blocked = Runner::History::Commit(file,
+                                               run,
+                                               {},
+                                               {},
+                                               {},
+                                               std::chrono::milliseconds(50));
         REQUIRE_FALSE(blocked);
         CHECK_THAT(blocked.GetError().Message(),
                    ContainsSubstring("holds the lock"));
@@ -295,8 +324,8 @@ TEST_CASE("Runs that finish together all reach the history",
           "[progmasoft][runner][history]")
 {
     std::error_code error;
-    const auto directory = std::filesystem::temp_directory_path(error) /
-                           ("catch3-history-" + Runner::UniqueName());
+    const auto directory = std::filesystem::temp_directory_path(error)
+                           / ("catch3-history-" + Runner::UniqueName());
     const auto file = Runner::HistoryFile(directory, "parallel");
     std::vector<std::thread> threads;
     threads.reserve(8);
@@ -329,7 +358,8 @@ TEST_CASE("Stable shards do not depend on the order or the machine",
     std::vector<std::size_t> sizes(4, 0);
     for (int index = 0; index < 4000; ++index)
     {
-        const auto shard = Runner::StableShard("test " + std::to_string(index), 4);
+        const auto shard
+            = Runner::StableShard("test " + std::to_string(index), 4);
         REQUIRE(shard < 4);
         ++sizes[shard];
     }
@@ -337,8 +367,8 @@ TEST_CASE("Stable shards do not depend on the order or the machine",
     {
         CHECK(size > 800);
     }
-    CHECK(Runner::StableShard("parser parses", 7) ==
-          Runner::StableShard("parser parses", 7));
+    CHECK(Runner::StableShard("parser parses", 7)
+          == Runner::StableShard("parser parses", 7));
 }
 
 TEST_CASE("Failure signatures ignore numbers and addresses",
@@ -358,7 +388,8 @@ TEST_CASE("Failure signatures ignore numbers and addresses",
     CHECK(Runner::FailureSignature(first) == Runner::FailureSignature(second));
     Attempt elsewhere = first;
     elsewhere.assertions.front().line = 34;
-    CHECK(Runner::FailureSignature(first) != Runner::FailureSignature(elsewhere));
+    CHECK(Runner::FailureSignature(first)
+          != Runner::FailureSignature(elsewhere));
     CHECK_THAT(Runner::FailureSignature(first), ContainsSubstring("sig-"));
 
     CHECK(Runner::QuoteTestSpec("a, [b] *c") == "a\\, \\[b\\] \\*c");
@@ -370,20 +401,20 @@ TEST_CASE("A run report reads back what it wrote", "[progmasoft][runner][json]")
     run.binary = "tests";
     run.seed = 7;
     run.shardCount = 3;
-    run.notes = {"a note"};
+    run.notes = { "a note" };
     TestResult test;
     test.id = "Fixture::adds";
     test.name = "adds";
     test.className = "Fixture";
-    test.tags = {"math", "!timeout:3"};
+    test.tags = { "math", "!timeout:3" };
     test.outcome = Outcome::kTimedOut;
     test.category = FailureCategory::kTimeout;
     test.history = FailureHistory::kNew;
-    test.analysis = {"stopped after 3.0 s"};
+    test.analysis = { "stopped after 3.0 s" };
     Attempt attempt;
     attempt.outcome = Outcome::kTimedOut;
     attempt.category = FailureCategory::kTimeout;
-    attempt.precededBy = {"before"};
+    attempt.precededBy = { "before" };
     attempt.lastLocation = "math.cpp:9";
     SectionRecord section;
     section.name = "slow";
@@ -431,22 +462,50 @@ TEST_CASE("Source files match across spellings", "[progmasoft][runner][git]")
                                        "/work/repo/tests/b.cpp"));
 }
 
-TEST_CASE("A file lock lets one holder in at a time", "[progmasoft][runner][files]")
+TEST_CASE("A file lock lets one holder in at a time",
+          "[progmasoft][runner][files]")
 {
     std::error_code error;
-    const auto file = std::filesystem::temp_directory_path(error) /
-                      ("catch3-lock-" + Runner::UniqueName());
+    const auto file = std::filesystem::temp_directory_path(error)
+                      / ("catch3-lock-" + Runner::UniqueName());
     {
-        const Runner::FileLock first{file, std::chrono::milliseconds{100}};
+        const Runner::FileLock first{ file, std::chrono::milliseconds{ 100 } };
         CHECK(first.Held());
-        const Runner::FileLock second{file, std::chrono::milliseconds{50}};
+        const Runner::FileLock second{ file, std::chrono::milliseconds{ 50 } };
         CHECK_FALSE(second.Held());
     }
-    const Runner::FileLock third{file, std::chrono::milliseconds{100}};
+    const Runner::FileLock third{ file, std::chrono::milliseconds{ 100 } };
     CHECK(third.Held());
 
     REQUIRE(Runner::WriteFileAtomically(file, "first"));
     REQUIRE(Runner::WriteFileAtomically(file, "second"));
     CHECK(*Runner::ReadFile(file) == "second");
     std::filesystem::remove(file, error);
+}
+
+TEST_CASE("Temporary directory helpers detect and clear contents",
+          "[progmasoft][runner][files]")
+{
+    std::error_code error;
+    const auto dir = std::filesystem::temp_directory_path(error)
+                     / ("catch3-temp-helper-" + Runner::UniqueName());
+    REQUIRE(std::filesystem::create_directories(dir, error));
+    CHECK(Runner::IsDirectoryEmpty(dir.string()));
+
+    {
+        std::ofstream out(dir / "a.txt");
+        out << "hello";
+    }
+    REQUIRE(std::filesystem::create_directories(dir / "sub", error));
+    {
+        std::ofstream out(dir / "sub" / "b.txt");
+        out << "world";
+    }
+    CHECK_FALSE(Runner::IsDirectoryEmpty(dir.string()));
+
+    Runner::ClearDirectoryContents(dir.string());
+    CHECK(std::filesystem::exists(dir));
+    CHECK(Runner::IsDirectoryEmpty(dir.string()));
+
+    std::filesystem::remove_all(dir, error);
 }

@@ -26,4 +26,13 @@ namespace Progmasoft::Catch3::Runner
         bool active_ = false;
         std::array<std::optional<std::string>, 3> previous_;
     };
+
+    /// Returns true if `directory` does not exist or contains no entries.
+    [[nodiscard]] bool
+    IsDirectoryEmpty(const std::string &directory);
+
+    /// Removes every entry inside `directory`, leaving `directory` itself
+    /// intact and empty.
+    void
+    ClearDirectoryContents(const std::string &directory);
 } // namespace Progmasoft::Catch3::Runner
