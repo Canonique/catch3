@@ -19,10 +19,31 @@ namespace Catch::Matchers
                 const std::string &wanted,
                 CaseSensitive caseSensitivity)
         {
-            const auto same = [caseSensitivity](char left, char right) {
-                return caseSensitivity == CaseSensitive::Yes
-                           ? left == right
-                           : toLower(left) == toLower(right);
+            if (caseSensitivity == CaseSensitive::Yes)
+            {
+                if (relation == TextRelation::kContains)
+                {
+                    return text.find(wanted) != std::string::npos;
+                }
+                if (wanted.size() > text.size())
+                {
+                    return false;
+                }
+                if (relation == TextRelation::kEquals)
+                {
+                    return text == wanted;
+                }
+                if (relation == TextRelation::kStartsWith)
+                {
+                    return text.compare(0, wanted.size(), wanted) == 0;
+                }
+                return text.compare(text.size() - wanted.size(),
+                                    wanted.size(),
+                                    wanted)
+                       == 0;
+            }
+            const auto same = [](char left, char right) {
+                return toLower(left) == toLower(right);
             };
             if (relation == TextRelation::kContains)
             {

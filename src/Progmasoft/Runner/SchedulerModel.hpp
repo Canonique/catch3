@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <optional>
 #include <string>
@@ -16,6 +17,8 @@
 #include <vector>
 
 #include "Process.hpp"
+#include "Protocol.hpp"
+#include "ResultsJson.hpp"
 
 namespace Progmasoft::Catch3::Runner::Scheduling
 {
@@ -90,6 +93,7 @@ namespace Progmasoft::Catch3::Runner::Scheduling
         std::size_t catalogIndex = 0;
         bool target = false;
         Attempt attempt;
+        std::size_t historyLength = 0;
         Clock::time_point start;
         Clock::time_point deadline = Clock::time_point::max();
         bool fatal = false;
@@ -110,9 +114,13 @@ namespace Progmasoft::Catch3::Runner::Scheduling
         std::optional<std::uint32_t> seed;
         Clock::time_point started;
         std::optional<Job> job;
+        /// Additional plain jobs already written to this worker's command pipe.
+        std::deque<Job> pipeline;
         /// Index into `job->before`, or its size for the target.
         std::size_t step = 0;
         std::optional<Running> running;
+        /// Reusable temporary directory for this worker.
+        std::string tempDir;
         /// Catalog indices this process has run, in order.
         std::vector<std::size_t> history;
         std::string startupOutput;
@@ -164,4 +172,134 @@ namespace Progmasoft::Catch3::Runner::Scheduling
         std::size_t repeatsLeft = 0;
         Bisection bisection;
     };
+
+    inline std::string
+    BuildRunCommand(std::size_t catalogIndex,
+                    std::size_t attemptNumber,
+                    const std::string &tempDir,
+                    bool keepTemp,
+                    bool recordSections)
+    {
+        JsonValue command = Message("run");
+        command.Set("index", catalogIndex);
+        command.Set("attempt", attemptNumber);
+        command.Set("temp", tempDir);
+        if (!keepTemp)
+        {
+            command.Set("keepTemp", false);
+        }
+        if (recordSections)
+        {
+            command.Set("sections", true);
+        }
+        return command.ToString() + "\n";
+    }
+
+    /// Applies one protocol message for the active `running` step. Returns
+    /// true when a non-fatal `end` message completed the step.
+    inline bool
+    ApplyRunningMessage(Running &running,
+                        const std::string &kind,
+                        const JsonValue &message)
+    {
+        Attempt &attempt = running.attempt;
+        if (kind == "section")
+        {
+            if (message["begin"].AsBoolean())
+            {
+                SectionRecord section;
+                section.name = message["name"].AsString();
+                section.file = message["file"].AsString();
+                section.line
+                    = static_cast<std::size_t>(message["line"].AsUnsigned());
+                section.depth
+                    = static_cast<std::size_t>(message["depth"].AsUnsigned());
+                section.startMicroseconds = message["at"].AsInteger();
+                section.durationMicroseconds = -1;
+                if (attempt.sections.size() < 1000)
+                {
+                    attempt.sections.push_back(section);
+                }
+            }
+            else if (!running.fatal)
+            {
+                // After a fatal signal Catch2 closes the open sections itself;
+                // they stay open here, because the crash happened inside them.
+                const auto depth = message["depth"].AsUnsigned();
+                for (auto section = attempt.sections.rbegin();
+                     section != attempt.sections.rend();
+                     ++section)
+                {
+                    if (section->depth == depth
+                        && section->durationMicroseconds < 0)
+                    {
+                        section->durationMicroseconds
+                            = message["duration"].AsInteger();
+                        break;
+                    }
+                }
+            }
+            return false;
+        }
+        if (kind == "at")
+        {
+            attempt.lastLocation = message["location"].AsString();
+            return false;
+        }
+        if (kind == "assertion")
+        {
+            // Newer than any location sent before it, which is sent only now
+            // and then.
+            attempt.lastLocation
+                = message["file"].AsString() + ":"
+                  + std::to_string(message["line"].AsUnsigned());
+            if (attempt.assertions.size() < kMaximumRecordedAssertions)
+            {
+                attempt.assertions.push_back(AssertionFromJson(message));
+            }
+            return false;
+        }
+        if (kind == "benchmark")
+        {
+            attempt.benchmarks.push_back(BenchmarkFromJson(message));
+            return false;
+        }
+        if (kind == "fatal")
+        {
+            running.fatal = true;
+            attempt.fatalMessage = message["message"].AsString();
+            if (!message["location"].AsString().empty())
+            {
+                attempt.lastLocation = message["location"].AsString();
+            }
+            return false;
+        }
+        if (kind == "end")
+        {
+            attempt.outcome = OutcomeFromName(message["outcome"].AsString())
+                                  .value_or(Outcome::kFailed);
+            attempt.category = CategoryFromName(message["category"].AsString())
+                                   .value_or(FailureCategory::kNone);
+            if (running.fatal)
+            {
+                attempt.outcome = Outcome::kCrashed;
+                attempt.category = FailureCategory::kCrash;
+            }
+            attempt.assertionsPassed
+                = static_cast<std::size_t>(message["passed"].AsUnsigned());
+            attempt.assertionsFailed
+                = static_cast<std::size_t>(message["failed"].AsUnsigned());
+            attempt.durationMicroseconds = message["duration"].AsInteger();
+            attempt.standardOutput = message["stdout"].AsString();
+            attempt.standardError = message["stderr"].AsString();
+            if (!message["keptTemp"].AsString().empty())
+            {
+                attempt.temporaryDirectory = message["keptTemp"].AsString();
+            }
+            // After a fatal condition the worker dies and its exit completes
+            // the attempt.
+            return !running.fatal;
+        }
+        return false;
+    }
 } // namespace Progmasoft::Catch3::Runner::Scheduling

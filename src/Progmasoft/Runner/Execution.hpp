@@ -45,11 +45,19 @@ namespace Progmasoft::Catch3::Runner
         ~TestExecutor();
 
         /// Runs one test. `temporaryDirectory` becomes TMPDIR, TMP and TEMP
-        /// while it runs; empty leaves them alone.
+        /// while it runs; empty leaves them alone. When `keepTempOnFailure`
+        /// is true and a failing test writes files into `temporaryDirectory`,
+        /// the populated directory is renamed to a preserved path reported in
+        /// the `end` message and `temporaryDirectory` is recreated empty. When
+        /// `recordSections` is false, section timing messages are omitted on
+        /// the fast path and open sections are emitted only on crashes or slow
+        /// progress updates.
         void
         Run(std::size_t index,
             std::size_t attempt,
-            const std::string &temporaryDirectory);
+            const std::string &temporaryDirectory,
+            bool keepTempOnFailure = true,
+            bool recordSections = false);
 
         /// The executor's Catch2 configuration and run context.
         struct State;
