@@ -281,8 +281,11 @@ namespace Canonique::Catch3
         const double upper = Detail::SortedQuantile(sorted, 0.75);
 
         summary.status = StatisticStatus::kOk;
-        summary.minimum = unscaled(sorted.front());
-        summary.maximum = unscaled(sorted.back());
+        // Not through the scale, in which a tiny sample beside a huge one is 0.
+        const auto extremes
+            = std::minmax_element(samples.begin(), samples.end());
+        summary.minimum = *extremes.first;
+        summary.maximum = *extremes.second;
         summary.mean = unscaled(moments.mean);
         if (sorted.size() > 1U)
         {

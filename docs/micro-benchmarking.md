@@ -23,7 +23,6 @@ The [`BENCHMARK` macros](benchmarks.md#top) are separate and unchanged.
 [Signs of trouble](#signs-of-trouble)<br>
 [Complexity](#complexity)<br>
 
-
 ## An example
 
 ```cpp
@@ -67,7 +66,6 @@ TEST_CASE("Summing a vector")
 Build with optimization. Times of an unoptimized build say little about the
 code.
 
-
 ## Optimizer barriers
 
 The compiler may remove work whose result is not used, or do it while
@@ -86,7 +84,6 @@ to be copied into a variable first.
 GCC and Clang use empty inline assembly, which adds no instruction of its own.
 It may make the compiler keep a value in memory instead of a register. MSVC has
 no inline assembly on x64, so a barrier there stores one address.
-
 
 ## Time and calibration
 
@@ -112,7 +109,6 @@ left: the work is too cheap to tell apart from the empty loop. The time is then
 0. `belowResolution` means what is left is shorter than one step of the clock:
 run more iterations per sample.
 
-
 ## When a result says nothing
 
 Samples are times, so smaller is better. Results carry a `status`:
@@ -128,7 +124,6 @@ Samples are times, so smaller is better. Results carry a `status`:
 A number that cannot be computed is NaN. Very large finite samples do not
 overflow inside the calculations. A result that does not fit in a `double` is
 infinite.
-
 
 ## Summaries and outliers
 
@@ -150,7 +145,6 @@ magnitude). It removes nothing. If most samples are equal, as with a coarse
 clock, the IQR is zero and every other sample is a severe outlier by Tukey's
 rule.
 
-
 ## Confidence intervals
 
 `BootstrapInterval` gives a BCa bootstrap interval for the mean or the median.
@@ -167,7 +161,6 @@ resample is one of the samples or the middle of two.
 
 It needs 2 samples. Equal samples give `kZeroVariance` and an interval of zero
 width, which says nothing about the spread of future runs.
-
 
 ## Comparing two sides
 
@@ -199,7 +192,6 @@ Degenerate cases:
 The shift and Cliff's delta need memory for the samples only, not for every
 pair. The time of an interval grows with the resamples times the samples.
 
-
 ## The verdict
 
 `CompareSamples` runs all four and judges. You choose the smallest effect of
@@ -224,7 +216,6 @@ The verdict compares the two sets of samples. It cannot tell whether they were
 measured fairly. Running all of one side and then all of the other lets a
 change of the machine's speed look like a difference. Alternate them.
 
-
 ## Signs of trouble
 
 `DiagnoseSamples` takes samples in the order measured and needs 20.
@@ -245,7 +236,6 @@ missed.
 Unimodal samples were flagged in up to 3 of 100 runs at 20 to 50 samples, and
 in fewer with more. Samples that depend on each other raise both error rates.
 
-
 ## Complexity
 
 `FitComplexity(sizes, times)` fits `time = constant * f(N)` by least squares
@@ -261,7 +251,6 @@ a poor fit at small sizes. Over a narrow range of sizes, several curves match
 about equally well; measure sizes that differ by factors of hundreds or more
 before trusting the choice. R^2 is negative for a curve worse than the mean,
 and NaN when all times are equal.
-
 
 ---
 

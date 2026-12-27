@@ -126,7 +126,8 @@ namespace Canonique::Catch3
         [[nodiscard]] double
         BetaFraction(double a, double b, double x) noexcept
         {
-            constexpr double kTiny = 1e-300;
+            // Static, because MSVC wants a local constant captured.
+            static constexpr double kTiny = 1e-300;
             const auto kept = [](double value) {
                 return std::fabs(value) < kTiny ? kTiny : value;
             };

@@ -140,6 +140,7 @@ TEST_CASE("Opaque moves temporaries through",
     const auto moved = Opaque(std::move(owned));
 
     CHECK(moved.get() == address);
+    // cppcheck-suppress accessMoved
     CHECK(owned == nullptr);
     CHECK(Opaque(17) == 17);
     CHECK(Opaque(0.25) == 0.25);

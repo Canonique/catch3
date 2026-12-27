@@ -176,6 +176,19 @@ TEST_CASE("Summaries do not overflow on huge samples",
                WithinRel(0.25e308 * std::sqrt(4.0 / 3.0), 1e-9));
 }
 
+TEST_CASE("The extremes of a summary are samples as they were given",
+          "[canonique][benchmark][stats]")
+{
+    // Divided by the scale of the largest one, the smallest would become 0.
+    const double tiny = std::numeric_limits<double>::denorm_min();
+    const double huge = std::numeric_limits<double>::max();
+
+    const SampleSummary summary = SummarizeSamples({ huge, tiny, 1.0 });
+
+    CHECK(summary.minimum == tiny);
+    CHECK(summary.maximum == huge);
+}
+
 TEST_CASE("Summaries follow shifts, scales and permutations",
           "[canonique][benchmark][stats]")
 {

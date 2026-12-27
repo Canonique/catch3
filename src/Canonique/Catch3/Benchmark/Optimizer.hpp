@@ -55,8 +55,8 @@ namespace Canonique::Catch3
         CATCH3_INTERNAL_FORCE_INLINE void
         EscapeAddress(const volatile void *address) noexcept
         {
-            // NOLINTNEXTLINE(portability-no-assembler): an empty barrier is the
-            // only way to say this to GCC and Clang
+            // An empty barrier is the only way to say this to GCC and Clang.
+            // NOLINTNEXTLINE(portability-no-assembler)
             __asm__ __volatile__("" : : "r"(address) : "memory");
         }
 
@@ -70,6 +70,9 @@ namespace Canonique::Catch3
             return pointer;
         }
 
+        // The branches differ in the constraints of the assembly, which the
+        // check does not compare.
+        // NOLINTBEGIN(bugprone-branch-clone)
         template<typename Value>
         CATCH3_INTERNAL_FORCE_INLINE void
         KeepValue(Value &value) noexcept
@@ -115,6 +118,7 @@ namespace Canonique::Catch3
                 EscapeAddress(__builtin_addressof(value));
             }
         }
+        // NOLINTEND(bugprone-branch-clone)
 
         /// Makes one pass of a measuring loop impossible to remove. It emits
         /// no instruction and, unlike ClobberMemory, leaves memory alone.
@@ -126,13 +130,13 @@ namespace Canonique::Catch3
             __asm__ __volatile__("" : : "r"(counter));
         }
 #else
-        // MSVC has no inline assembly on x64 and Arm64. A pointer stored in a
-        // volatile object is one the compiler has to assume is used.
+        // MSVC has no inline assembly on x64 and Arm64. A pointer stored where
+        // another thread may read it is one the compiler has to assume is used.
         CATCH3_INTERNAL_FORCE_INLINE void
         EscapeAddress(const volatile void *address) noexcept
         {
-            static const volatile void *volatile sink = nullptr;
-            sink = address;
+            static std::atomic<const volatile void *> sink{ nullptr };
+            sink.store(address, std::memory_order_relaxed);
             std::atomic_signal_fence(std::memory_order_seq_cst);
         }
 
