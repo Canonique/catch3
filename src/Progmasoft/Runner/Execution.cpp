@@ -12,6 +12,7 @@
 #include <Progmasoft/Catch3/Internal/StringManip.hpp>
 #include <Progmasoft/Catch3/Reporters/Multi.hpp>
 #include <Progmasoft/Catch3/TestCaseInfo.hpp>
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -222,10 +223,8 @@ namespace Progmasoft::Catch3::Runner
                     message.Set("duration",
                                 MicrosecondsBetween(startedAt, now));
                     sink_(message);
-                    if (depthIndex < flushedSectionCount_)
-                    {
-                        flushedSectionCount_ = depthIndex;
-                    }
+                    flushedSectionCount_
+                        = std::min(flushedSectionCount_, depthIndex);
                 }
                 sections_.pop_back();
                 if (!sectionStarts_.empty())
