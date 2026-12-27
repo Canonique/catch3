@@ -7,6 +7,7 @@ based on Catch2 3.16.1; Catch2's own history is in
 [its release notes](https://github.com/catchorg/Catch2/blob/devel/docs/release-notes.md).
 
 **Contents**<br>
+[0.8.1](#081)<br>
 [0.8.0](#080)<br>
 [0.7.0](#070)<br>
 [0.6.0](#060)<br>
@@ -17,6 +18,27 @@ based on Catch2 3.16.1; Catch2's own history is in
 [0.3.0](#030)<br>
 [0.2.0](#020)<br>
 [0.1.0](#010)<br>
+
+
+## 0.8.1
+
+Released 2026-12-27.
+
+### Improvements
+
+* Runner and assertion performance: disabled unnecessary per-assertion start
+  notifications in `--in-process` mode while preserving `g_lastKnownLineInfo`
+  tracking, throttled worker hang-location polling after the initial assertions,
+  and added a direct `std::string` fast path for case-sensitive string matchers.
+* Suite scheduling and temporary-directory reuse: populated `precededBy` lazily
+  only on failing attempts, short-circuited `SettleBlocked()` in O(1) when no
+  dependencies changed, added guided pipelined batch dispatch for shared worker
+  processes, omitted per-section protocol traffic unless `--json` or `--trace`
+  is requested (with lazy open-section flushing on crashes and hangs), removed
+  in-process JSON serialization roundtrips, and reused hardened worker-scoped
+  temporary directories with symlink-safe cleanup.
+* Documented inbound contribution licensing explicitly in
+  [contributing](contributing.md#license-of-contributions).
 
 
 ## 0.8.0
