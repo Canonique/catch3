@@ -64,7 +64,9 @@ namespace Catch {
         :   m_assertionInfo{ macroName, lineInfo, capturedExpression, resultDisposition }
         {
 #if !defined( CATCH_CONFIG_THREAD_SAFE_ASSERTIONS )
-            if ( !Detail::g_fastAssertionState.enabled ) {
+            if ( Detail::g_fastAssertionState.enabled ) {
+                Detail::g_fastAssertionState.lastKnownLineInfo = lineInfo;
+            } else {
                 startSlow();
             }
 #else
@@ -86,7 +88,6 @@ namespace Catch {
 #if !defined( CATCH_CONFIG_THREAD_SAFE_ASSERTIONS )
             if ( Detail::g_fastAssertionState.enabled &&
                  expr.getResult() != isFalseTest( m_assertionInfo.resultDisposition ) ) {
-                Detail::g_fastAssertionState.lastKnownLineInfo = m_assertionInfo.lineInfo;
                 Detail::g_fastAssertionState.lastPassed = true;
                 Detail::g_fastAssertionState.clearMessageScopes = true;
                 ++Detail::g_fastAssertionState.passedCount;

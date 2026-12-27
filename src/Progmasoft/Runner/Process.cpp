@@ -30,10 +30,14 @@
 #    include <cerrno>
 #    include <csignal>
 #    include <fcntl.h>
+#    include <poll.h>
 #    include <spawn.h>
 #    include <sys/types.h>
 #    include <sys/wait.h>
 #    include <unistd.h>
+#    if defined(__linux__)
+#        include <sys/syscall.h>
+#    endif
 #    if defined(__APPLE__)
 #        include <crt_externs.h>
 #        include <mach-o/dyld.h>
@@ -1281,25 +1285,32 @@ namespace Progmasoft::Catch3::Runner
     bool
     IsSingleThreadedProcess() noexcept
     {
-#    if defined(__linux__) && !defined(__SANITIZE_THREAD__)
+#    if defined(__linux__) && !defined(__SANITIZE_THREAD__)                    \
+        && !defined(__SANITIZE_ADDRESS__)
 #        if defined(__has_feature)
-#            if __has_feature(thread_sanitizer)
-        return false;
+#            if __has_feature(thread_sanitizer)                                \
+                || __has_feature(address_sanitizer)                            \
+                || __has_feature(memory_sanitizer)
+#                define CATCH3_DISABLE_FORK_WORKERS 1
 #            endif
 #        endif
+#        if defined(CATCH3_DISABLE_FORK_WORKERS)
+#            undef CATCH3_DISABLE_FORK_WORKERS
+        return false;
+#        else
         const int fd = open("/proc/self/status", O_RDONLY | O_CLOEXEC);
         if (fd < 0)
         {
             return false;
         }
         char buf[2048];
-        const auto n = read(fd, buf, sizeof(buf) - 1);
+        const ssize_t n = read(fd, buf, sizeof(buf) - 1);
         close(fd);
-        if (n <= 0)
+        if (n <= 0 || static_cast<std::size_t>(n) >= sizeof(buf))
         {
             return false;
         }
-        buf[n] = '\0';
+        buf[static_cast<std::size_t>(n)] = '\0';
         const std::string_view view{ buf, static_cast<std::size_t>(n) };
         const auto pos = view.find("\nThreads:");
         if (pos == std::string_view::npos)
@@ -1318,6 +1329,7 @@ namespace Progmasoft::Catch3::Runner
             ++i;
         }
         return threads == 1U;
+#        endif
 #    else
         return false;
 #    endif
@@ -1380,6 +1392,11 @@ namespace Progmasoft::Catch3::Runner
             return Wait();
         }
         const auto deadline = std::chrono::steady_clock::now() + timeout;
+        auto waitStep = std::chrono::microseconds(50);
+#    if defined(__linux__) && defined(SYS_pidfd_open)
+        int pidfd = static_cast<int>(
+            syscall(SYS_pidfd_open, static_cast<pid_t>(process_), 0U));
+#    endif
         while (true)
         {
             int raw = 0;
@@ -1387,6 +1404,12 @@ namespace Progmasoft::Catch3::Runner
                 = waitpid(static_cast<pid_t>(process_), &raw, WNOHANG);
             if (result == static_cast<pid_t>(process_))
             {
+#    if defined(__linux__) && defined(SYS_pidfd_open)
+                if (pidfd >= 0)
+                {
+                    close(pidfd);
+                }
+#    endif
                 ExitStatus status;
                 if (WIFSIGNALED(raw))
                 {
@@ -1403,13 +1426,49 @@ namespace Progmasoft::Catch3::Runner
             }
             if (result < 0 && errno != EINTR)
             {
+#    if defined(__linux__) && defined(SYS_pidfd_open)
+                if (pidfd >= 0)
+                {
+                    close(pidfd);
+                }
+#    endif
                 return Wait();
             }
-            if (std::chrono::steady_clock::now() >= deadline)
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= deadline)
             {
+#    if defined(__linux__) && defined(SYS_pidfd_open)
+                if (pidfd >= 0)
+                {
+                    close(pidfd);
+                }
+#    endif
                 return std::nullopt;
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+#    if defined(__linux__) && defined(SYS_pidfd_open)
+            if (pidfd >= 0)
+            {
+                const auto remaining
+                    = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        deadline - now);
+                const int waitMs
+                    = remaining.count() > 0
+                          ? static_cast<int>(std::min<std::int64_t>(
+                                remaining.count(),
+                                std::numeric_limits<int>::max()))
+                          : 1;
+                struct pollfd pfd{ pidfd, POLLIN, 0 };
+                const int ready = ::poll(&pfd, 1, waitMs);
+                if (ready < 0 && errno != EINTR)
+                {
+                    close(pidfd);
+                    pidfd = -1;
+                }
+                continue;
+            }
+#    endif
+            std::this_thread::sleep_for(waitStep);
+            waitStep = std::min(waitStep * 2, std::chrono::microseconds(5000));
         }
     }
 

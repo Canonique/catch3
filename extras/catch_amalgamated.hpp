@@ -6082,7 +6082,9 @@ namespace Catch {
         :   m_assertionInfo{ macroName, lineInfo, capturedExpression, resultDisposition }
         {
 #if !defined( CATCH_CONFIG_THREAD_SAFE_ASSERTIONS )
-            if ( !Detail::g_fastAssertionState.enabled ) {
+            if ( Detail::g_fastAssertionState.enabled ) {
+                Detail::g_fastAssertionState.lastKnownLineInfo = lineInfo;
+            } else {
                 startSlow();
             }
 #else
@@ -6104,7 +6106,6 @@ namespace Catch {
 #if !defined( CATCH_CONFIG_THREAD_SAFE_ASSERTIONS )
             if ( Detail::g_fastAssertionState.enabled &&
                  expr.getResult() != isFalseTest( m_assertionInfo.resultDisposition ) ) {
-                Detail::g_fastAssertionState.lastKnownLineInfo = m_assertionInfo.lineInfo;
                 Detail::g_fastAssertionState.lastPassed = true;
                 Detail::g_fastAssertionState.clearMessageScopes = true;
                 ++Detail::g_fastAssertionState.passedCount;
@@ -8219,7 +8220,9 @@ namespace Catch {
         bool m_includeSuccessfulResults;
         // Caches m_config->shouldDebugBreak() to avoid vptr calls/allow inlining
         bool m_shouldDebugBreak;
+#if !defined( CATCH_CONFIG_THREAD_SAFE_ASSERTIONS )
         bool m_prevFastAssertionEnabled = false;
+#endif
     };
 
     void seedRng(IConfig const& config);

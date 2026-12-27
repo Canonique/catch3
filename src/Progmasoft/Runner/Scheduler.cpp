@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Progmasoft.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -413,7 +414,7 @@ namespace Progmasoft::Catch3::Runner
                                       worker.running->target,
                                       recordSections);
                 const std::size_t maxExtra = std::min<std::size_t>(
-                    31,
+                    63,
                     queue_.size() / (maximumWorkers_ * 2));
                 while (worker.pipeline.size() < maxExtra && !queue_.empty()
                        && CanPipeline(queue_.front()))
@@ -775,17 +776,100 @@ namespace Progmasoft::Catch3::Runner
 
             // Messages.
 
-            void
-            HandleLine(Worker &worker, const std::string &line)
+            static bool
+            ConsumeLiteral(std::string_view &input,
+                           std::string_view prefix) noexcept
             {
+                if (input.size() < prefix.size()
+                    || input.substr(0, prefix.size()) != prefix)
+                {
+                    return false;
+                }
+                input.remove_prefix(prefix.size());
+                return true;
+            }
+
+            template<typename Int>
+            static bool
+            ConsumeInt(std::string_view &input, Int &out) noexcept
+            {
+                const char *begin = input.data();
+                const char *end = begin + input.size();
+                const auto [ptr, ec] = std::from_chars(begin, end, out);
+                if (ec != std::errc{} || ptr == begin)
+                {
+                    return false;
+                }
+                input.remove_prefix(static_cast<std::size_t>(ptr - begin));
+                return true;
+            }
+
+            static bool
+            ParseFastPassedEnd(std::string_view line,
+                               std::size_t &passed,
+                               std::size_t &failed,
+                               std::int64_t &duration) noexcept
+            {
+                std::size_t index = 0;
+                std::size_t attempt = 0;
+                if (!ConsumeLiteral(line, R"({"t":"end","index":)")
+                    || !ConsumeInt(line, index)
+                    || !ConsumeLiteral(line, R"(,"attempt":)")
+                    || !ConsumeInt(line, attempt)
+                    || !ConsumeLiteral(line, R"(,"outcome":"passed","passed":)")
+                    || !ConsumeInt(line, passed)
+                    || !ConsumeLiteral(line, R"(,"failed":)")
+                    || !ConsumeInt(line, failed)
+                    || !ConsumeLiteral(line, R"(,"duration":)")
+                    || !ConsumeInt(line, duration) || line != "}")
+                {
+                    return false;
+                }
+                return true;
+            }
+
+            void
+            HandleLine(Worker &worker, std::string_view line)
+            {
+                std::size_t fastPassed = 0;
+                std::size_t fastFailed = 0;
+                std::int64_t fastDuration = 0;
+                if (ParseFastPassedEnd(line,
+                                       fastPassed,
+                                       fastFailed,
+                                       fastDuration))
+                {
+                    if (!worker.running || worker.timeoutProbed)
+                    {
+                        return;
+                    }
+                    Attempt &attempt = worker.running->attempt;
+                    attempt.outcome = worker.running->fatal ? Outcome::kCrashed
+                                                            : Outcome::kPassed;
+                    attempt.category = worker.running->fatal
+                                           ? FailureCategory::kCrash
+                                           : FailureCategory::kNone;
+                    attempt.assertionsPassed = fastPassed;
+                    attempt.assertionsFailed = fastFailed;
+                    attempt.durationMicroseconds = fastDuration;
+                    if (!worker.running->fatal)
+                    {
+                        StepEnded(worker);
+                    }
+                    return;
+                }
                 auto parsed = ParseJson(line);
                 if (!parsed)
                 {
                     // Not a message: something wrote to the protocol stream.
                     if (worker.running)
                     {
+                        std::string output;
+                        output.reserve(line.size() + 1);
+                        output.append(line);
+                        output.push_back('\n');
                         AppendBounded(worker.running->attempt.processOutput,
-                                      line + "\n");
+                                      output);
                     }
                     return;
                 }
@@ -823,6 +907,12 @@ namespace Progmasoft::Catch3::Runner
                 }
                 if (!worker.running)
                 {
+                    return;
+                }
+                if (worker.timeoutProbed && kind == "end")
+                {
+                    // Deadline already expired; keep the attempt timed out
+                    // while collecting any final diagnostics before SIGKILL.
                     return;
                 }
                 if (ApplyRunningMessage(*worker.running, kind, message))
@@ -1068,7 +1158,7 @@ namespace Progmasoft::Catch3::Runner
                 Expected<std::unique_ptr<ChildProcess>> process
                     = Error{ "uninitialized" };
 #if !defined(_WIN32)
-                if (canForkWorkers_)
+                if (canForkWorkers_ && IsSingleThreadedProcess())
                 {
                     std::vector<int> closeFds;
                     closeFds.reserve(workers_.size() * 3);
@@ -1517,83 +1607,95 @@ namespace Progmasoft::Catch3::Runner
                     return;
                 }
                 char buffer[16384];
-                for (std::size_t i = 0; i < fds.size(); ++i)
+                // Drain stderr before stdout so output written immediately
+                // before an `end` message stays attributed to that test.
+                for (const bool readOutput : { false, true })
                 {
-                    if ((fds[i].revents & (POLLIN | POLLHUP | POLLERR)) == 0)
+                    for (std::size_t i = 0; i < fds.size(); ++i)
                     {
-                        continue;
-                    }
-                    Worker *worker = FindWorker(targets[i].first);
-                    if (worker == nullptr || !worker->process)
-                    {
-                        continue;
-                    }
-                    if (targets[i].second)
-                    {
-                        const auto count
-                            = worker->process->Output().Read(buffer,
-                                                             sizeof(buffer));
-                        if (count <= 0)
+                        const auto readyMask = static_cast<unsigned>(POLLIN)
+                                               | static_cast<unsigned>(POLLHUP)
+                                               | static_cast<unsigned>(POLLERR);
+                        if (targets[i].second != readOutput
+                            || (static_cast<unsigned>(fds[i].revents)
+                                & readyMask)
+                                   == 0U)
                         {
-                            if (!worker->outputBuffer.empty())
+                            continue;
+                        }
+                        Worker *worker = FindWorker(targets[i].first);
+                        if (worker == nullptr || !worker->process)
+                        {
+                            continue;
+                        }
+                        if (readOutput)
+                        {
+                            const auto count = worker->process->Output().Read(
+                                buffer,
+                                sizeof(buffer));
+                            if (count <= 0)
                             {
-                                if (worker->outputBuffer.back() == '\r')
+                                if (!worker->outputBuffer.empty())
                                 {
-                                    worker->outputBuffer.pop_back();
+                                    if (worker->outputBuffer.back() == '\r')
+                                    {
+                                        worker->outputBuffer.pop_back();
+                                    }
+                                    std::string trailing
+                                        = std::move(worker->outputBuffer);
+                                    worker->outputBuffer.clear();
+                                    HandleLine(*worker, trailing);
                                 }
-                                std::string trailing
-                                    = std::move(worker->outputBuffer);
-                                worker->outputBuffer.clear();
-                                HandleLine(*worker, trailing);
+                                worker->process->Output().Close();
+                                worker->outputClosed = true;
+                                continue;
                             }
-                            worker->process->Output().Close();
-                            worker->outputClosed = true;
-                            continue;
-                        }
-                        worker->outputBuffer.append(
-                            buffer,
-                            static_cast<std::size_t>(count));
-                        std::size_t start = 0;
-                        while (true)
-                        {
-                            const auto nl
-                                = worker->outputBuffer.find('\n', start);
-                            if (nl == std::string::npos)
+                            worker->outputBuffer.append(
+                                buffer,
+                                static_cast<std::size_t>(count));
+                            std::size_t start = 0;
+                            while (true)
                             {
-                                break;
+                                const auto nl
+                                    = worker->outputBuffer.find('\n', start);
+                                if (nl == std::string::npos)
+                                {
+                                    break;
+                                }
+                                std::size_t end = nl;
+                                if (end > start
+                                    && worker->outputBuffer[end - 1] == '\r')
+                                {
+                                    --end;
+                                }
+                                HandleLine(
+                                    *worker,
+                                    std::string_view{
+                                        worker->outputBuffer.data() + start,
+                                        end - start });
+                                start = nl + 1;
                             }
-                            std::size_t end = nl;
-                            if (end > start
-                                && worker->outputBuffer[end - 1] == '\r')
+                            if (start > 0)
                             {
-                                --end;
+                                worker->outputBuffer.erase(0, start);
                             }
-                            HandleLine(
-                                *worker,
-                                worker->outputBuffer.substr(start,
-                                                            end - start));
-                            start = nl + 1;
                         }
-                        if (start > 0)
+                        else
                         {
-                            worker->outputBuffer.erase(0, start);
-                        }
-                    }
-                    else
-                    {
-                        const auto count
-                            = worker->process->Errors().Read(buffer,
-                                                             sizeof(buffer));
-                        if (count <= 0)
-                        {
-                            worker->process->Errors().Close();
-                            worker->errorsClosed = true;
-                            continue;
-                        }
-                        HandleErrors(
-                            *worker,
-                            std::string_view(buffer,
+                            const auto count = worker->process->Errors().Read(
+                                buffer,
+                                sizeof(buffer));
+                            if (count <= 0)
+                            {
+                                worker->process->Errors().Close();
+                                worker->errorsClosed = true;
+                                continue;
+                            }
+                            HandleErrors(*worker,
+                                         std::string_view(
+                                             buffer,
                                              static_cast<std::size_t>(count)));
+                        }
                     }
                 }
             }

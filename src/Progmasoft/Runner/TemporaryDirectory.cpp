@@ -107,6 +107,12 @@ namespace Progmasoft::Catch3::Runner
         }
         for (const char *name : kVariables)
         {
+#if defined(_WIN32)
+            if (ReadEnvironment(name) != directory)
+            {
+                SetVariable(name, directory);
+            }
+#else
             // NOLINTNEXTLINE(concurrency-mt-unsafe): worker test setup runs on
             // the test thread
             const char *current = std::getenv(name);
@@ -114,6 +120,7 @@ namespace Progmasoft::Catch3::Runner
             {
                 SetVariable(name, directory);
             }
+#endif
         }
     }
 
@@ -182,7 +189,8 @@ namespace Progmasoft::Catch3::Runner
     {
         stamped_ = false;
 #if !defined(_WIN32)
-        if (!active_ || directory.empty())
+        if (!active_ || directory.empty() || !IsRealDirectory(directory)
+            || !IsDirectoryEmpty(directory))
         {
             return;
         }

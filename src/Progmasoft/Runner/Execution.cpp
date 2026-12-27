@@ -15,6 +15,7 @@
 #include <Progmasoft/Catch3/TestCaseInfo.hpp>
 #include <algorithm>
 #include <atomic>
+#include <charconv>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -147,23 +148,6 @@ namespace Progmasoft::Catch3::Runner
         }
 
         void
-        WriteAllSignalSafe(int fd,
-                           const char *data,
-                           std::size_t length) noexcept
-        {
-            std::size_t written = 0;
-            while (written < length)
-            {
-                const ssize_t n = ::write(fd, data + written, length - written);
-                if (n <= 0)
-                {
-                    break;
-                }
-                written += static_cast<std::size_t>(n);
-            }
-        }
-
-        void
         HandleHangProbeSignal(int) noexcept
         {
             const int fd = static_cast<int>(g_signalEventFd);
@@ -180,18 +164,21 @@ namespace Progmasoft::Catch3::Runner
                 = sections < kSignalMaxSections ? sections : kSignalMaxSections;
             for (std::size_t depth = 0; depth < limit; ++depth)
             {
-                SignalAppendLiteral(
-                    buf,
-                    pos,
-                    cap,
-                    "{\"t\":\"section\",\"begin\":true,\"name\":\"");
+                SignalAppendLiteral(buf,
+                                    pos,
+                                    cap,
+                                    R"({"t":"section","begin":true,"name":")");
                 SignalAppendJsonEscaped(buf,
                                         pos,
                                         cap,
                                         g_signalSectionNames[depth]);
-                SignalAppendLiteral(buf, pos, cap, "\",\"depth\":");
+                SignalAppendLiteral(buf, pos, cap, R"(","depth":)");
                 SignalAppendUnsigned(buf, pos, cap, depth);
-                SignalAppendLiteral(buf, pos, cap, ",\"at\":0}\n");
+                SignalAppendLiteral(buf,
+                                    pos,
+                                    cap,
+                                    R"(,"at":0})"
+                                    "\n");
             }
 #    if !defined(CATCH_CONFIG_THREAD_SAFE_ASSERTIONS)
             const auto &info
@@ -199,19 +186,21 @@ namespace Progmasoft::Catch3::Runner
             if (info.file != nullptr
                 && info.line != static_cast<std::size_t>(-1))
             {
-                SignalAppendLiteral(buf,
-                                    pos,
-                                    cap,
-                                    "{\"t\":\"at\",\"location\":\"");
+                SignalAppendLiteral(buf, pos, cap, R"({"t":"at","location":")");
                 SignalAppendJsonEscaped(buf, pos, cap, info.file);
                 SignalAppendLiteral(buf, pos, cap, ":");
                 SignalAppendUnsigned(buf, pos, cap, info.line);
-                SignalAppendLiteral(buf, pos, cap, "\"}\n");
+                SignalAppendLiteral(buf,
+                                    pos,
+                                    cap,
+                                    R"("})"
+                                    "\n");
             }
 #    endif
             if (pos > 0)
             {
-                WriteAllSignalSafe(fd, buf, pos);
+                const ssize_t ignored = ::write(fd, buf, pos);
+                static_cast<void>(ignored);
             }
         }
 #endif
@@ -906,7 +895,15 @@ namespace Progmasoft::Catch3::Runner
                     needReset = true;
                 }
 #else
-                state_->tempScope->EnsureEnvironment(state_->activeTempDir);
+                if (state_->tempScope->IsUntouchedEmpty(state_->activeTempDir))
+                {
+                    state_->tempScope->EnsureEnvironment(state_->activeTempDir);
+                }
+                else if (!state_->tempScope->EnsureActive(
+                             state_->activeTempDir))
+                {
+                    needReset = true;
+                }
 #endif
             }
             if (needReset)
@@ -950,6 +947,103 @@ namespace Progmasoft::Catch3::Runner
             WriteStandardError(output);
         }
 
+        bool
+        ConsumeLiteral(std::string_view &input,
+                       std::string_view prefix) noexcept
+        {
+            if (input.size() < prefix.size()
+                || input.substr(0, prefix.size()) != prefix)
+            {
+                return false;
+            }
+            input.remove_prefix(prefix.size());
+            return true;
+        }
+
+        bool
+        ConsumeUnsigned(std::string_view &input, std::size_t &out) noexcept
+        {
+            const char *begin = input.data();
+            const char *end = begin + input.size();
+            const auto [ptr, ec] = std::from_chars(begin, end, out);
+            if (ec != std::errc{} || ptr == begin)
+            {
+                return false;
+            }
+            input.remove_prefix(static_cast<std::size_t>(ptr - begin));
+            return true;
+        }
+
+        bool
+        ParseFastRunCommand(std::string_view line,
+                            std::size_t &index,
+                            std::size_t &attempt,
+                            std::string &tempDir,
+                            bool &keepTemp,
+                            bool &recordSections)
+        {
+            if (!ConsumeLiteral(line, R"({"t":"run","index":)")
+                || !ConsumeUnsigned(line, index)
+                || !ConsumeLiteral(line, R"(,"attempt":)")
+                || !ConsumeUnsigned(line, attempt)
+                || !ConsumeLiteral(line, R"(,"temp":")"))
+            {
+                return false;
+            }
+            const std::size_t closeQuote = line.find('"');
+            if (closeQuote == std::string_view::npos)
+            {
+                return false;
+            }
+            const std::string_view rawTemp = line.substr(0, closeQuote);
+            if (rawTemp.find('\\') != std::string_view::npos)
+            {
+                return false;
+            }
+            line.remove_prefix(closeQuote + 1);
+            keepTemp = true;
+            recordSections = false;
+            if (ConsumeLiteral(line, R"(,"keepTemp":false)"))
+            {
+                keepTemp = false;
+            }
+            if (ConsumeLiteral(line, R"(,"sections":true)"))
+            {
+                recordSections = true;
+            }
+            if (line != "}")
+            {
+                return false;
+            }
+            tempDir.assign(rawTemp);
+            return true;
+        }
+
+        template<typename Int>
+        bool
+        AppendInt(char *&ptr, char *end, Int value) noexcept
+        {
+            const auto [next, ec] = std::to_chars(ptr, end, value);
+            if (ec != std::errc{})
+            {
+                return false;
+            }
+            ptr = next;
+            return true;
+        }
+
+        bool
+        AppendText(char *&ptr, char *end, std::string_view text) noexcept
+        {
+            if (static_cast<std::size_t>(end - ptr) < text.size())
+            {
+                return false;
+            }
+            std::memcpy(ptr, text.data(), text.size());
+            ptr += text.size();
+            return true;
+        }
+
         int
         RunWorkerLoop(const Options &options,
                       const Catalog &catalog,
@@ -984,6 +1078,66 @@ namespace Progmasoft::Catch3::Runner
                     connected = false;
                 }
             };
+            const auto sendEnd = [&](TestEndEvent &&event) {
+                if (!connected)
+                {
+                    return;
+                }
+                if (event.outcome == Outcome::kPassed
+                    && event.standardOutput.empty()
+                    && event.standardError.empty() && event.keptTemp.empty())
+                {
+                    char buf[256];
+                    char *ptr = buf;
+                    char *const end = buf + sizeof(buf);
+                    if (AppendText(ptr, end, R"({"t":"end","index":)")
+                        && AppendInt(ptr, end, event.index)
+                        && AppendText(ptr, end, R"(,"attempt":)")
+                        && AppendInt(ptr, end, event.attempt)
+                        && AppendText(ptr,
+                                      end,
+                                      R"(,"outcome":"passed","passed":)")
+                        && AppendInt(ptr, end, event.assertionsPassed)
+                        && AppendText(ptr, end, R"(,"failed":)")
+                        && AppendInt(ptr, end, event.assertionsFailed)
+                        && AppendText(ptr, end, R"(,"duration":)")
+                        && AppendInt(ptr, end, event.durationMicroseconds)
+                        && AppendText(ptr, end, "}\n"))
+                    {
+                        if (!streams->events.Write(std::string_view{
+                                buf,
+                                static_cast<std::size_t>(ptr - buf) }))
+                        {
+                            connected = false;
+                        }
+                        return;
+                    }
+                }
+                JsonValue message = Message("end");
+                message.Set("index", event.index);
+                message.Set("attempt", event.attempt);
+                message.Set("outcome", OutcomeName(event.outcome));
+                if (event.outcome == Outcome::kFailed)
+                {
+                    message.Set("category", CategoryName(event.category));
+                }
+                message.Set("passed", event.assertionsPassed);
+                message.Set("failed", event.assertionsFailed);
+                message.Set("duration", event.durationMicroseconds);
+                if (!event.standardOutput.empty())
+                {
+                    message.Set("stdout", event.standardOutput);
+                }
+                if (!event.standardError.empty())
+                {
+                    message.Set("stderr", event.standardError);
+                }
+                if (!event.keptTemp.empty())
+                {
+                    message.Set("keptTemp", event.keptTemp);
+                }
+                send(message);
+            };
             // Listeners are created, and told of the run, before the greeting.
             // What they print then travels in the greeting: through the error
             // stream it could arrive after the runner gave this worker a test,
@@ -992,7 +1146,11 @@ namespace Progmasoft::Catch3::Runner
             auto *const previousOut = Catch::cout().rdbuf(startup.rdbuf());
             auto *const previousErr = Catch::cerr().rdbuf(startup.rdbuf());
             auto *const previousLog = Catch::clog().rdbuf(startup.rdbuf());
-            TestExecutor executor{ options, catalog, programName, send };
+            TestExecutor executor{ options,
+                                   catalog,
+                                   programName,
+                                   send,
+                                   sendEnd };
             Catch::cout().rdbuf(previousOut);
             Catch::cerr().rdbuf(previousErr);
             Catch::clog().rdbuf(previousLog);
@@ -1014,10 +1172,33 @@ namespace Progmasoft::Catch3::Runner
             hello.Set("protocol", kWorkerProtocolVersion);
             send(hello);
             LineReader commands{ streams->commands };
+            std::string fastTempDir;
             while (connected)
             {
                 const auto line = commands.Next();
                 if (!line)
+                {
+                    break;
+                }
+                std::size_t fastIndex = 0;
+                std::size_t fastAttempt = 0;
+                bool fastKeepTemp = true;
+                bool fastRecordSections = false;
+                if (ParseFastRunCommand(*line,
+                                        fastIndex,
+                                        fastAttempt,
+                                        fastTempDir,
+                                        fastKeepTemp,
+                                        fastRecordSections))
+                {
+                    executor.Run(fastIndex,
+                                 fastAttempt,
+                                 fastTempDir,
+                                 fastKeepTemp,
+                                 fastRecordSections);
+                    continue;
+                }
+                if (*line == R"({"t":"quit"})")
                 {
                     break;
                 }

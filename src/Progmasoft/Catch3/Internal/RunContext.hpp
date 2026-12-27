@@ -168,7 +168,9 @@ namespace Catch {
         bool m_includeSuccessfulResults;
         // Caches m_config->shouldDebugBreak() to avoid vptr calls/allow inlining
         bool m_shouldDebugBreak;
+#if !defined( CATCH_CONFIG_THREAD_SAFE_ASSERTIONS )
         bool m_prevFastAssertionEnabled = false;
+#endif
     };
 
     void seedRng(IConfig const& config);
