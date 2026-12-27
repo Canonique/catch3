@@ -5,6 +5,7 @@
 [Where to start](#where-to-start)<br>
 [Building and testing](#building-and-testing)<br>
 [Two parts, two sets of rules](#two-parts-two-sets-of-rules)<br>
+[License of contributions](#license-of-contributions)<br>
 [C++ style](#c-style)<br>
 [Tests](#tests)<br>
 [Documentation](#documentation)<br>
@@ -97,6 +98,15 @@ licensed `LGPL-3.0-or-later`, use C++17, report recoverable errors with
 beside them.
 
 `//tools:check` checks that every source file carries the header of its part.
+
+
+## License of contributions
+
+By contributing, you confirm that you have the right to submit your
+contribution, and you agree that it is licensed under the license of the
+part it belongs to: the Boost Software License 1.0 for the files inherited
+from Catch2 (listed in `tools/upstreamFiles.txt`), and `LGPL-3.0-or-later`
+for all other files.
 
 
 ## C++ style
