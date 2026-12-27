@@ -1321,7 +1321,8 @@ namespace Progmasoft::Catch3::Runner
 #            undef CATCH3_DISABLE_FORK_WORKERS
         return false;
 #        else
-#            if !defined(CATCH_CONFIG_DISABLE_EXCEPTIONS)
+#            if defined(__cpp_exceptions)                                      \
+                && !defined(CATCH_CONFIG_DISABLE_EXCEPTIONS)
         try
 #            endif
         {
@@ -1353,7 +1354,8 @@ namespace Progmasoft::Catch3::Runner
             }
             return false;
         }
-#            if !defined(CATCH_CONFIG_DISABLE_EXCEPTIONS)
+#            if defined(__cpp_exceptions)                                      \
+                && !defined(CATCH_CONFIG_DISABLE_EXCEPTIONS)
         catch (...)
         {
             return false;
