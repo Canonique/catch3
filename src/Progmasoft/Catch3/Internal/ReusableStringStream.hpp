@@ -25,6 +25,8 @@ namespace Catch {
 
         //! Returns the serialized state
         std::string str() const;
+        //! Returns true when nothing has been written to the stream.
+        bool empty() const;
         //! Sets internal state to `str`
         void str(std::string const& str);
 

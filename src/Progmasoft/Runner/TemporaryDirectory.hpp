@@ -3,6 +3,7 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <optional>
 #include <string>
 
@@ -22,15 +23,34 @@ namespace Progmasoft::Catch3::Runner
         operator=(const TemporaryDirectoryScope &) = delete;
         ~TemporaryDirectoryScope();
 
+        /// Restores TMPDIR/TMP/TEMP if a test modified them without filesystem
+        /// syscalls.
+        void
+        EnsureEnvironment(const std::string &directory) const;
+
         /// Re-applies TMPDIR/TMP/TEMP if a test modified them and recreates
         /// `directory` if it was deleted. Returns false if `directory` was
         /// replaced by a symlink or non-directory or cannot be recreated.
         [[nodiscard]] bool
-        EnsureActive(const std::string &directory) const;
+        EnsureActive(const std::string &directory);
+
+        /// Fast check: returns true when `directory` is verified via a single
+        /// `lstat` to be the same non-symlink directory with its untouched
+        /// empty sentinel timestamp (zero directory scans).
+        [[nodiscard]] bool
+        IsUntouchedEmpty(const std::string &directory) const;
+
+        /// Re-stamps the empty sentinel timestamp after `directory` has been
+        /// cleared or recreated.
+        void
+        Restamp(const std::string &directory);
 
     private:
         bool active_ = false;
         std::array<std::optional<std::string>, 3> previous_;
+        std::uint64_t dev_ = 0;
+        std::uint64_t ino_ = 0;
+        bool stamped_ = false;
     };
 
     /// Returns true if `directory` exists as a real directory (not a symlink).

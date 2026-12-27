@@ -2,19 +2,19 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #include <Canonique/Runner/ApprovalPromotion.hpp>
 #include <Canonique/Runner/Mutation.hpp>
-#include <Progmasoft/Catch3/Runner.hpp>
-#include <Progmasoft/Catch3/Version.hpp>
-#include <Progmasoft/Catch3/XmlWriter.hpp>
-#include <algorithm>
 #include <Progmasoft/Catch3/Config.hpp>
-#include <Progmasoft/Catch3/Session.hpp>
-#include <Progmasoft/Catch3/UserConfig.hpp>
 #include <Progmasoft/Catch3/Interfaces/IRegistryHub.hpp>
 #include <Progmasoft/Catch3/Interfaces/ITestCaseRegistry.hpp>
 #include <Progmasoft/Catch3/Internal/CompilerCapabilities.hpp>
 #include <Progmasoft/Catch3/Internal/Context.hpp>
 #include <Progmasoft/Catch3/Internal/StartupExceptionRegistry.hpp>
 #include <Progmasoft/Catch3/Internal/TestCaseRegistryImpl.hpp>
+#include <Progmasoft/Catch3/Runner.hpp>
+#include <Progmasoft/Catch3/Session.hpp>
+#include <Progmasoft/Catch3/UserConfig.hpp>
+#include <Progmasoft/Catch3/Version.hpp>
+#include <Progmasoft/Catch3/XmlWriter.hpp>
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -25,10 +25,10 @@
 #include <random>
 #include <system_error>
 
-#include "CoverageReport.hpp"
 #include "Analysis.hpp"
 #include "Catalog.hpp"
 #include "Console.hpp"
+#include "CoverageReport.hpp"
 #include "Execution.hpp"
 #include "Files.hpp"
 #include "Git.hpp"
@@ -273,12 +273,20 @@ namespace Progmasoft::Catch3
                                stdout);
                     break;
                 case Runner::ListFormat::kNames:
+                {
+                    std::string out;
+                    out.reserve(matched.size() * 32);
                     for (const std::size_t index : matched)
                     {
-                        std::printf("%s\n",
-                                    catalog.Tests()[index].name.c_str());
+                        out.append(catalog.Tests()[index].name);
+                        out.push_back('\n');
+                    }
+                    if (!out.empty())
+                    {
+                        std::fwrite(out.data(), 1, out.size(), stdout);
                     }
                     break;
+                }
                 case Runner::ListFormat::kText:
                     for (const std::size_t index : matched)
                     {
@@ -573,11 +581,8 @@ namespace Progmasoft::Catch3
             {
                 record.failed += test.FailsRun() ? 1 : 0;
             }
-            auto committed = Runner::History::Commit(file,
-                                                     run,
-                                                     record,
-                                                     fingerprints,
-                                                     {});
+            auto committed
+                = Runner::History::Commit(file, run, record, fingerprints, {});
             if (!committed)
             {
                 std::fprintf(stderr,
@@ -678,8 +683,8 @@ namespace Progmasoft::Catch3
                 = HistoryFileOf(options, program, programName);
             Runner::History history;
             RunResult run;
-            run.binary = options.importName.empty() ? "imported"
-                                                    : options.importName;
+            run.binary
+                = options.importName.empty() ? "imported" : options.importName;
             if (options.historyEnabled)
             {
                 auto loaded = Runner::History::Load(historyFile);
@@ -922,8 +927,8 @@ namespace Progmasoft::Catch3
                         searchDir = first.parent_path();
                     }
                 }
-                auto read = Runner::ReadChanges(searchDir,
-                                                options.changesSince);
+                auto read
+                    = Runner::ReadChanges(searchDir, options.changesSince);
                 if (!read)
                 {
                     PrintError(read.GetError().Message());
@@ -942,8 +947,7 @@ namespace Progmasoft::Catch3
                 = std::filesystem::current_path(here);
             mutationOptions.buildCommand = options.mutateBuildCommand;
             mutationOptions.testBinary = program;
-            mutationOptions.coverageMap
-                = coverageMap ? &*coverageMap : nullptr;
+            mutationOptions.coverageMap = coverageMap ? &*coverageMap : nullptr;
             mutationOptions.changedLines
                 = changes ? &changes->lineChanges : nullptr;
             mutationOptions.limit = options.mutateLimit;
@@ -991,8 +995,9 @@ namespace Progmasoft::Catch3
                 rest.assign(arguments.begin() + 1, arguments.end());
             }
             std::error_code here;
-            auto parsed = Runner::ParseCommandLine(
-                rest, std::filesystem::current_path(here));
+            auto parsed
+                = Runner::ParseCommandLine(rest,
+                                           std::filesystem::current_path(here));
             if (!parsed)
             {
                 PrintError(parsed.GetError().Message());
@@ -1054,56 +1059,156 @@ namespace Progmasoft::Catch3
             {
                 ApplyBazel(options, notes);
             }
-            if (!options.seedGiven)
+            if (options.mode == Runner::Mode::kListTests
+                && options.listFormat == Runner::ListFormat::kNames
+                && options.testSpecs.empty()
+                && options.selection == Runner::Selection::kAll
+                && options.shard.count <= 1 && options.coverageMap.empty()
+                && !options.historyEnabled)
+            {
+                if (auto status = Runner::Catalog::ValidateRegistry(); !status)
+                {
+                    PrintError(status.GetError().Message());
+                    return Catch::UnspecifiedErrorExitCode;
+                }
+                const auto &handles = Catch::getRegistryHub()
+                                          .getTestCaseRegistry()
+                                          .getAllTests();
+                std::string out;
+                out.reserve(handles.size() * 32);
+                for (const auto &handle : handles)
+                {
+                    const auto &info = handle.getTestCaseInfo();
+                    if (info.isHidden() || (options.noThrow && info.throws()))
+                    {
+                        continue;
+                    }
+                    out.append(info.name);
+                    out.push_back('\n');
+                }
+                if (!out.empty())
+                {
+                    std::fwrite(out.data(), 1, out.size(), stdout);
+                }
+                return 0;
+            }
+            if (!options.seedGiven && options.mode != Runner::Mode::kListTests
+                && options.mode != Runner::Mode::kListTags)
             {
                 std::random_device device;
                 options.seed = device();
             }
 
-            auto catalog = Runner::Catalog::Load();
-            if (!catalog)
-            {
-                PrintError(catalog.GetError().Message());
-                return Catch::UnspecifiedErrorExitCode;
-            }
-            const Catch::Config config{ Runner::ToConfigData(options,
-                                                             programName) };
-            const auto &invalid = config.testSpec().getInvalidSpecs();
-            if (!invalid.empty())
-            {
-                for (const auto &spec : invalid)
+            const auto isPlainExactSpec = [](std::string_view spec) noexcept {
+                if (spec.empty() || spec.front() == ' ' || spec.front() == '\t'
+                    || spec.back() == ' ' || spec.back() == '\t')
                 {
-                    PrintError("invalid test spec: " + spec);
+                    return false;
                 }
-                return Catch::InvalidTestSpecExitCode;
-            }
+                return spec.find_first_of(R"(*,[]~\"#)")
+                       == std::string_view::npos;
+            };
+            std::optional<Runner::Catalog> loadedCatalog;
+            std::vector<std::size_t> matched;
+            std::vector<std::string> unmatched;
             std::optional<Canonique::Catch3::Runner::CoverageImpactMap>
                 coverageMap;
             if (!LoadCoverageMapIfRequested(options, coverageMap))
             {
                 return Catch::UnspecifiedErrorExitCode;
             }
-
-            std::vector<std::string> unmatched;
-            auto matched = catalog->Match(config, unmatched);
+            if (options.mode == Runner::Mode::kRun && options.inProcess
+                && options.testSpecs.size() == 1
+                && isPlainExactSpec(options.testSpecs.front())
+                && options.sections.empty() && options.paths.empty()
+                && !options.historyEnabled && !options.incremental
+                && options.selection == Runner::Selection::kAll
+                && options.shard.count <= 1 && options.coverageMap.empty()
+                && options.coverageDirectory.empty() && !options.replayFailures)
+            {
+                auto exact
+                    = Runner::Catalog::LoadExact(options.testSpecs.front(),
+                                                 !options.noThrow);
+                if (!exact)
+                {
+                    PrintError(exact.GetError().Message());
+                    return Catch::UnspecifiedErrorExitCode;
+                }
+                if (exact->has_value())
+                {
+                    loadedCatalog = std::move(**exact);
+                    matched.reserve(loadedCatalog->Tests().size());
+                    for (std::size_t i = 0; i < loadedCatalog->Tests().size();
+                         ++i)
+                    {
+                        matched.push_back(i);
+                    }
+                    if (matched.empty())
+                    {
+                        unmatched.push_back(options.testSpecs.front());
+                    }
+                }
+            }
+            if (!loadedCatalog)
+            {
+                auto fullCatalog = Runner::Catalog::Load();
+                if (!fullCatalog)
+                {
+                    PrintError(fullCatalog.GetError().Message());
+                    return Catch::UnspecifiedErrorExitCode;
+                }
+                loadedCatalog = std::move(*fullCatalog);
+                if (options.testSpecs.empty() && options.sections.empty()
+                    && options.paths.empty())
+                {
+                    matched.reserve(loadedCatalog->Tests().size());
+                    for (const auto &entry : loadedCatalog->Tests())
+                    {
+                        if (!entry.hidden
+                            && (!options.noThrow
+                                || !loadedCatalog->Handles()[entry.index]
+                                        .getTestCaseInfo()
+                                        .throws()))
+                        {
+                            matched.push_back(entry.index);
+                        }
+                    }
+                }
+                else
+                {
+                    const Catch::Config config{
+                        Runner::ToConfigData(options, programName)
+                    };
+                    const auto &invalid = config.testSpec().getInvalidSpecs();
+                    if (!invalid.empty())
+                    {
+                        for (const auto &spec : invalid)
+                        {
+                            PrintError("invalid test spec: " + spec);
+                        }
+                        return Catch::InvalidTestSpecExitCode;
+                    }
+                    matched = loadedCatalog->Match(config, unmatched);
+                }
+            }
+            const Runner::Catalog &catalog = *loadedCatalog;
             const std::filesystem::path historyFile
                 = HistoryFileOf(options, program, programName);
             std::optional<Runner::Changes> changes;
             if (options.mode == Runner::Mode::kListTests
                 || options.mode == Runner::Mode::kListTags)
             {
-                if (!ResolveListSelection(
-                        options,
-                        *catalog,
-                        historyFile,
-                        coverageMap ? &*coverageMap : nullptr,
-                        changes,
-                        matched,
-                        notes))
+                if (!ResolveListSelection(options,
+                                          catalog,
+                                          historyFile,
+                                          coverageMap ? &*coverageMap : nullptr,
+                                          changes,
+                                          matched,
+                                          notes))
                 {
                     return Catch::UnspecifiedErrorExitCode;
                 }
-                return List(options, *catalog, matched, programName);
+                return List(options, catalog, matched, programName);
             }
 
             Runner::History history;
@@ -1137,11 +1242,11 @@ namespace Progmasoft::Catch3
                 || options.selection == Runner::Selection::kSmart
                 || coverageMap.has_value())
             {
-                ReadChangesOnce(options, *catalog, changes, notes);
+                ReadChangesOnce(options, catalog, changes, notes);
             }
 
             Runner::PlanInputs inputs;
-            inputs.catalog = &*catalog;
+            inputs.catalog = &catalog;
             inputs.matched = matched;
             inputs.unmatchedSpecs = unmatched;
             inputs.history = options.historyEnabled ? &history : nullptr;
@@ -1152,13 +1257,14 @@ namespace Progmasoft::Catch3
             {
                 // The variables handed to the tests on purpose are inputs
                 // whether or not they were declared.
-                std::vector<std::string> variables =
-                    options.incrementalEnvironment;
+                std::vector<std::string> variables
+                    = options.incrementalEnvironment;
                 variables.insert(variables.end(),
                                  options.passedEnvironment.begin(),
                                  options.passedEnvironment.end());
-                inputs.inputsFingerprint = Runner::DeclaredInputsDigest(
-                    options.incrementalInputs, std::move(variables));
+                inputs.inputsFingerprint
+                    = Runner::DeclaredInputsDigest(options.incrementalInputs,
+                                                   std::move(variables));
             }
             auto plan = Runner::MakePlan(options, inputs);
             if (!plan)
@@ -1256,8 +1362,7 @@ namespace Progmasoft::Catch3
 
                 ScopedPropertyDatabase(const ScopedPropertyDatabase &) = delete;
                 ScopedPropertyDatabase &
-                operator=(const ScopedPropertyDatabase &)
-                    = delete;
+                operator=(const ScopedPropertyDatabase &) = delete;
 
                 ~ScopedPropertyDatabase()
                 {
@@ -1286,7 +1391,7 @@ namespace Progmasoft::Catch3
 
             auto outcome = Runner::RunPlan(options,
                                            *plan,
-                                           *catalog,
+                                           catalog,
                                            program.string(),
                                            programName,
                                            events);
@@ -1330,7 +1435,7 @@ namespace Progmasoft::Catch3
                               });
             if (anyFailure)
             {
-                ReadChangesOnce(options, *catalog, changes, notes);
+                ReadChangesOnce(options, catalog, changes, notes);
             }
             Runner::AnalysisInputs analysis;
             analysis.history = options.historyEnabled ? &history : nullptr;
@@ -1346,8 +1451,9 @@ namespace Progmasoft::Catch3
             // second time to the console.
             if (!plan->notes.empty())
             {
-                run.notes.insert(
-                    run.notes.begin(), plan->notes.begin(), plan->notes.end());
+                run.notes.insert(run.notes.begin(),
+                                 plan->notes.begin(),
+                                 plan->notes.end());
             }
 
             const bool reportMissing

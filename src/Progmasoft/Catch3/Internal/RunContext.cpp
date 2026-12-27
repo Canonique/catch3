@@ -222,6 +222,12 @@ namespace Catch {
         // make them thread-local magic statics. (Class-level statics have the
         // desired semantics on GCC, but not on MSVC).
 
+#if !defined( CATCH_CONFIG_THREAD_SAFE_ASSERTIONS )
+        FastAssertionState g_fastAssertionState;
+        static bool& g_lastAssertionPassed = g_fastAssertionState.lastPassed;
+        static SourceLineInfo& g_lastKnownLineInfo = g_fastAssertionState.lastKnownLineInfo;
+        static bool& g_clearMessageScopes = g_fastAssertionState.clearMessageScopes;
+#else
         // This is used for the "if" part of CHECKED_IF/CHECKED_ELSE
         static CATCH_INTERNAL_THREAD_LOCAL bool g_lastAssertionPassed = false;
 
@@ -235,6 +241,7 @@ namespace Catch {
         // reporter? Set in `assertionPassedFastPath` to avoid doing the full
         // clear there for performance reasons.
         static CATCH_INTERNAL_THREAD_LOCAL bool g_clearMessageScopes = false;
+#endif
 
 
         // Holds the data for both scoped and unscoped messages together,
@@ -344,6 +351,10 @@ namespace Catch {
         m_shouldDebugBreak( m_config->shouldDebugBreak() )
     {
         getCurrentMutableContext().setResultCapture( this );
+#if !defined( CATCH_CONFIG_THREAD_SAFE_ASSERTIONS )
+        m_prevFastAssertionEnabled = Detail::g_fastAssertionState.enabled;
+        Detail::g_fastAssertionState.enabled = !m_includeSuccessfulResults && !m_reportAssertionStarting;
+#endif
         m_reporter->testRunStarting(m_runInfo);
 
         // TODO: HACK!
@@ -356,6 +367,9 @@ namespace Catch {
 
     RunContext::~RunContext() {
         updateTotalsFromAtomics();
+#if !defined( CATCH_CONFIG_THREAD_SAFE_ASSERTIONS )
+        Detail::g_fastAssertionState.enabled = m_prevFastAssertionEnabled;
+#endif
         m_reporter->testRunEnded(TestRunStats(m_runInfo, m_totals, aborting()));
         // What outlives the run, such as a mock of static lifetime, must not
         // find a capture that is gone.
@@ -764,6 +778,12 @@ namespace Catch {
     }
 
     void RunContext::updateTotalsFromAtomics() {
+#if !defined( CATCH_CONFIG_THREAD_SAFE_ASSERTIONS )
+        if ( Detail::g_fastAssertionState.passedCount != 0 ) {
+            m_atomicAssertionCount.passed += Detail::g_fastAssertionState.passedCount;
+            Detail::g_fastAssertionState.passedCount = 0;
+        }
+#endif
         m_totals.assertions = Counts{
             m_atomicAssertionCount.passed,
             m_atomicAssertionCount.failed,
@@ -786,8 +806,11 @@ namespace Catch {
 
     void RunContext::runCurrentTest() {
         auto const& testCaseInfo = m_activeTestCase->getTestCaseInfo();
-        SectionInfo testCaseSection(testCaseInfo.lineInfo, testCaseInfo.name);
-        m_reporter->sectionStarting(testCaseSection);
+        std::optional<SectionInfo> testCaseSection;
+        if ( !m_skipRootSectionEvents ) {
+            testCaseSection.emplace( testCaseInfo.lineInfo, testCaseInfo.name );
+            m_reporter->sectionStarting( *testCaseSection );
+        }
         updateTotalsFromAtomics();
         Counts prevAssertions = m_totals.assertions;
         double duration = 0;
@@ -798,10 +821,14 @@ namespace Catch {
         CATCH_TRY {
             {
                 auto _ = scopedActivate( *m_outputRedirect );
-                timer.start();
+                if ( !m_skipRootSectionEvents ) {
+                    timer.start();
+                }
                 invokeActiveTestCase();
             }
-            duration = timer.getElapsedSeconds();
+            if ( !m_skipRootSectionEvents ) {
+                duration = timer.getElapsedSeconds();
+            }
         } CATCH_CATCH_ANON (TestFailureException&) {
             // This just means the test was aborted due to failure
         } CATCH_CATCH_ANON (TestSkipException&) {
@@ -827,8 +854,10 @@ namespace Catch {
         assert( msgHolder.getMessages().empty() &&
                 "There should be no leftover messages after the test ends" );
 
-        SectionStats testCaseSectionStats(std::move( testCaseSection ), assertions, duration, missingAssertions);
-        m_reporter->sectionEnded(testCaseSectionStats);
+        if ( !m_skipRootSectionEvents ) {
+            SectionStats testCaseSectionStats(std::move( *testCaseSection ), assertions, duration, missingAssertions);
+            m_reporter->sectionEnded(testCaseSectionStats);
+        }
     }
 
     void RunContext::invokeActiveTestCase() {

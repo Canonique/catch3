@@ -144,6 +144,40 @@ namespace TestCaseTracking {
             m_newStyleFilters = newStyleFilters;
         }
 
+        void resetForReuse( NameAndLocationRef const& nameAndLoc ) {
+            m_nameAndLocation.name.assign( nameAndLoc.name.data(), nameAndLoc.name.size() );
+            m_nameAndLocation.location = nameAndLoc.location;
+            m_children.clear();
+            m_runState = NotStarted;
+        }
+
+        void resetRootForReuse() {
+            m_runState = NotStarted;
+            if ( m_children.size() > 1 ) {
+                m_children.clear();
+            } else if ( m_children.size() == 1 ) {
+                if ( !m_children.front()->isSectionTracker() ) {
+                    m_children.clear();
+                } else {
+                    m_children.front()->m_children.clear();
+                    m_children.front()->m_runState = NotStarted;
+                }
+            }
+        }
+
+        std::vector<PathFilter> const* getFilters() const noexcept {
+            return m_filterRef;
+        }
+        bool usesNewStyleFilters() const noexcept {
+            return m_newStyleFilters;
+        }
+
+        ITracker* reusableSingleChild() {
+            return ( m_children.size() == 1 && m_children.front()->m_runState == NotStarted )
+                       ? m_children.front().get()
+                       : nullptr;
+        }
+
         // actions
         virtual void close() = 0; // Successfully complete
         virtual void fail() = 0;
@@ -261,6 +295,10 @@ namespace TestCaseTracking {
         static SectionTracker& acquire( TrackerContext& ctx, NameAndLocationRef const& nameAndLocation );
 
         void tryOpen();
+
+        void resetTestCase( NameAndLocationRef const& nameAndLoc,
+                            std::vector<PathFilter> const* filters,
+                            bool newStyleFilters );
 
         //! Returns whitespace-trimmed name of the tracked section
         StringRef trimmedName() const;

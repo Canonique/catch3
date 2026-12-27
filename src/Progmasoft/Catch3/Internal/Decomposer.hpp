@@ -275,6 +275,10 @@ namespace Catch {
         constexpr auto makeUnaryExpr() const -> UnaryExpr<LhsT> {
             return UnaryExpr<LhsT>{ m_lhs };
         }
+
+        constexpr bool getFastResult() const {
+            return static_cast<bool>( m_lhs );
+        }
     };
 
 /*

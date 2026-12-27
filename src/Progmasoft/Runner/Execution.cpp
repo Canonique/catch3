@@ -5,6 +5,7 @@
 #include <Progmasoft/Catch3/Interfaces/EventListenerFactory.hpp>
 #include <Progmasoft/Catch3/Interfaces/IEventListener.hpp>
 #include <Progmasoft/Catch3/Interfaces/IRegistryHub.hpp>
+#include <Progmasoft/Catch3/Internal/AssertionHandler.hpp>
 #include <Progmasoft/Catch3/Internal/Context.hpp>
 #include <Progmasoft/Catch3/Internal/ReporterRegistry.hpp>
 #include <Progmasoft/Catch3/Internal/RunContext.hpp>
@@ -14,15 +15,23 @@
 #include <Progmasoft/Catch3/TestCaseInfo.hpp>
 #include <algorithm>
 #include <atomic>
+#include <charconv>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
+#include <iterator>
 #include <mutex>
 #include <optional>
 #include <sstream>
 #include <system_error>
 #include <utility>
+
+#if !defined(_WIN32)
+#    include <csignal>
+#    include <unistd.h>
+#endif
 
 #include "Execution.hpp"
 #include "Process.hpp"
@@ -71,24 +80,151 @@ namespace Progmasoft::Catch3::Runner
             return std::string{ info.file } + ":" + std::to_string(info.line);
         }
 
+#if !defined(_WIN32)
+        constexpr std::size_t kSignalMaxSections = 8;
+        constexpr std::size_t kSignalSectionNameSize = 128;
+
+        volatile sig_atomic_t g_signalEventFd = -1;
+        volatile sig_atomic_t g_signalSectionCount = 0;
+        char g_signalSectionNames[kSignalMaxSections][kSignalSectionNameSize]{};
+
+        void
+        SignalAppendLiteral(char *buf,
+                            std::size_t &pos,
+                            std::size_t cap,
+                            const char *text) noexcept
+        {
+            if (text == nullptr)
+            {
+                return;
+            }
+            while (*text != '\0' && pos < cap)
+            {
+                buf[pos++] = *text++;
+            }
+        }
+
+        void
+        SignalAppendJsonEscaped(char *buf,
+                                std::size_t &pos,
+                                std::size_t cap,
+                                const char *text) noexcept
+        {
+            if (text == nullptr)
+            {
+                return;
+            }
+            while (*text != '\0' && pos + 2 < cap)
+            {
+                const unsigned char ch = static_cast<unsigned char>(*text++);
+                if (ch == '"' || ch == '\\')
+                {
+                    buf[pos++] = '\\';
+                    buf[pos++] = static_cast<char>(ch);
+                }
+                else if (ch >= 0x20U)
+                {
+                    buf[pos++] = static_cast<char>(ch);
+                }
+            }
+        }
+
+        void
+        SignalAppendUnsigned(char *buf,
+                             std::size_t &pos,
+                             std::size_t cap,
+                             std::size_t value) noexcept
+        {
+            char digits[32];
+            std::size_t count = 0;
+            do
+            {
+                digits[count++] = static_cast<char>('0' + (value % 10U));
+                value /= 10U;
+            } while (value > 0U && count < sizeof(digits));
+            while (count > 0U && pos < cap)
+            {
+                buf[pos++] = digits[--count];
+            }
+        }
+
+        void
+        HandleHangProbeSignal(int) noexcept
+        {
+            const int fd = static_cast<int>(g_signalEventFd);
+            if (fd < 0)
+            {
+                return;
+            }
+            char buf[2048];
+            std::size_t pos = 0;
+            const std::size_t cap = sizeof(buf) - 1;
+            const auto sections = static_cast<std::size_t>(
+                g_signalSectionCount > 0 ? g_signalSectionCount : 0);
+            const std::size_t limit
+                = sections < kSignalMaxSections ? sections : kSignalMaxSections;
+            for (std::size_t depth = 0; depth < limit; ++depth)
+            {
+                SignalAppendLiteral(buf,
+                                    pos,
+                                    cap,
+                                    R"({"t":"section","begin":true,"name":")");
+                SignalAppendJsonEscaped(buf,
+                                        pos,
+                                        cap,
+                                        g_signalSectionNames[depth]);
+                SignalAppendLiteral(buf, pos, cap, R"(","depth":)");
+                SignalAppendUnsigned(buf, pos, cap, depth);
+                SignalAppendLiteral(buf,
+                                    pos,
+                                    cap,
+                                    R"(,"at":0})"
+                                    "\n");
+            }
+#    if !defined(CATCH_CONFIG_THREAD_SAFE_ASSERTIONS)
+            const auto &info
+                = Catch::Detail::g_fastAssertionState.lastKnownLineInfo;
+            if (info.file != nullptr
+                && info.line != static_cast<std::size_t>(-1))
+            {
+                SignalAppendLiteral(buf, pos, cap, R"({"t":"at","location":")");
+                SignalAppendJsonEscaped(buf, pos, cap, info.file);
+                SignalAppendLiteral(buf, pos, cap, ":");
+                SignalAppendUnsigned(buf, pos, cap, info.line);
+                SignalAppendLiteral(buf,
+                                    pos,
+                                    cap,
+                                    R"("})"
+                                    "\n");
+            }
+#    endif
+            if (pos > 0)
+            {
+                const ssize_t ignored = ::write(fd, buf, pos);
+                static_cast<void>(ignored);
+            }
+        }
+#endif
+
         /// Turns the events of Catch2's engine into protocol messages.
         class ProtocolListener final: public Catch::IEventListener
         {
         public:
             ProtocolListener(const Catch::IConfig *config,
                              EventSink sink,
+                             TestEndSink endSink,
                              bool includeSuccessful,
-                             bool trackAssertionStarts)
+                             bool trackAssertionStarts,
+                             bool skipRootSection)
                 : IEventListener{ config }
                 , sink_{ std::move(sink) }
+                , endSink_{ std::move(endSink) }
                 , includeSuccessful_{ includeSuccessful }
+                , skipRootSection_{ skipRootSection }
             {
                 // Captured output belongs to the test that printed it.
                 m_preferences.shouldRedirectStdOut = true;
                 m_preferences.shouldReportAllAssertions = includeSuccessful;
-                // Only worker processes report periodic assertion locations
-                // for external hang/crash diagnostics; in-process runs have
-                // no external watchdog and take the zero-overhead fast path.
                 m_preferences.shouldReportAllAssertionStarts
                     = trackAssertionStarts;
             }
@@ -97,20 +233,25 @@ namespace Progmasoft::Catch3::Runner
             Begin(std::size_t index,
                   std::size_t attempt,
                   const std::string &tempDir,
+                  TemporaryDirectoryScope *tempScope,
                   bool keepTempOnFailure,
                   bool recordSections)
             {
                 index_ = index;
                 attempt_ = attempt;
                 tempDir_ = tempDir;
+                tempScope_ = tempScope;
                 keepTempOnFailure_ = keepTempOnFailure;
                 recordSections_ = recordSections;
                 tempDirNeedsReset_ = false;
-                depth_ = 0;
+                depth_ = skipRootSection_ ? 1 : 0;
                 sections_.clear();
                 sectionStarts_.clear();
                 openSectionLines_.clear();
                 flushedSectionCount_ = 0;
+#if !defined(_WIN32)
+                g_signalSectionCount = 0;
+#endif
                 firstCategory_ = FailureCategory::kNone;
                 lastLineInfo_ = Catch::SourceLineInfo{ nullptr, 0 };
                 assertionStarts_ = 0;
@@ -141,11 +282,14 @@ namespace Progmasoft::Catch3::Runner
             {
                 // Every run through the test case enters the sections
                 // again; depth starts over.
-                depth_ = 0;
+                depth_ = skipRootSection_ ? 1 : 0;
                 sections_.clear();
                 sectionStarts_.clear();
                 openSectionLines_.clear();
                 flushedSectionCount_ = 0;
+#if !defined(_WIN32)
+                g_signalSectionCount = 0;
+#endif
             }
 
             void
@@ -157,7 +301,22 @@ namespace Progmasoft::Catch3::Runner
                 {
                     return;
                 }
+                const std::size_t depthIndex = sections_.size();
                 sections_.push_back(info.name);
+#if !defined(_WIN32)
+                if (g_signalEventFd >= 0 && depthIndex < kSignalMaxSections)
+                {
+                    const std::size_t copyLen
+                        = std::min<std::size_t>(info.name.size(),
+                                                kSignalSectionNameSize - 1);
+                    std::memcpy(g_signalSectionNames[depthIndex],
+                                info.name.data(),
+                                copyLen);
+                    g_signalSectionNames[depthIndex][copyLen] = '\0';
+                    g_signalSectionCount
+                        = static_cast<sig_atomic_t>(depthIndex + 1);
+                }
+#endif
                 if (recordSections_)
                 {
                     const auto now = Clock::now();
@@ -167,7 +326,7 @@ namespace Progmasoft::Catch3::Runner
                     message.Set("name", info.name);
                     message.Set("file", std::string{ info.lineInfo.file });
                     message.Set("line", info.lineInfo.line);
-                    message.Set("depth", sections_.size() - 1);
+                    message.Set("depth", depthIndex);
                     message.Set("at", MicrosecondsBetween(start_, now));
                     sink_(message);
                     flushedSectionCount_ = sections_.size();
@@ -227,6 +386,13 @@ namespace Progmasoft::Catch3::Runner
                         = std::min(flushedSectionCount_, depthIndex);
                 }
                 sections_.pop_back();
+#if !defined(_WIN32)
+                if (g_signalEventFd >= 0)
+                {
+                    g_signalSectionCount
+                        = static_cast<sig_atomic_t>(sections_.size());
+                }
+#endif
                 if (!sectionStarts_.empty())
                 {
                     sectionStarts_.pop_back();
@@ -367,31 +533,10 @@ namespace Progmasoft::Catch3::Runner
                     // assertions under --warn=no-assertions.
                     category = FailureCategory::kAssertion;
                 }
-                JsonValue message = Message("end");
-                message.Set("index", index_);
-                message.Set("attempt", attempt_);
-                message.Set("outcome", OutcomeName(outcome));
-                if (outcome == Outcome::kFailed)
-                {
-                    message.Set("category", CategoryName(category));
-                }
-                message.Set("passed", stats.totals.assertions.passed);
-                // Failures [!mayfail] and [!shouldfail] allow are failures
-                // too; the verdict says whether they count.
-                message.Set("failed",
-                            stats.totals.assertions.failed
-                                + stats.totals.assertions.failedButOk);
-                message.Set("duration",
-                            MicrosecondsBetween(start_, Clock::now()));
-                if (!stats.stdOut.empty())
-                {
-                    message.Set("stdout", stats.stdOut);
-                }
-                if (!stats.stdErr.empty())
-                {
-                    message.Set("stderr", stats.stdErr);
-                }
-                if (!tempDir_.empty())
+                std::string keptTemp;
+                if (!tempDir_.empty()
+                    && (tempScope_ == nullptr
+                        || !tempScope_->IsUntouchedEmpty(tempDir_)))
                 {
                     if (!IsRealDirectory(tempDir_))
                     {
@@ -409,7 +554,7 @@ namespace Progmasoft::Catch3::Runner
                             std::filesystem::rename(tempDir_, preserved, error);
                             if (!error)
                             {
-                                message.Set("keptTemp", preserved);
+                                keptTemp = preserved;
                                 std::error_code recreateError;
                                 std::filesystem::create_directories(
                                     tempDir_,
@@ -417,6 +562,10 @@ namespace Progmasoft::Catch3::Runner
                                 if (recreateError || !IsRealDirectory(tempDir_))
                                 {
                                     tempDirNeedsReset_ = true;
+                                }
+                                else if (tempScope_ != nullptr)
+                                {
+                                    tempScope_->Restamp(tempDir_);
                                 }
                             }
                             else
@@ -428,7 +577,63 @@ namespace Progmasoft::Catch3::Runner
                         {
                             tempDirNeedsReset_ = true;
                         }
+                        else if (tempScope_ != nullptr)
+                        {
+                            tempScope_->Restamp(tempDir_);
+                        }
                     }
+                    else if (tempScope_ != nullptr)
+                    {
+                        tempScope_->Restamp(tempDir_);
+                    }
+                }
+                const std::int64_t duration
+                    = MicrosecondsBetween(start_, Clock::now());
+                const std::size_t failedAssertions
+                    = stats.totals.assertions.failed
+                      + stats.totals.assertions.failedButOk;
+                if (endSink_)
+                {
+                    TestEndEvent event;
+                    event.index = index_;
+                    event.attempt = attempt_;
+                    event.outcome = outcome;
+                    event.category = outcome == Outcome::kFailed
+                                         ? category
+                                         : FailureCategory::kNone;
+                    event.assertionsPassed = stats.totals.assertions.passed;
+                    event.assertionsFailed = failedAssertions;
+                    event.durationMicroseconds = duration;
+                    event.standardOutput = stats.stdOut;
+                    event.standardError = stats.stdErr;
+                    event.keptTemp = std::move(keptTemp);
+                    endSink_(std::move(event));
+                    return;
+                }
+                JsonValue message = Message("end");
+                message.Set("index", index_);
+                message.Set("attempt", attempt_);
+                message.Set("outcome", OutcomeName(outcome));
+                if (outcome == Outcome::kFailed)
+                {
+                    message.Set("category", CategoryName(category));
+                }
+                message.Set("passed", stats.totals.assertions.passed);
+                // Failures [!mayfail] and [!shouldfail] allow are failures
+                // too; the verdict says whether they count.
+                message.Set("failed", failedAssertions);
+                message.Set("duration", duration);
+                if (!stats.stdOut.empty())
+                {
+                    message.Set("stdout", stats.stdOut);
+                }
+                if (!stats.stdErr.empty())
+                {
+                    message.Set("stderr", stats.stdErr);
+                }
+                if (!keptTemp.empty())
+                {
+                    message.Set("keptTemp", keptTemp);
                 }
                 sink_(message);
             }
@@ -447,12 +652,25 @@ namespace Progmasoft::Catch3::Runner
             fatalErrorEncountered(Catch::StringRef error) override
             {
                 FlushOpenSections(Clock::now());
+                Catch::SourceLineInfo location = lastLineInfo_;
+#if !defined(CATCH_CONFIG_THREAD_SAFE_ASSERTIONS)
+                if (location.file == nullptr
+                    && Catch::Detail::g_fastAssertionState.lastKnownLineInfo
+                               .file
+                           != nullptr
+                    && Catch::Detail::g_fastAssertionState.lastKnownLineInfo
+                               .line
+                           != static_cast<std::size_t>(-1))
+                {
+                    location
+                        = Catch::Detail::g_fastAssertionState.lastKnownLineInfo;
+                }
+#endif
                 JsonValue message = Message("fatal");
                 message.Set("message", std::string{ error });
                 message.Set("location",
-                            lastLineInfo_.file != nullptr
-                                ? Location(lastLineInfo_)
-                                : std::string{});
+                            location.file != nullptr ? Location(location)
+                                                     : std::string{});
                 sink_(message);
             }
 
@@ -487,10 +705,13 @@ namespace Progmasoft::Catch3::Runner
             }
 
             EventSink sink_;
+            TestEndSink endSink_;
             bool includeSuccessful_;
+            bool skipRootSection_ = false;
             std::size_t index_ = 0;
             std::size_t attempt_ = 0;
             std::string tempDir_;
+            TemporaryDirectoryScope *tempScope_ = nullptr;
             bool keepTempOnFailure_ = true;
             bool recordSections_ = false;
             bool tempDirNeedsReset_ = false;
@@ -590,26 +811,55 @@ namespace Progmasoft::Catch3::Runner
     TestExecutor::TestExecutor(const Options &options,
                                const Catalog &catalog,
                                const std::string &programName,
-                               EventSink sink)
+                               EventSink sink,
+                               TestEndSink endSink)
         : state_{ std::make_unique<State>(ToConfigData(options, programName),
                                           catalog) }
     {
         Catch::getCurrentMutableContext().setConfig(&state_->config);
-        auto multi = std::make_unique<Catch::MultiReporter>(&state_->config);
-        for (const auto &factory :
-             Catch::getRegistryHub().getReporterRegistry().getListeners())
-        {
-            multi->addListener(factory->create(&state_->config));
-        }
+        const auto &listeners
+            = Catch::getRegistryHub().getReporterRegistry().getListeners();
+#if !defined(_WIN32) && !defined(CATCH_CONFIG_THREAD_SAFE_ASSERTIONS)
+        // On POSIX, hang diagnostics are delivered on demand via SIGUSR1 so
+        // both in-process runs and workers use the zero-overhead inline
+        // assertion fast path.
+        const bool trackAssertionStarts = false;
+#else
+        const bool trackAssertionStarts = !options.inProcess;
+#endif
+        const bool skipRootSection
+            = listeners.empty() && !options.warnNoAssertions;
         auto listener
             = std::make_unique<ProtocolListener>(&state_->config,
                                                  std::move(sink),
+                                                 std::move(endSink),
                                                  options.includeSuccessful,
-                                                 !options.inProcess);
+                                                 trackAssertionStarts,
+                                                 skipRootSection);
         state_->listener = listener.get();
-        multi->addReporter(std::move(listener));
+        Catch::IEventListenerPtr reporter;
+        if (listeners.empty())
+        {
+            reporter = std::move(listener);
+        }
+        else
+        {
+            auto multi
+                = std::make_unique<Catch::MultiReporter>(&state_->config);
+            for (const auto &factory : listeners)
+            {
+                multi->addListener(factory->create(&state_->config));
+            }
+            multi->addReporter(std::move(listener));
+            reporter = std::move(multi);
+        }
         Catch::seedRng(state_->config);
-        state_->context.emplace(&state_->config, std::move(multi));
+        state_->context.emplace(&state_->config, std::move(reporter));
+        if (skipRootSection)
+        {
+            state_->context->setSkipRootSectionEvents(true);
+        }
+        state_->context->engageFatalConditionHandler();
         static const bool registered
             = std::atexit(&WriteCapturedOutputAtExit) == 0;
         static_cast<void>(registered);
@@ -617,6 +867,10 @@ namespace Progmasoft::Catch3::Runner
 
     TestExecutor::~TestExecutor()
     {
+        if (state_->context)
+        {
+            state_->context->disengageFatalConditionHandler();
+        }
         // The run context reports the end of the run to the listeners.
         state_->context.reset();
         state_->tempScope.reset();
@@ -655,10 +909,24 @@ namespace Progmasoft::Catch3::Runner
             const bool listenerReset = state_->listener->NeedsTempDirReset();
             bool needReset
                 = requestedChanged || listenerReset || !state_->tempScope;
-            if (!needReset
-                && !state_->tempScope->EnsureActive(state_->activeTempDir))
+            if (!needReset)
             {
-                needReset = true;
+#if defined(_WIN32)
+                if (!state_->tempScope->EnsureActive(state_->activeTempDir))
+                {
+                    needReset = true;
+                }
+#else
+                if (state_->tempScope->IsUntouchedEmpty(state_->activeTempDir))
+                {
+                    state_->tempScope->EnsureEnvironment(state_->activeTempDir);
+                }
+                else if (!state_->tempScope->EnsureActive(
+                             state_->activeTempDir))
+                {
+                    needReset = true;
+                }
+#endif
             }
             if (needReset)
             {
@@ -675,6 +943,8 @@ namespace Progmasoft::Catch3::Runner
         state_->listener->Begin(index,
                                 attempt,
                                 state_->activeTempDir,
+                                state_->tempScope ? &*state_->tempScope
+                                                  : nullptr,
                                 keepTempOnFailure,
                                 recordSections);
         runningState.store(state_.get());
@@ -698,20 +968,298 @@ namespace Progmasoft::Catch3::Runner
             std::fflush(stderr);
             WriteStandardError(output);
         }
+
+        bool
+        ConsumeLiteral(std::string_view &input,
+                       std::string_view prefix) noexcept
+        {
+            if (input.size() < prefix.size()
+                || input.substr(0, prefix.size()) != prefix)
+            {
+                return false;
+            }
+            input.remove_prefix(prefix.size());
+            return true;
+        }
+
+        bool
+        ConsumeUnsigned(std::string_view &input, std::size_t &out) noexcept
+        {
+            const char *begin = input.data();
+            const char *end = begin + input.size();
+            const auto [ptr, ec] = std::from_chars(begin, end, out);
+            if (ec != std::errc{} || ptr == begin)
+            {
+                return false;
+            }
+            input.remove_prefix(static_cast<std::size_t>(ptr - begin));
+            return true;
+        }
+
+        bool
+        ParseFastRunCommand(std::string_view line,
+                            std::size_t &index,
+                            std::size_t &attempt,
+                            std::string &tempDir,
+                            bool &keepTemp,
+                            bool &recordSections)
+        {
+            if (!ConsumeLiteral(line, R"({"t":"run","index":)")
+                || !ConsumeUnsigned(line, index)
+                || !ConsumeLiteral(line, R"(,"attempt":)")
+                || !ConsumeUnsigned(line, attempt)
+                || !ConsumeLiteral(line, R"(,"temp":")"))
+            {
+                return false;
+            }
+            const std::size_t closeQuote = line.find('"');
+            if (closeQuote == std::string_view::npos)
+            {
+                return false;
+            }
+            const std::string_view rawTemp = line.substr(0, closeQuote);
+            if (rawTemp.find('\\') != std::string_view::npos)
+            {
+                return false;
+            }
+            line.remove_prefix(closeQuote + 1);
+            keepTemp = true;
+            recordSections = false;
+            if (ConsumeLiteral(line, R"(,"keepTemp":false)"))
+            {
+                keepTemp = false;
+            }
+            if (ConsumeLiteral(line, R"(,"sections":true)"))
+            {
+                recordSections = true;
+            }
+            if (line != "}")
+            {
+                return false;
+            }
+            tempDir.assign(rawTemp);
+            return true;
+        }
+
+        template<typename Int>
+        bool
+        AppendInt(char *&ptr, char *end, Int value) noexcept
+        {
+            const auto [next, ec] = std::to_chars(ptr, end, value);
+            if (ec != std::errc{})
+            {
+                return false;
+            }
+            ptr = next;
+            return true;
+        }
+
+        bool
+        AppendText(char *&ptr, const char *end, std::string_view text) noexcept
+        {
+            if (static_cast<std::size_t>(end - ptr) < text.size())
+            {
+                return false;
+            }
+            std::memcpy(ptr, text.data(), text.size());
+            ptr += text.size();
+            return true;
+        }
+
+        int
+        RunWorkerLoop(const Options &options,
+                      const Catalog &catalog,
+                      const std::string &programName,
+                      bool sendCatalogIdentity)
+        {
+            QuietCrashReporting();
+            auto streams = TakeStandardStreams();
+            if (!streams)
+            {
+                std::fprintf(stderr,
+                             "catch3 worker: %s\n",
+                             streams.GetError().Message().c_str());
+                return 1;
+            }
+#if !defined(_WIN32)
+            g_signalEventFd
+                = static_cast<sig_atomic_t>(streams->events.NativeHandle());
+            g_signalSectionCount = 0;
+            struct sigaction probeAction{};
+            probeAction.sa_handler = &HandleHangProbeSignal;
+            sigemptyset(&probeAction.sa_mask);
+            probeAction.sa_flags = SA_RESTART;
+            sigaction(SIGUSR1, &probeAction, nullptr);
+#endif
+            MessageWriter writer{ streams->events };
+            bool connected = true;
+            const auto send = [&](const JsonValue &message) {
+                if (connected && !writer.Send(message))
+                {
+                    // The runner is gone; there is no one to report to.
+                    connected = false;
+                }
+            };
+            const auto sendEnd = [&](TestEndEvent &&event) {
+                if (!connected)
+                {
+                    return;
+                }
+                if (event.outcome == Outcome::kPassed
+                    && event.standardOutput.empty()
+                    && event.standardError.empty() && event.keptTemp.empty())
+                {
+                    char buf[256];
+                    char *ptr = buf;
+                    char *const end = std::end(buf);
+                    if (AppendText(ptr, end, R"({"t":"end","index":)")
+                        && AppendInt(ptr, end, event.index)
+                        && AppendText(ptr, end, R"(,"attempt":)")
+                        && AppendInt(ptr, end, event.attempt)
+                        && AppendText(ptr,
+                                      end,
+                                      R"(,"outcome":"passed","passed":)")
+                        && AppendInt(ptr, end, event.assertionsPassed)
+                        && AppendText(ptr, end, R"(,"failed":)")
+                        && AppendInt(ptr, end, event.assertionsFailed)
+                        && AppendText(ptr, end, R"(,"duration":)")
+                        && AppendInt(ptr, end, event.durationMicroseconds)
+                        && AppendText(ptr, end, "}\n"))
+                    {
+                        if (!streams->events.Write(std::string_view{
+                                buf,
+                                static_cast<std::size_t>(ptr - buf) }))
+                        {
+                            connected = false;
+                        }
+                        return;
+                    }
+                }
+                JsonValue message = Message("end");
+                message.Set("index", event.index);
+                message.Set("attempt", event.attempt);
+                message.Set("outcome", OutcomeName(event.outcome));
+                if (event.outcome == Outcome::kFailed)
+                {
+                    message.Set("category", CategoryName(event.category));
+                }
+                message.Set("passed", event.assertionsPassed);
+                message.Set("failed", event.assertionsFailed);
+                message.Set("duration", event.durationMicroseconds);
+                if (!event.standardOutput.empty())
+                {
+                    message.Set("stdout", event.standardOutput);
+                }
+                if (!event.standardError.empty())
+                {
+                    message.Set("stderr", event.standardError);
+                }
+                if (!event.keptTemp.empty())
+                {
+                    message.Set("keptTemp", event.keptTemp);
+                }
+                send(message);
+            };
+            // Listeners are created, and told of the run, before the greeting.
+            // What they print then travels in the greeting: through the error
+            // stream it could arrive after the runner gave this worker a test,
+            // and pass for that test's output.
+            std::ostringstream startup;
+            auto *const previousOut = Catch::cout().rdbuf(startup.rdbuf());
+            auto *const previousErr = Catch::cerr().rdbuf(startup.rdbuf());
+            auto *const previousLog = Catch::clog().rdbuf(startup.rdbuf());
+            TestExecutor executor{ options,
+                                   catalog,
+                                   programName,
+                                   send,
+                                   sendEnd };
+            Catch::cout().rdbuf(previousOut);
+            Catch::cerr().rdbuf(previousErr);
+            Catch::clog().rdbuf(previousLog);
+            std::fflush(stdout);
+            std::fflush(stderr);
+
+            JsonValue hello = Message("hello");
+            hello.Set("output", startup.str());
+            hello.Set("pid", CurrentProcessId());
+            if (sendCatalogIdentity)
+            {
+                hello.Set("identity", catalog.Identity());
+            }
+            else
+            {
+                hello.Set("identity", "forked");
+            }
+            hello.Set("tests", catalog.Tests().size());
+            hello.Set("protocol", kWorkerProtocolVersion);
+            send(hello);
+            LineReader commands{ streams->commands };
+            std::string fastTempDir;
+            while (connected)
+            {
+                const auto line = commands.Next();
+                if (!line)
+                {
+                    break;
+                }
+                std::size_t fastIndex = 0;
+                std::size_t fastAttempt = 0;
+                bool fastKeepTemp = true;
+                bool fastRecordSections = false;
+                if (ParseFastRunCommand(*line,
+                                        fastIndex,
+                                        fastAttempt,
+                                        fastTempDir,
+                                        fastKeepTemp,
+                                        fastRecordSections))
+                {
+                    executor.Run(fastIndex,
+                                 fastAttempt,
+                                 fastTempDir,
+                                 fastKeepTemp,
+                                 fastRecordSections);
+                    continue;
+                }
+                if (*line == R"({"t":"quit"})")
+                {
+                    break;
+                }
+                const auto command = ParseJson(*line);
+                if (!command)
+                {
+                    continue;
+                }
+                const std::string &kind = (*command)["t"].AsString();
+                if (kind == "quit")
+                {
+                    break;
+                }
+                if (kind == "run")
+                {
+                    const bool keepTemp
+                        = (*command)["keepTemp"].AsBoolean(true);
+                    const bool recordSections
+                        = (*command)["sections"].AsBoolean(false);
+                    executor.Run(static_cast<std::size_t>(
+                                     (*command)["index"].AsUnsigned()),
+                                 static_cast<std::size_t>(
+                                     (*command)["attempt"].AsUnsigned()),
+                                 (*command)["temp"].AsString(),
+                                 keepTemp,
+                                 recordSections);
+                }
+            }
+#if !defined(_WIN32)
+            g_signalEventFd = -1;
+            g_signalSectionCount = 0;
+#endif
+            return 0;
+        }
     } // namespace
 
     int
     RunWorker(const Options &options, const std::string &programName)
     {
-        QuietCrashReporting();
-        auto streams = TakeStandardStreams();
-        if (!streams)
-        {
-            std::fprintf(stderr,
-                         "catch3 worker: %s\n",
-                         streams.GetError().Message().c_str());
-            return 1;
-        }
         auto catalog = Catalog::Load();
         if (!catalog)
         {
@@ -720,69 +1268,14 @@ namespace Progmasoft::Catch3::Runner
                          catalog.GetError().Message().c_str());
             return 1;
         }
-        MessageWriter writer{ streams->events };
-        bool connected = true;
-        const auto send = [&](const JsonValue &message) {
-            if (connected && !writer.Send(message))
-            {
-                // The runner is gone; there is no one to report to.
-                connected = false;
-            }
-        };
-        // Listeners are created, and told of the run, before the greeting.
-        // What they print then travels in the greeting: through the error
-        // stream it could arrive after the runner gave this worker a test,
-        // and pass for that test's output.
-        std::ostringstream startup;
-        auto *const previousOut = Catch::cout().rdbuf(startup.rdbuf());
-        auto *const previousErr = Catch::cerr().rdbuf(startup.rdbuf());
-        auto *const previousLog = Catch::clog().rdbuf(startup.rdbuf());
-        TestExecutor executor{ options, *catalog, programName, send };
-        Catch::cout().rdbuf(previousOut);
-        Catch::cerr().rdbuf(previousErr);
-        Catch::clog().rdbuf(previousLog);
-        std::fflush(stdout);
-        std::fflush(stderr);
+        return RunWorkerLoop(options, *catalog, programName, true);
+    }
 
-        JsonValue hello = Message("hello");
-        hello.Set("output", startup.str());
-        hello.Set("pid", CurrentProcessId());
-        hello.Set("identity", catalog->Identity());
-        hello.Set("tests", catalog->Tests().size());
-        hello.Set("protocol", kWorkerProtocolVersion);
-        send(hello);
-        LineReader commands{ streams->commands };
-        while (connected)
-        {
-            const auto line = commands.Next();
-            if (!line)
-            {
-                break;
-            }
-            const auto command = ParseJson(*line);
-            if (!command)
-            {
-                continue;
-            }
-            const std::string &kind = (*command)["t"].AsString();
-            if (kind == "quit")
-            {
-                break;
-            }
-            if (kind == "run")
-            {
-                const bool keepTemp = (*command)["keepTemp"].AsBoolean(true);
-                const bool recordSections
-                    = (*command)["sections"].AsBoolean(false);
-                executor.Run(
-                    static_cast<std::size_t>((*command)["index"].AsUnsigned()),
-                    static_cast<std::size_t>(
-                        (*command)["attempt"].AsUnsigned()),
-                    (*command)["temp"].AsString(),
-                    keepTemp,
-                    recordSections);
-            }
-        }
-        return 0;
+    int
+    RunForkedWorker(const Options &options,
+                    const Catalog &catalog,
+                    const std::string &programName)
+    {
+        return RunWorkerLoop(options, catalog, programName, false);
     }
 } // namespace Progmasoft::Catch3::Runner

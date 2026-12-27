@@ -71,6 +71,10 @@ namespace Catch {
         return static_cast<std::ostringstream*>( m_oss )->str();
     }
 
+    bool ReusableStringStream::empty() const {
+        return static_cast<std::ostringstream*>( m_oss )->tellp() <= 0;
+    }
+
     void ReusableStringStream::str( std::string const& str ) {
         static_cast<std::ostringstream*>( m_oss )->str( str );
     }

@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <iterator>
 #include <limits>
 #include <mutex>
@@ -30,10 +31,14 @@
 #    include <cerrno>
 #    include <csignal>
 #    include <fcntl.h>
+#    include <poll.h>
 #    include <spawn.h>
 #    include <sys/types.h>
 #    include <sys/wait.h>
 #    include <unistd.h>
+#    if defined(__linux__)
+#        include <sys/syscall.h>
+#    endif
 #    if defined(__APPLE__)
 #        include <crt_externs.h>
 #        include <mach-o/dyld.h>
@@ -48,14 +53,36 @@ namespace Progmasoft::Catch3::Runner
     bool
     IsSecretVariable(std::string_view name)
     {
-        std::string upper;
-        upper.reserve(name.size());
-        for (const char character : name)
-        {
-            upper.push_back(character >= 'a' && character <= 'z'
-                                ? static_cast<char>(character - 'a' + 'A')
-                                : character);
-        }
+        auto containsInsensitive
+            = [](std::string_view haystack, std::string_view needle) noexcept {
+                  if (needle.size() > haystack.size())
+                  {
+                      return false;
+                  }
+                  const std::size_t limit = haystack.size() - needle.size();
+                  for (std::size_t i = 0; i <= limit; ++i)
+                  {
+                      bool matched = true;
+                      for (std::size_t j = 0; j < needle.size(); ++j)
+                      {
+                          char ch = haystack[i + j];
+                          if (ch >= 'a' && ch <= 'z')
+                          {
+                              ch = static_cast<char>(ch - 'a' + 'A');
+                          }
+                          if (ch != needle[j])
+                          {
+                              matched = false;
+                              break;
+                          }
+                      }
+                      if (matched)
+                      {
+                          return true;
+                      }
+                  }
+                  return false;
+              };
         constexpr std::string_view kSecretWords[] = {
             "TOKEN",   "SECRET", "PASSWORD",    "PASSWD",     "CREDENTIAL",
             "API_KEY", "APIKEY", "PRIVATE_KEY", "ACCESS_KEY",
@@ -63,7 +90,7 @@ namespace Progmasoft::Catch3::Runner
         return std::any_of(std::begin(kSecretWords),
                            std::end(kSecretWords),
                            [&](std::string_view word) {
-                               return upper.find(word) != std::string::npos;
+                               return containsInsensitive(name, word);
                            });
     }
 
@@ -850,6 +877,18 @@ namespace Progmasoft::Catch3::Runner
         return Wait();
     }
 
+    bool
+    ChildProcess::Signal(int) noexcept
+    {
+        return false;
+    }
+
+    bool
+    IsSingleThreadedProcess() noexcept
+    {
+        return false;
+    }
+
     Expected<WorkerStreams>
     TakeStandardStreams()
     {
@@ -1166,6 +1205,168 @@ namespace Progmasoft::Catch3::Runner
         return child;
     }
 
+    Expected<std::unique_ptr<ChildProcess>>
+    ChildProcess::Fork(const ChildOptions &options,
+                       const std::vector<int> &closeFds,
+                       const std::function<int()> &entry)
+    {
+        int input[2] = { -1, -1 };
+        int output[2] = { -1, -1 };
+        int errors[2] = { -1, -1 };
+        auto closeAll = [&] {
+            for (int *p : { input, output, errors })
+            {
+                for (int i = 0; i < 2; ++i)
+                {
+                    if (p[i] != -1)
+                    {
+                        close(p[i]);
+                        p[i] = -1;
+                    }
+                }
+            }
+        };
+        if (!MakePipe(input) || !MakePipe(output) || !MakePipe(errors))
+        {
+            const int err = errno;
+            closeAll();
+            return Error{ ErrnoMessage("cannot create a pipe", err) };
+        }
+        std::fflush(nullptr);
+        const pid_t pid = fork();
+        if (pid < 0)
+        {
+            const int err = errno;
+            closeAll();
+            return Error{ ErrnoMessage("cannot fork worker", err) };
+        }
+        if (pid == 0)
+        {
+            setpgid(0, 0);
+            std::signal(SIGPIPE, SIG_DFL);
+            sigset_t mask;
+            sigemptyset(&mask);
+            sigprocmask(SIG_SETMASK, &mask, nullptr);
+            dup2(input[0], 0);
+            dup2(output[1], 1);
+            dup2(errors[1], 2);
+            closeAll();
+            for (const int fd : closeFds)
+            {
+                if (fd > 2)
+                {
+                    close(fd);
+                }
+            }
+            std::vector<std::string> removeVars;
+            for (char **e = CurrentEnvironment(); e != nullptr && *e != nullptr;
+                 ++e)
+            {
+                const std::string_view text{ *e };
+                const std::string_view name = text.substr(0, text.find('='));
+                if (Withheld(name, options.keptEnvironment))
+                {
+                    removeVars.emplace_back(name);
+                }
+            }
+            for (const auto &name : removeVars)
+            {
+                unsetenv(name.c_str());
+            }
+            for (const auto &[name, value] : options.environment)
+            {
+                setenv(name.c_str(), value.c_str(), 1);
+            }
+            const int code = entry();
+            std::fflush(nullptr);
+            _exit(code);
+        }
+        close(input[0]);
+        close(output[1]);
+        close(errors[1]);
+        setpgid(pid, pid);
+        std::unique_ptr<ChildProcess> child{ new ChildProcess{} };
+        child->input_ = PipeWriter{ input[1] };
+        child->output_ = PipeReader{ output[0] };
+        child->errors_ = PipeReader{ errors[0] };
+        child->id_ = pid;
+        child->process_ = pid;
+        child->group_ = pid;
+        return child;
+    }
+
+    bool
+    ChildProcess::Signal(int signum) noexcept
+    {
+        if (exit_ || process_ == -1)
+        {
+            return false;
+        }
+        return kill(static_cast<pid_t>(process_), signum) == 0;
+    }
+
+    bool
+    IsSingleThreadedProcess() noexcept
+    {
+#    if defined(__linux__) && !defined(__SANITIZE_THREAD__)                    \
+        && !defined(__SANITIZE_ADDRESS__)
+#        if defined(__has_feature)
+#            if __has_feature(thread_sanitizer)                                \
+                || __has_feature(address_sanitizer)                            \
+                || __has_feature(memory_sanitizer)
+#                define CATCH3_DISABLE_FORK_WORKERS 1
+#            endif
+#        endif
+#        if defined(CATCH3_DISABLE_FORK_WORKERS)
+#            undef CATCH3_DISABLE_FORK_WORKERS
+        return false;
+#        else
+#            if defined(__cpp_exceptions)                                      \
+                && !defined(CATCH_CONFIG_DISABLE_EXCEPTIONS)
+        try
+#            endif
+        {
+            std::ifstream status{ "/proc/self/status" };
+            if (!status)
+            {
+                return false;
+            }
+            std::string line;
+            while (std::getline(status, line))
+            {
+                if (line.size() >= 8 && line.compare(0, 8, "Threads:") == 0)
+                {
+                    std::size_t i = 8;
+                    while (i < line.size()
+                           && (line[i] == ' ' || line[i] == '\t'))
+                    {
+                        ++i;
+                    }
+                    unsigned threads = 0;
+                    while (i < line.size() && line[i] >= '0' && line[i] <= '9')
+                    {
+                        threads = threads * 10U
+                                  + static_cast<unsigned>(line[i] - '0');
+                        ++i;
+                    }
+                    return threads == 1U;
+                }
+            }
+            return false;
+        }
+#            if defined(__cpp_exceptions)                                      \
+                && !defined(CATCH_CONFIG_DISABLE_EXCEPTIONS)
+        catch (...)
+        {
+            return false;
+        }
+#            endif
+#        endif
+#    else
+        return false;
+#    endif
+    }
+
     // Non-const: it ends the process this object stands for.
     void
     ChildProcess::Kill() noexcept
@@ -1223,6 +1424,11 @@ namespace Progmasoft::Catch3::Runner
             return Wait();
         }
         const auto deadline = std::chrono::steady_clock::now() + timeout;
+        auto waitStep = std::chrono::microseconds(50);
+#    if defined(__linux__) && defined(SYS_pidfd_open)
+        int pidfd = static_cast<int>(
+            syscall(SYS_pidfd_open, static_cast<pid_t>(process_), 0U));
+#    endif
         while (true)
         {
             int raw = 0;
@@ -1230,6 +1436,12 @@ namespace Progmasoft::Catch3::Runner
                 = waitpid(static_cast<pid_t>(process_), &raw, WNOHANG);
             if (result == static_cast<pid_t>(process_))
             {
+#    if defined(__linux__) && defined(SYS_pidfd_open)
+                if (pidfd >= 0)
+                {
+                    close(pidfd);
+                }
+#    endif
                 ExitStatus status;
                 if (WIFSIGNALED(raw))
                 {
@@ -1246,13 +1458,49 @@ namespace Progmasoft::Catch3::Runner
             }
             if (result < 0 && errno != EINTR)
             {
+#    if defined(__linux__) && defined(SYS_pidfd_open)
+                if (pidfd >= 0)
+                {
+                    close(pidfd);
+                }
+#    endif
                 return Wait();
             }
-            if (std::chrono::steady_clock::now() >= deadline)
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= deadline)
             {
+#    if defined(__linux__) && defined(SYS_pidfd_open)
+                if (pidfd >= 0)
+                {
+                    close(pidfd);
+                }
+#    endif
                 return std::nullopt;
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+#    if defined(__linux__) && defined(SYS_pidfd_open)
+            if (pidfd >= 0)
+            {
+                const auto remaining
+                    = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        deadline - now);
+                const int waitMs
+                    = remaining.count() > 0
+                          ? static_cast<int>(std::min<std::int64_t>(
+                                remaining.count(),
+                                std::numeric_limits<int>::max()))
+                          : 1;
+                struct pollfd pfd{ pidfd, POLLIN, 0 };
+                const int ready = ::poll(&pfd, 1, waitMs);
+                if (ready < 0 && errno != EINTR)
+                {
+                    close(pidfd);
+                    pidfd = -1;
+                }
+                continue;
+            }
+#    endif
+            std::this_thread::sleep_for(waitStep);
+            waitStep = std::min(waitStep * 2, std::chrono::microseconds(5000));
         }
     }
 

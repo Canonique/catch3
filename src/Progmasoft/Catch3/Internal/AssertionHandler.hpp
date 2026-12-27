@@ -9,12 +9,111 @@
 
 #include <Progmasoft/Catch3/AssertionInfo.hpp>
 #include <Progmasoft/Catch3/Internal/Decomposer.hpp>
+#include <Progmasoft/Catch3/UserConfig.hpp>
 
+#include <cstdint>
 #include <string>
+
+#if defined( __GNUC__ ) || defined( __clang__ )
+#    define CATCH_INTERNAL_LIKELY( expr ) __builtin_expect( !!( expr ), 1 )
+#    define CATCH_INTERNAL_UNLIKELY( expr ) __builtin_expect( !!( expr ), 0 )
+#    define CATCH_INTERNAL_COLD __attribute__( ( cold ) )
+#else
+#    define CATCH_INTERNAL_LIKELY( expr ) ( expr )
+#    define CATCH_INTERNAL_UNLIKELY( expr ) ( expr )
+#    define CATCH_INTERNAL_COLD
+#endif
 
 namespace Catch {
 
     class RunContext;
+
+    namespace Detail {
+        struct FastAssertionState {
+            bool enabled = false;
+            bool lastPassed = false;
+            bool clearMessageScopes = false;
+            std::uint64_t passedCount = 0;
+            SourceLineInfo lastKnownLineInfo{ "DummyLocation",
+                                              static_cast<std::size_t>( -1 ) };
+        };
+
+#if !defined( CATCH_CONFIG_THREAD_SAFE_ASSERTIONS )
+        extern FastAssertionState g_fastAssertionState;
+
+        CATCH_INTERNAL_COLD void notifySlowAssertionStart(
+            AssertionInfo const& info );
+
+        CATCH_INTERNAL_COLD std::uint8_t finishSlowAssertion(
+            AssertionInfo const& info,
+            ITransientExpression const& expr );
+
+        template <typename T>
+        CATCH_INTERNAL_COLD std::uint8_t finishSlowAssertion(
+            AssertionInfo const& info,
+            ExprLhs<T> const& expr ) {
+            return finishSlowAssertion( info, expr.makeUnaryExpr() );
+        }
+
+        CATCH_INTERNAL_COLD std::uint8_t finishSlowAssertionException(
+            AssertionInfo const& info ) noexcept;
+
+        CATCH_INTERNAL_COLD void applySlowReaction( std::uint8_t reaction );
+
+        inline bool enterFastAssertion( AssertionInfo const& info ) {
+            if ( CATCH_INTERNAL_LIKELY( g_fastAssertionState.enabled ) ) {
+                g_fastAssertionState.lastKnownLineInfo = info.lineInfo;
+                return true;
+            }
+            notifySlowAssertionStart( info );
+            return false;
+        }
+
+        inline bool fastExprPassed(
+            ITransientExpression const& expr,
+            ResultDisposition::Flags resultDisposition ) noexcept {
+            return expr.getResult() != isFalseTest( resultDisposition );
+        }
+
+        template <typename T>
+        constexpr bool fastExprPassed(
+            ExprLhs<T> const& expr,
+            ResultDisposition::Flags resultDisposition ) {
+            return expr.getFastResult() != isFalseTest( resultDisposition );
+        }
+
+        inline void recordFastAssertionPass() noexcept {
+            g_fastAssertionState.lastPassed = true;
+            g_fastAssertionState.clearMessageScopes = true;
+            ++g_fastAssertionState.passedCount;
+        }
+
+        inline std::uint8_t handleFastOrSlowExpr(
+            bool fast,
+            AssertionInfo const& info,
+            ITransientExpression const& expr ) {
+            if ( CATCH_INTERNAL_LIKELY(
+                     fast && fastExprPassed( expr, info.resultDisposition ) ) ) {
+                recordFastAssertionPass();
+                return 0;
+            }
+            return finishSlowAssertion( info, expr );
+        }
+
+        template <typename T>
+        inline std::uint8_t handleFastOrSlowExpr(
+            bool fast,
+            AssertionInfo const& info,
+            ExprLhs<T> const& expr ) {
+            if ( CATCH_INTERNAL_LIKELY(
+                     fast && fastExprPassed( expr, info.resultDisposition ) ) ) {
+                recordFastAssertionPass();
+                return 0;
+            }
+            return finishSlowAssertion( info, expr );
+        }
+#endif
+    } // namespace Detail
 
     struct AssertionReaction {
         bool shouldDebugBreak = false;

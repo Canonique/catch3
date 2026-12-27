@@ -142,6 +142,10 @@ namespace Catch {
     }
 
 
+    void TestRegistry::FunctionInvoker::invoke() const {
+        m_fn();
+    }
+
     TestRegistry::TestRegistry() {
         // We pre-reserve some reasonable number of tests to avoid the
         // initial geometric growth churning during test registration.
@@ -157,9 +161,21 @@ namespace Catch {
         m_invokers.push_back(std::move( testInvoker ));
     }
 
+    void TestRegistry::registerFunctionTest( void ( *testAsFunction )(),
+                                             SourceLineInfo const& lineInfo,
+                                             StringRef className,
+                                             NameAndTags const& nameAndTags ) {
+        auto& info = m_owned_infos.emplace_back( className, nameAndTags, lineInfo );
+        auto& invoker = m_owned_fn_invokers.emplace_back( testAsFunction );
+        m_handles.emplace_back( &info, &invoker );
+    }
+
     void TestRegistry::enableFilenameTags() {
         for (auto& info : m_test_infos) {
             info->addFilenameTag();
+        }
+        for (auto& info : m_owned_infos) {
+            info.addFilenameTag();
         }
     }
 

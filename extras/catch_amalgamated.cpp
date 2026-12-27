@@ -1091,6 +1091,20 @@ namespace Progmasoft::Catch3::Runner
         [[nodiscard]] static Expected<Catalog>
         Load();
 
+        /// Validates that no two registered tests share the same class, name,
+        /// and tag set.
+        [[nodiscard]] static Status
+        ValidateRegistry();
+
+        /// Fast path for a single plain exact test-name filter in
+        /// `--in-process` mode: validates registry uniqueness and builds
+        /// entries only for the matching test(s). Returns `std::nullopt` inside
+        /// the `Expected` when a full catalog load is required (for example,
+        /// when a match declares
+        /// `[!depends:...]`).
+        [[nodiscard]] static Expected<std::optional<Catalog>>
+        LoadExact(std::string_view exactName, bool allowThrows);
+
         /// A catalog of the given tests, without a registry behind it: the
         /// tests cannot run, but they can be planned. Each entry's index
         /// becomes its position, and an empty key becomes its name.
@@ -1116,10 +1130,7 @@ namespace Progmasoft::Catch3::Runner
         /// A digest of every key in order. A worker reports it, so the runner
         /// knows the worker sees the same tests.
         [[nodiscard]] const std::string &
-        Identity() const noexcept
-        {
-            return identity_;
-        }
+        Identity() const;
 
         /// The tests the specs of `config` select, in registration order, as
         /// Catch2 selects them: hidden tests only when a spec names them.
@@ -1131,7 +1142,7 @@ namespace Progmasoft::Catch3::Runner
     private:
         std::vector<TestEntry> tests_;
         std::vector<Catch::TestCaseHandle> handles_;
-        std::string identity_;
+        mutable std::string identity_;
     };
 } // namespace Progmasoft::Catch3::Runner
 // Copyright (c) 2026 Progmasoft.
@@ -1637,6 +1648,24 @@ namespace Progmasoft::Catch3::Runner
     /// messages a worker sends; see `Protocol.hpp`.
     using EventSink = std::function<void(const JsonValue &)>;
 
+    /// Direct typed completion payload used in `--in-process` mode to avoid
+    /// per-test JSON object construction and key lookups.
+    struct TestEndEvent final
+    {
+        std::size_t index = 0;
+        std::size_t attempt = 0;
+        Outcome outcome = Outcome::kPassed;
+        FailureCategory category = FailureCategory::kNone;
+        std::size_t assertionsPassed = 0;
+        std::size_t assertionsFailed = 0;
+        std::int64_t durationMicroseconds = 0;
+        std::string standardOutput;
+        std::string standardError;
+        std::string keptTemp;
+    };
+
+    using TestEndSink = std::function<void(TestEndEvent &&)>;
+
     /// Runs tests of this binary in this process with Catch2's engine: the
     /// sections, generators, assertions and listeners are Catch2's.
     ///
@@ -1649,7 +1678,8 @@ namespace Progmasoft::Catch3::Runner
         TestExecutor(const Options &options,
                      const Catalog &catalog,
                      const std::string &programName,
-                     EventSink sink);
+                     EventSink sink,
+                     TestEndSink endSink = {});
         TestExecutor(const TestExecutor &) = delete;
         TestExecutor &
         operator=(const TestExecutor &) = delete;
@@ -1680,6 +1710,13 @@ namespace Progmasoft::Catch3::Runner
     /// Serves a runner over the standard streams until it says to stop.
     [[nodiscard]] int
     RunWorker(const Options &options, const std::string &programName);
+
+    /// Serves a runner inside a forked worker process using the already-loaded
+    /// `catalog` from the coordinator without reloading or hashing it.
+    [[nodiscard]] int
+    RunForkedWorker(const Options &options,
+                    const Catalog &catalog,
+                    const std::string &programName);
 } // namespace Progmasoft::Catch3::Runner
 // Copyright (c) 2026 Progmasoft.
 // SPDX-License-Identifier: LGPL-3.0-or-later
@@ -1878,6 +1915,12 @@ namespace Progmasoft::Catch3::Runner
         [[nodiscard]] bool
         IsOpen() const noexcept;
 
+        [[nodiscard]] std::intptr_t
+        NativeHandle() const noexcept
+        {
+            return handle_;
+        }
+
     private:
         std::intptr_t handle_ = -1;
     };
@@ -1907,6 +1950,12 @@ namespace Progmasoft::Catch3::Runner
 
         [[nodiscard]] bool
         IsOpen() const noexcept;
+
+        [[nodiscard]] std::intptr_t
+        NativeHandle() const noexcept
+        {
+            return handle_;
+        }
 
     private:
         std::intptr_t handle_ = -1;
@@ -1945,6 +1994,20 @@ namespace Progmasoft::Catch3::Runner
 
         [[nodiscard]] static Expected<std::unique_ptr<ChildProcess>>
         Start(const ChildOptions &options);
+
+#if !defined(_WIN32)
+        /// Forks this single-threaded process into a child with standard
+        /// streams connected to pipes, applies `options` environment
+        /// filtering, closes `closeFds`, and runs `entry` before `_exit`.
+        [[nodiscard]] static Expected<std::unique_ptr<ChildProcess>>
+        Fork(const ChildOptions &options,
+             const std::vector<int> &closeFds,
+             const std::function<int()> &entry);
+#endif
+
+        /// Sends a POSIX signal to the child process (no-op on Windows).
+        bool
+        Signal(int signum) noexcept;
 
         /// The child's standard input.
         [[nodiscard]] PipeWriter &
@@ -2031,6 +2094,11 @@ namespace Progmasoft::Catch3::Runner
     /// The number of hardware threads, at least 1.
     [[nodiscard]] unsigned
     HardwareThreads() noexcept;
+
+    /// Returns true when the current process is guaranteed to have only one
+    /// OS thread and safe for fork-without-exec worker spawning.
+    [[nodiscard]] bool
+    IsSingleThreadedProcess() noexcept;
 
     /// Whether a variable of this name holds a secret that a child does not
     /// inherit: its name contains, in any case, TOKEN, SECRET, PASSWORD,
@@ -2448,11 +2516,15 @@ namespace Progmasoft::Catch3::Runner::Scheduling
         std::thread outputReader;
         std::thread errorReader;
         bool ready = false;
+        bool forked = false;
         bool dedicated = false;
         bool quitting = false;
         bool outputClosed = false;
         bool errorsClosed = false;
+        bool timeoutProbed = false;
         bool killedForTimeout = false;
+        Clock::time_point killDeadline = Clock::time_point::max();
+        std::string outputBuffer;
         std::optional<std::uint32_t> seed;
         Clock::time_point started;
         std::optional<Job> job;
@@ -2515,6 +2587,53 @@ namespace Progmasoft::Catch3::Runner::Scheduling
         Bisection bisection;
     };
 
+    inline void
+    AppendJsonEscaped(std::string &target, std::string_view text)
+    {
+        for (const char ch : text)
+        {
+            const auto byte = static_cast<unsigned char>(ch);
+            switch (ch)
+            {
+                case '"':
+                    target += R"(\")";
+                    break;
+                case '\\':
+                    target += R"(\\)";
+                    break;
+                case '\b':
+                    target += R"(\b)";
+                    break;
+                case '\f':
+                    target += R"(\f)";
+                    break;
+                case '\n':
+                    target += R"(\n)";
+                    break;
+                case '\r':
+                    target += R"(\r)";
+                    break;
+                case '\t':
+                    target += R"(\t)";
+                    break;
+                default:
+                    if (byte < 0x20U)
+                    {
+                        static constexpr char kHex[] = "0123456789abcdef";
+                        const auto code = static_cast<unsigned>(byte);
+                        target += R"(\u00)";
+                        target.push_back(kHex[(code >> 4U) & 0x0FU]);
+                        target.push_back(kHex[code & 0x0FU]);
+                    }
+                    else
+                    {
+                        target.push_back(ch);
+                    }
+                    break;
+            }
+        }
+    }
+
     inline std::string
     BuildRunCommand(std::size_t catalogIndex,
                     std::size_t attemptNumber,
@@ -2522,19 +2641,25 @@ namespace Progmasoft::Catch3::Runner::Scheduling
                     bool keepTemp,
                     bool recordSections)
     {
-        JsonValue command = Message("run");
-        command.Set("index", catalogIndex);
-        command.Set("attempt", attemptNumber);
-        command.Set("temp", tempDir);
+        std::string line;
+        line.reserve(96 + tempDir.size());
+        line += R"({"t":"run","index":)";
+        line += std::to_string(catalogIndex);
+        line += R"(,"attempt":)";
+        line += std::to_string(attemptNumber);
+        line += R"(,"temp":")";
+        AppendJsonEscaped(line, tempDir);
+        line.push_back('"');
         if (!keepTemp)
         {
-            command.Set("keepTemp", false);
+            line += R"(,"keepTemp":false)";
         }
         if (recordSections)
         {
-            command.Set("sections", true);
+            line += R"(,"sections":true)";
         }
-        return command.ToString() + "\n";
+        line += "}\n";
+        return line;
     }
 
     /// Applies one protocol message for the active `running` step. Returns
@@ -2665,15 +2790,34 @@ namespace Progmasoft::Catch3::Runner
         operator=(const TemporaryDirectoryScope &) = delete;
         ~TemporaryDirectoryScope();
 
+        /// Restores TMPDIR/TMP/TEMP if a test modified them without filesystem
+        /// syscalls.
+        void
+        EnsureEnvironment(const std::string &directory) const;
+
         /// Re-applies TMPDIR/TMP/TEMP if a test modified them and recreates
         /// `directory` if it was deleted. Returns false if `directory` was
         /// replaced by a symlink or non-directory or cannot be recreated.
         [[nodiscard]] bool
-        EnsureActive(const std::string &directory) const;
+        EnsureActive(const std::string &directory);
+
+        /// Fast check: returns true when `directory` is verified via a single
+        /// `lstat` to be the same non-symlink directory with its untouched
+        /// empty sentinel timestamp (zero directory scans).
+        [[nodiscard]] bool
+        IsUntouchedEmpty(const std::string &directory) const;
+
+        /// Re-stamps the empty sentinel timestamp after `directory` has been
+        /// cleared or recreated.
+        void
+        Restamp(const std::string &directory);
 
     private:
         bool active_ = false;
         std::array<std::optional<std::string>, 3> previous_;
+        std::uint64_t dev_ = 0;
+        std::uint64_t ino_ = 0;
+        bool stamped_ = false;
     };
 
     /// Returns true if `directory` exists as a real directory (not a symlink).
@@ -4127,9 +4271,67 @@ namespace Catch {
 
 namespace Catch {
 
-    void AssertionHandler::finishIncomplete() {
-        m_resultCapture.handleIncomplete( m_assertionInfo );
-    }
+    namespace {
+        std::uint8_t encodeReaction( AssertionReaction const& reaction ) noexcept {
+            std::uint8_t bits = 0;
+            if ( reaction.shouldDebugBreak ) { bits |= 1U; }
+            if ( reaction.shouldThrow ) { bits |= 2U; }
+            if ( reaction.shouldSkip ) { bits |= 4U; }
+            return bits;
+        }
+
+        void applyEncodedReaction( std::uint8_t bits ) {
+            if ( ( bits & 1U ) != 0U ) {
+                // If you find your debugger stopping you here then go one level
+                // up on the call-stack for the code that caused it (typically a
+                // failed assertion).
+                // (To go back to the test and change execution, jump over the
+                // throw, next.)
+                CATCH_BREAK_INTO_DEBUGGER();
+            }
+            if ( ( bits & 2U ) != 0U ) {
+                throw_test_failure_exception();
+            }
+            if ( ( bits & 4U ) != 0U ) {
+                throw_test_skip_exception();
+            }
+        }
+
+        void finishReaction( AssertionReaction const& reaction ) {
+            applyEncodedReaction( encodeReaction( reaction ) );
+        }
+    } // namespace
+
+#if !defined( CATCH_CONFIG_THREAD_SAFE_ASSERTIONS )
+    namespace Detail {
+        void notifySlowAssertionStart( AssertionInfo const& info ) {
+            static_cast<RunContext&>( getResultCapture() )
+                .notifyAssertionStarted( info );
+        }
+
+        std::uint8_t finishSlowAssertion(
+            AssertionInfo const& info,
+            ITransientExpression const& expr ) {
+            AssertionReaction reaction;
+            static_cast<RunContext&>( getResultCapture() )
+                .handleExpr( info, expr, reaction );
+            return encodeReaction( reaction );
+        }
+
+        std::uint8_t finishSlowAssertionException(
+            AssertionInfo const& info ) noexcept {
+            AssertionReaction reaction;
+            static_cast<RunContext&>( getResultCapture() )
+                .handleUnexpectedInflightException(
+                    info, Catch::translateActiveException(), reaction );
+            return encodeReaction( reaction );
+        }
+
+        void applySlowReaction( std::uint8_t reaction ) {
+            applyEncodedReaction( reaction );
+        }
+    } // namespace Detail
+#endif
 
     AssertionHandler::AssertionHandler
         (   StringRef macroName,
@@ -4137,9 +4339,13 @@ namespace Catch {
             StringRef capturedExpression,
             ResultDisposition::Flags resultDisposition )
     :   m_assertionInfo{ macroName, lineInfo, capturedExpression, resultDisposition },
-        m_resultCapture( static_cast<RunContext&>(getResultCapture()) )
+        m_resultCapture( static_cast<RunContext&>( getResultCapture() ) )
     {
         m_resultCapture.notifyAssertionStarted( m_assertionInfo );
+    }
+
+    void AssertionHandler::finishIncomplete() {
+        m_resultCapture.handleIncomplete( m_assertionInfo );
     }
 
     void AssertionHandler::handleExpr( ITransientExpression const& expr ) {
@@ -4155,20 +4361,7 @@ namespace Catch {
 
     void AssertionHandler::complete() {
         m_completed = true;
-        if( m_reaction.shouldDebugBreak ) {
-
-            // If you find your debugger stopping you here then go one level up on the
-            // call-stack for the code that caused it (typically a failed assertion)
-
-            // (To go back to the test and change execution, jump over the throw, next)
-            CATCH_BREAK_INTO_DEBUGGER();
-        }
-        if (m_reaction.shouldThrow) {
-            throw_test_failure_exception();
-        }
-        if ( m_reaction.shouldSkip ) {
-            throw_test_skip_exception();
-        }
+        finishReaction( m_reaction );
     }
 
     void AssertionHandler::handleUnexpectedInflightException() noexcept {
@@ -5025,11 +5218,15 @@ namespace Catch {
                 m_cerr.stopRedirect();
                 m_clog.stopRedirect();
             }
-            std::string getStdout() override { return m_redirectedOut.str(); }
-            std::string getStderr() override { return m_redirectedErr.str(); }
+            std::string getStdout() override {
+                return m_redirectedOut.empty() ? std::string{} : m_redirectedOut.str();
+            }
+            std::string getStderr() override {
+                return m_redirectedErr.empty() ? std::string{} : m_redirectedErr.str();
+            }
             void clearBuffers() override {
-                m_redirectedOut.str( "" );
-                m_redirectedErr.str( "" );
+                if ( !m_redirectedOut.empty() ) { m_redirectedOut.str( "" ); }
+                if ( !m_redirectedErr.empty() ) { m_redirectedErr.str( "" ); }
             }
         };
 
@@ -5530,6 +5727,10 @@ namespace Catch {
         return static_cast<std::ostringstream*>( m_oss )->str();
     }
 
+    bool ReusableStringStream::empty() const {
+        return static_cast<std::ostringstream*>( m_oss )->tellp() <= 0;
+    }
+
     void ReusableStringStream::str( std::string const& str ) {
         static_cast<std::ostringstream*>( m_oss )->str( str );
     }
@@ -5731,6 +5932,12 @@ namespace Catch {
         // make them thread-local magic statics. (Class-level statics have the
         // desired semantics on GCC, but not on MSVC).
 
+#if !defined( CATCH_CONFIG_THREAD_SAFE_ASSERTIONS )
+        FastAssertionState g_fastAssertionState;
+        static bool& g_lastAssertionPassed = g_fastAssertionState.lastPassed;
+        static SourceLineInfo& g_lastKnownLineInfo = g_fastAssertionState.lastKnownLineInfo;
+        static bool& g_clearMessageScopes = g_fastAssertionState.clearMessageScopes;
+#else
         // This is used for the "if" part of CHECKED_IF/CHECKED_ELSE
         static CATCH_INTERNAL_THREAD_LOCAL bool g_lastAssertionPassed = false;
 
@@ -5744,6 +5951,7 @@ namespace Catch {
         // reporter? Set in `assertionPassedFastPath` to avoid doing the full
         // clear there for performance reasons.
         static CATCH_INTERNAL_THREAD_LOCAL bool g_clearMessageScopes = false;
+#endif
 
 
         // Holds the data for both scoped and unscoped messages together,
@@ -5853,6 +6061,10 @@ namespace Catch {
         m_shouldDebugBreak( m_config->shouldDebugBreak() )
     {
         getCurrentMutableContext().setResultCapture( this );
+#if !defined( CATCH_CONFIG_THREAD_SAFE_ASSERTIONS )
+        m_prevFastAssertionEnabled = Detail::g_fastAssertionState.enabled;
+        Detail::g_fastAssertionState.enabled = !m_includeSuccessfulResults && !m_reportAssertionStarting;
+#endif
         m_reporter->testRunStarting(m_runInfo);
 
         // TODO: HACK!
@@ -5865,6 +6077,9 @@ namespace Catch {
 
     RunContext::~RunContext() {
         updateTotalsFromAtomics();
+#if !defined( CATCH_CONFIG_THREAD_SAFE_ASSERTIONS )
+        Detail::g_fastAssertionState.enabled = m_prevFastAssertionEnabled;
+#endif
         m_reporter->testRunEnded(TestRunStats(m_runInfo, m_totals, aborting()));
         // What outlives the run, such as a mock of static lifetime, must not
         // find a capture that is gone.
@@ -6273,6 +6488,12 @@ namespace Catch {
     }
 
     void RunContext::updateTotalsFromAtomics() {
+#if !defined( CATCH_CONFIG_THREAD_SAFE_ASSERTIONS )
+        if ( Detail::g_fastAssertionState.passedCount != 0 ) {
+            m_atomicAssertionCount.passed += Detail::g_fastAssertionState.passedCount;
+            Detail::g_fastAssertionState.passedCount = 0;
+        }
+#endif
         m_totals.assertions = Counts{
             m_atomicAssertionCount.passed,
             m_atomicAssertionCount.failed,
@@ -6295,8 +6516,11 @@ namespace Catch {
 
     void RunContext::runCurrentTest() {
         auto const& testCaseInfo = m_activeTestCase->getTestCaseInfo();
-        SectionInfo testCaseSection(testCaseInfo.lineInfo, testCaseInfo.name);
-        m_reporter->sectionStarting(testCaseSection);
+        std::optional<SectionInfo> testCaseSection;
+        if ( !m_skipRootSectionEvents ) {
+            testCaseSection.emplace( testCaseInfo.lineInfo, testCaseInfo.name );
+            m_reporter->sectionStarting( *testCaseSection );
+        }
         updateTotalsFromAtomics();
         Counts prevAssertions = m_totals.assertions;
         double duration = 0;
@@ -6307,10 +6531,14 @@ namespace Catch {
         CATCH_TRY {
             {
                 auto _ = scopedActivate( *m_outputRedirect );
-                timer.start();
+                if ( !m_skipRootSectionEvents ) {
+                    timer.start();
+                }
                 invokeActiveTestCase();
             }
-            duration = timer.getElapsedSeconds();
+            if ( !m_skipRootSectionEvents ) {
+                duration = timer.getElapsedSeconds();
+            }
         } CATCH_CATCH_ANON (TestFailureException&) {
             // This just means the test was aborted due to failure
         } CATCH_CATCH_ANON (TestSkipException&) {
@@ -6336,8 +6564,10 @@ namespace Catch {
         assert( msgHolder.getMessages().empty() &&
                 "There should be no leftover messages after the test ends" );
 
-        SectionStats testCaseSectionStats(std::move( testCaseSection ), assertions, duration, missingAssertions);
-        m_reporter->sectionEnded(testCaseSectionStats);
+        if ( !m_skipRootSectionEvents ) {
+            SectionStats testCaseSectionStats(std::move( *testCaseSection ), assertions, duration, missingAssertions);
+            m_reporter->sectionEnded(testCaseSectionStats);
+        }
     }
 
     void RunContext::invokeActiveTestCase() {
@@ -7022,6 +7252,10 @@ namespace Catch {
     }
 
 
+    void TestRegistry::FunctionInvoker::invoke() const {
+        m_fn();
+    }
+
     TestRegistry::TestRegistry() {
         // We pre-reserve some reasonable number of tests to avoid the
         // initial geometric growth churning during test registration.
@@ -7037,9 +7271,21 @@ namespace Catch {
         m_invokers.push_back(std::move( testInvoker ));
     }
 
+    void TestRegistry::registerFunctionTest( void ( *testAsFunction )(),
+                                             SourceLineInfo const& lineInfo,
+                                             StringRef className,
+                                             NameAndTags const& nameAndTags ) {
+        auto& info = m_owned_infos.emplace_back( className, nameAndTags, lineInfo );
+        auto& invoker = m_owned_fn_invokers.emplace_back( testAsFunction );
+        m_handles.emplace_back( &info, &invoker );
+    }
+
     void TestRegistry::enableFilenameTags() {
         for (auto& info : m_test_infos) {
             info->addFilenameTag();
+        }
+        for (auto& info : m_owned_infos) {
+            info.addFilenameTag();
         }
     }
 
@@ -7132,11 +7378,15 @@ namespace TestCaseTracking {
     }
 
     ITracker& TrackerContext::startRun() {
-        using namespace std::string_literals;
-        m_rootTracker = std::make_unique<SectionTracker>(
-            NameAndLocation( "{root}"s, CATCH_INTERNAL_LINEINFO ),
-            *this,
-            nullptr );
+        if ( !m_rootTracker ) {
+            using namespace std::string_literals;
+            m_rootTracker = std::make_unique<SectionTracker>(
+                NameAndLocation( "{root}"s, CATCH_INTERNAL_LINEINFO ),
+                *this,
+                nullptr );
+        } else {
+            m_rootTracker->resetRootForReuse();
+        }
         m_currentTracker = nullptr;
         m_runState = Executing;
         return *m_rootTracker;
@@ -7271,12 +7521,27 @@ namespace TestCaseTracking {
 
     bool SectionTracker::isSectionTracker() const { return true; }
 
+    void SectionTracker::resetTestCase( NameAndLocationRef const& nameAndLoc,
+                                        std::vector<PathFilter> const* filters,
+                                        bool newStyleFilters ) {
+        resetForReuse( nameAndLoc );
+        setFilters( filters, newStyleFilters );
+        m_trimmed_name = trim( StringRef( ITracker::nameAndLocation().name ) );
+    }
+
     SectionTracker& SectionTracker::acquire( TrackerContext& ctx, NameAndLocationRef const& nameAndLocation ) {
         SectionTracker* tracker;
 
         ITracker& currentTracker = ctx.currentTracker();
-        if ( ITracker* childTracker =
-                 currentTracker.findChild( nameAndLocation ) ) {
+        if ( currentTracker.parent() == nullptr &&
+             currentTracker.reusableSingleChild() != nullptr ) {
+            tracker = static_cast<SectionTracker*>(
+                currentTracker.reusableSingleChild() );
+            tracker->resetTestCase( nameAndLocation,
+                                    currentTracker.getFilters(),
+                                    currentTracker.usesNewStyleFilters() );
+        } else if ( ITracker* childTracker =
+                        currentTracker.findChild( nameAndLocation ) ) {
             assert( childTracker );
             assert( childTracker->isSectionTracker() );
             tracker = static_cast<SectionTracker*>( childTracker );
@@ -7414,11 +7679,15 @@ namespace Catch {
                       SourceLineInfo const& lineInfo,
                       StringRef classOrMethod,
                       NameAndTags const& nameAndTags ) noexcept {
-        registerTestOrRecord(
-            [testAsFunction] { return makeTestInvoker( testAsFunction ); },
-            lineInfo,
-            classOrMethod,
-            nameAndTags );
+        CATCH_TRY {
+            getMutableRegistryHub().registerFunctionTest(
+                testAsFunction,
+                lineInfo,
+                extractClassName( classOrMethod ),
+                nameAndTags );
+        } CATCH_CATCH_ALL {
+            Detail::registerStartupException();
+        }
     }
 
     AutoReg::AutoReg( std::unique_ptr<ITestInvoker> ( *makeInvoker )(),
@@ -8348,6 +8617,13 @@ namespace Catch {
             void registerTest( std::unique_ptr<TestCaseInfo>&& testInfo, std::unique_ptr<ITestInvoker>&& invoker ) override {
                 m_testCaseRegistry.registerTest( std::move( testInfo ), std::move( invoker ) );
             }
+            void registerFunctionTest( void ( *testAsFunction )(),
+                                       SourceLineInfo const& lineInfo,
+                                       StringRef className,
+                                       NameAndTags const& nameAndTags ) override {
+                m_testCaseRegistry.registerFunctionTest(
+                    testAsFunction, lineInfo, className, nameAndTags );
+            }
             void registerTranslator( std::unique_ptr<IExceptionTranslator>&& translator ) override {
                 m_exceptionTranslatorRegistry.registerTranslator( std::move( translator ) );
             }
@@ -8758,13 +9034,6 @@ namespace Catch {
 
             return filename.substr(nameStart, lastDot - nameStart);
         }
-
-        // Returns the upper bound on size of extra tags ([#file]+[.])
-        constexpr size_t sizeOfExtraTags(StringRef filepath) {
-            // [.] is 3, [#] is another 3
-            const size_t extras = 3 + 3;
-            return extractFilenamePart(filepath).size() + extras;
-        }
     } // end unnamed namespace
 
     bool operator<(  Tag const& lhs, Tag const& rhs ) {
@@ -8791,21 +9060,17 @@ namespace Catch {
         lineInfo( _lineInfo )
     {
         StringRef originalTags = _nameAndTags.tags;
-        // We need to reserve enough space to store all of the tags
-        // (including optional hidden tag and filename tag)
-        auto requiredSize = originalTags.size() + sizeOfExtraTags(_lineInfo.file);
-        backingTags.reserve(requiredSize);
-
-        // Since there is usually only small number of tags on a test case,
-        // the geometric growth on vector does not get time to properly
-        // amortize the reallocations. But we can save a lot of time by
-        // pre-allocating space for all tags.
+        // Reserve only for the declared tags; addFilenameTag() grows and
+        // rebases StringRefs on demand when --filenames-as-tags is used.
         if ( !originalTags.empty() ) {
-            size_t tagCount = 1; // 1 for filename tag
+            backingTags.reserve( originalTags.size() );
+            size_t tagCount = 0;
             for (char originalTag : originalTags) {
                 if ( originalTag == '[' ) { ++tagCount; }
             }
-            tags.reserve( tagCount );
+            if ( tagCount > 0 ) {
+                tags.reserve( tagCount );
+            }
         }
 
         // We cannot copy the tags directly, as we need to normalize
@@ -8919,6 +9184,20 @@ namespace Catch {
     }
 
     void TestCaseInfo::internalAppendTag(StringRef tagStr) {
+        const size_t needed = backingTags.size() + tagStr.size() + 2;
+        if ( needed > backingTags.capacity() ) {
+            std::vector<size_t> offsets;
+            offsets.reserve( tags.size() );
+            const char* oldBase = backingTags.data();
+            for ( auto const& tag : tags ) {
+                offsets.push_back( static_cast<size_t>( tag.original.data() - oldBase ) );
+            }
+            backingTags.reserve( needed );
+            const char* newBase = backingTags.data();
+            for ( size_t i = 0; i < tags.size(); ++i ) {
+                tags[i].original = StringRef( newBase + offsets[i], tags[i].original.size() );
+            }
+        }
         backingTags += '[';
         const auto backingStart = backingTags.size();
         backingTags += tagStr;
@@ -11059,6 +11338,7 @@ namespace Progmasoft::Catch3::Runner
 } // namespace Progmasoft::Catch3::Runner
 // Copyright (c) 2026 Progmasoft.
 // SPDX-License-Identifier: LGPL-3.0-or-later
+#include <unordered_map>
 
 
 namespace Progmasoft::Catch3::Runner
@@ -11140,9 +11420,8 @@ namespace Progmasoft::Catch3::Runner
                                   + " needs a number of seconds, such as "
                                     "[!timeout:30]" };
                 }
-                entry.timeout = std::chrono::milliseconds{
-                    std::llround(*seconds * 1000.0)
-                };
+                entry.timeout = std::chrono::milliseconds{ std::llround(
+                    *seconds * 1000.0) };
             }
             else if (HasPrefix(tag, "!retries:"))
             {
@@ -11157,7 +11436,214 @@ namespace Progmasoft::Catch3::Runner
             }
             return Status::Ok();
         }
+        bool
+        EqualsIgnoreCase(std::string_view lhs, std::string_view rhs) noexcept
+        {
+            if (lhs.size() != rhs.size())
+            {
+                return false;
+            }
+            for (std::size_t i = 0; i < lhs.size(); ++i)
+            {
+                unsigned char a = static_cast<unsigned char>(lhs[i]);
+                unsigned char b = static_cast<unsigned char>(rhs[i]);
+                if (a >= 'A' && a <= 'Z')
+                {
+                    a = static_cast<unsigned char>(a - 'A' + 'a');
+                }
+                if (b >= 'A' && b <= 'Z')
+                {
+                    b = static_cast<unsigned char>(b - 'A' + 'a');
+                }
+                if (a != b)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        Status
+        ValidateRunnerTags(const Catch::TestCaseInfo &info)
+        {
+            for (const auto &tag : info.tags)
+            {
+                if (!tag.original.empty() && tag.original[0] == '!')
+                {
+                    const std::string tagStr{ tag.original.data(),
+                                              tag.original.size() };
+                    if (tagStr == "!benchmark")
+                    {
+                        continue;
+                    }
+                    TestEntry dummy;
+                    dummy.name = info.name;
+                    dummy.file.assign(info.lineInfo.file);
+                    dummy.line = info.lineInfo.line;
+                    if (auto status = ApplyRunnerTag(dummy, tagStr); !status)
+                    {
+                        return status;
+                    }
+                }
+            }
+            return Status::Ok();
+        }
+
+        Status
+        CheckDuplicateTestCases(
+            const std::vector<Catch::TestCaseHandle> &handles,
+            std::unordered_map<std::string_view, std::size_t> &plainNameCounts,
+            std::unordered_map<std::string, std::size_t> &classNameCounts)
+        {
+            plainNameCounts.reserve(handles.size());
+            bool anyDuplicateName = false;
+            for (const auto &handle : handles)
+            {
+                const auto &info = handle.getTestCaseInfo();
+                if (auto status = ValidateRunnerTags(info); !status)
+                {
+                    return status;
+                }
+                if (info.className.empty())
+                {
+                    if (++plainNameCounts[info.name] > 1)
+                    {
+                        anyDuplicateName = true;
+                    }
+                }
+                else
+                {
+                    std::string combined;
+                    combined.reserve(info.className.size() + 2
+                                     + info.name.size());
+                    combined.append(info.className.data(),
+                                    info.className.size());
+                    combined.append("::");
+                    combined.append(info.name);
+                    if (++classNameCounts[std::move(combined)] > 1)
+                    {
+                        anyDuplicateName = true;
+                    }
+                }
+            }
+            if (!anyDuplicateName)
+            {
+                return Status::Ok();
+            }
+            // Two tests with the same class, name and tags cannot be told apart
+            // by any filter, history record or report, so they are refused.
+            std::vector<const Catch::TestCaseInfo *> sorted;
+            sorted.reserve(handles.size());
+            for (const auto &handle : handles)
+            {
+                sorted.push_back(&handle.getTestCaseInfo());
+            }
+            std::stable_sort(sorted.begin(),
+                             sorted.end(),
+                             [](const auto *lhs, const auto *rhs) {
+                                 return *lhs < *rhs;
+                             });
+            const auto duplicate
+                = std::adjacent_find(sorted.begin(),
+                                     sorted.end(),
+                                     [](const auto *lhs, const auto *rhs) {
+                                         return *lhs == *rhs;
+                                     });
+            if (duplicate != sorted.end())
+            {
+                const auto *first = *duplicate;
+                const auto *again = *std::next(duplicate);
+                return Error{ "test case \"" + again->name + "\", with tags \""
+                              + again->tagsAsString() + "\" already defined.\n"
+                              + "\tFirst seen at "
+                              + std::string{ first->lineInfo.file } + ":"
+                              + std::to_string(first->lineInfo.line) + "\n"
+                              + "\tRedefined at "
+                              + std::string{ again->lineInfo.file } + ":"
+                              + std::to_string(again->lineInfo.line) };
+            }
+            return Status::Ok();
+        }
+
+        Expected<TestEntry>
+        BuildTestEntry(
+            std::size_t index,
+            const Catch::TestCaseInfo &info,
+            const std::unordered_map<std::string_view, std::size_t>
+                &plainNameCounts,
+            const std::unordered_map<std::string, std::size_t> &classNameCounts)
+        {
+            TestEntry entry;
+            entry.index = index;
+            entry.name = info.name;
+            if (!info.className.empty())
+            {
+                entry.className.assign(info.className.data(),
+                                       info.className.size());
+            }
+            entry.file.assign(info.lineInfo.file);
+            entry.line = info.lineInfo.line;
+            entry.hidden = info.isHidden();
+            entry.mayFail = info.okToFail() && !info.expectedToFail();
+            entry.shouldFail = info.expectedToFail();
+            entry.tags.reserve(info.tags.size());
+            for (const auto &tag : info.tags)
+            {
+                entry.tags.emplace_back(tag.original.data(),
+                                        tag.original.size());
+                const std::string &added = entry.tags.back();
+                if (!added.empty() && added.front() == '!')
+                {
+                    if (added == "!benchmark")
+                    {
+                        entry.benchmark = true;
+                    }
+                    else if (auto status = ApplyRunnerTag(entry, added);
+                             !status)
+                    {
+                        return status.GetError();
+                    }
+                }
+            }
+            bool duplicateName = false;
+            if (entry.className.empty())
+            {
+                entry.key = entry.name;
+                const auto found = plainNameCounts.find(info.name);
+                duplicateName
+                    = found != plainNameCounts.end() && found->second > 1;
+            }
+            else
+            {
+                entry.key.reserve(entry.className.size() + 2
+                                  + entry.name.size());
+                entry.key.append(entry.className);
+                entry.key.append("::");
+                entry.key.append(entry.name);
+                const auto found = classNameCounts.find(entry.key);
+                duplicateName
+                    = found != classNameCounts.end() && found->second > 1;
+            }
+            if (duplicateName)
+            {
+                entry.key.push_back(' ');
+                entry.key.append(info.tagsAsString());
+            }
+            return entry;
+        }
     } // namespace
+
+    Status
+    Catalog::ValidateRegistry()
+    {
+        const auto &handles
+            = Catch::getRegistryHub().getTestCaseRegistry().getAllTests();
+        std::unordered_map<std::string_view, std::size_t> plainNameCounts;
+        std::unordered_map<std::string, std::size_t> classNameCounts;
+        return CheckDuplicateTestCases(handles,
+                                       plainNameCounts,
+                                       classNameCounts);
+    }
 
     Expected<Catalog>
     Catalog::Load()
@@ -11165,102 +11651,81 @@ namespace Progmasoft::Catch3::Runner
         Catalog catalog;
         const auto &handles
             = Catch::getRegistryHub().getTestCaseRegistry().getAllTests();
+        std::unordered_map<std::string_view, std::size_t> plainNameCounts;
+        std::unordered_map<std::string, std::size_t> classNameCounts;
+        if (auto status = CheckDuplicateTestCases(handles,
+                                                  plainNameCounts,
+                                                  classNameCounts);
+            !status)
+        {
+            return status.GetError();
+        }
         catalog.handles_ = handles;
-        // Two tests with the same class, name and tags cannot be told apart
-        // by any filter, history record or report, so they are refused.
-        std::vector<const Catch::TestCaseInfo *> sorted;
-        sorted.reserve(handles.size());
-        for (const auto &handle : handles)
-        {
-            sorted.push_back(&handle.getTestCaseInfo());
-        }
-        std::stable_sort(sorted.begin(),
-                         sorted.end(),
-                         [](const auto *lhs, const auto *rhs) {
-                             return *lhs < *rhs;
-                         });
-        const auto duplicate
-            = std::adjacent_find(sorted.begin(),
-                                 sorted.end(),
-                                 [](const auto *lhs, const auto *rhs) {
-                                     return *lhs == *rhs;
-                                 });
-        if (duplicate != sorted.end())
-        {
-            const auto *first = *duplicate;
-            const auto *again = *std::next(duplicate);
-            return Error{ "test case \"" + again->name + "\", with tags \""
-                          + again->tagsAsString() + "\" already defined.\n"
-                          + "\tFirst seen at "
-                          + std::string{ first->lineInfo.file } + ":"
-                          + std::to_string(first->lineInfo.line) + "\n"
-                          + "\tRedefined at "
-                          + std::string{ again->lineInfo.file } + ":"
-                          + std::to_string(again->lineInfo.line) };
-        }
-        std::map<std::string, std::size_t> nameCounts;
-        for (const auto &handle : handles)
-        {
-            const auto &info = handle.getTestCaseInfo();
-            const std::string className{ info.className.data(),
-                                         info.className.size() };
-            ++nameCounts[className.empty() ? info.name
-                                           : className + "::" + info.name];
-        }
-        Sha256 identity;
         catalog.tests_.reserve(handles.size());
         for (std::size_t index = 0; index < handles.size(); ++index)
         {
-            const auto &info = handles[index].getTestCaseInfo();
-            TestEntry entry;
-            entry.index = index;
-            entry.name = info.name;
-            entry.className
-                = std::string{ info.className.data(), info.className.size() };
-            entry.file = std::string{ info.lineInfo.file };
-            entry.line = info.lineInfo.line;
-            entry.hidden = info.isHidden();
-            entry.mayFail = info.okToFail() && !info.expectedToFail();
-            entry.shouldFail = info.expectedToFail();
-            for (const auto &tag : info.tags)
+            auto entry = BuildTestEntry(index,
+                                        handles[index].getTestCaseInfo(),
+                                        plainNameCounts,
+                                        classNameCounts);
+            if (!entry)
             {
-                entry.tags.emplace_back(tag.original.data(),
-                                        tag.original.size());
+                return entry.GetError();
             }
-            entry.benchmark
-                = std::find(entry.tags.begin(), entry.tags.end(), "!benchmark")
-                  != entry.tags.end();
-            for (const auto &tag : entry.tags)
-            {
-                if (!tag.empty() && tag.front() == '!')
-                {
-                    if (auto status = ApplyRunnerTag(entry, tag); !status)
-                    {
-                        return status.GetError();
-                    }
-                }
-            }
-            const std::string base = entry.className.empty()
-                                         ? entry.name
-                                         : entry.className + "::" + entry.name;
-            entry.key = base;
-            if (nameCounts[base] > 1)
-            {
-                entry.key += " " + info.tagsAsString();
-            }
-            identity.Update(entry.key);
-            identity.Update("\n");
-            catalog.tests_.push_back(std::move(entry));
+            catalog.tests_.push_back(std::move(*entry));
         }
-        catalog.identity_ = identity.HexDigest();
         return catalog;
+    }
+
+    Expected<std::optional<Catalog>>
+    Catalog::LoadExact(std::string_view exactName, bool allowThrows)
+    {
+        const auto &handles
+            = Catch::getRegistryHub().getTestCaseRegistry().getAllTests();
+        std::unordered_map<std::string_view, std::size_t> plainNameCounts;
+        std::unordered_map<std::string, std::size_t> classNameCounts;
+        if (auto status = CheckDuplicateTestCases(handles,
+                                                  plainNameCounts,
+                                                  classNameCounts);
+            !status)
+        {
+            return status.GetError();
+        }
+        Catalog catalog;
+        for (const auto &handle : handles)
+        {
+            const auto &info = handle.getTestCaseInfo();
+            if (!EqualsIgnoreCase(info.name, exactName))
+            {
+                continue;
+            }
+            if (info.throws() && !allowThrows)
+            {
+                continue;
+            }
+            auto entry = BuildTestEntry(catalog.handles_.size(),
+                                        info,
+                                        plainNameCounts,
+                                        classNameCounts);
+            if (!entry)
+            {
+                return entry.GetError();
+            }
+            if (!entry->dependsOn.empty())
+            {
+                // Dependencies need the full catalog to resolve targets.
+                return std::optional<Catalog>{ std::nullopt };
+            }
+            catalog.handles_.push_back(handle);
+            catalog.tests_.push_back(std::move(*entry));
+        }
+        return std::optional<Catalog>{ std::move(catalog) };
     }
 
     Catalog
     Catalog::FromEntries(std::vector<TestEntry> entries)
     {
         Catalog catalog;
-        Sha256 identity;
         for (std::size_t index = 0; index < entries.size(); ++index)
         {
             TestEntry &entry = entries[index];
@@ -11269,12 +11734,25 @@ namespace Progmasoft::Catch3::Runner
             {
                 entry.key = entry.name;
             }
-            identity.Update(entry.key);
-            identity.Update("\n");
         }
         catalog.tests_ = std::move(entries);
-        catalog.identity_ = identity.HexDigest();
         return catalog;
+    }
+
+    const std::string &
+    Catalog::Identity() const
+    {
+        if (identity_.empty())
+        {
+            Sha256 identity;
+            for (const auto &entry : tests_)
+            {
+                identity.Update(entry.key);
+                identity.Update("\n");
+            }
+            identity_ = identity.HexDigest();
+        }
+        return identity_;
     }
 
     const TestEntry *
@@ -12608,6 +13086,11 @@ namespace Progmasoft::Catch3::Runner
 } // namespace Progmasoft::Catch3::Runner
 // Copyright (c) 2026 Progmasoft.
 // SPDX-License-Identifier: LGPL-3.0-or-later
+#include <charconv>
+
+#if !defined(_WIN32)
+#    include <unistd.h>
+#endif
 
 
 namespace Progmasoft::Catch3::Runner
@@ -12651,24 +13134,151 @@ namespace Progmasoft::Catch3::Runner
             return std::string{ info.file } + ":" + std::to_string(info.line);
         }
 
+#if !defined(_WIN32)
+        constexpr std::size_t kSignalMaxSections = 8;
+        constexpr std::size_t kSignalSectionNameSize = 128;
+
+        volatile sig_atomic_t g_signalEventFd = -1;
+        volatile sig_atomic_t g_signalSectionCount = 0;
+        char g_signalSectionNames[kSignalMaxSections][kSignalSectionNameSize]{};
+
+        void
+        SignalAppendLiteral(char *buf,
+                            std::size_t &pos,
+                            std::size_t cap,
+                            const char *text) noexcept
+        {
+            if (text == nullptr)
+            {
+                return;
+            }
+            while (*text != '\0' && pos < cap)
+            {
+                buf[pos++] = *text++;
+            }
+        }
+
+        void
+        SignalAppendJsonEscaped(char *buf,
+                                std::size_t &pos,
+                                std::size_t cap,
+                                const char *text) noexcept
+        {
+            if (text == nullptr)
+            {
+                return;
+            }
+            while (*text != '\0' && pos + 2 < cap)
+            {
+                const unsigned char ch = static_cast<unsigned char>(*text++);
+                if (ch == '"' || ch == '\\')
+                {
+                    buf[pos++] = '\\';
+                    buf[pos++] = static_cast<char>(ch);
+                }
+                else if (ch >= 0x20U)
+                {
+                    buf[pos++] = static_cast<char>(ch);
+                }
+            }
+        }
+
+        void
+        SignalAppendUnsigned(char *buf,
+                             std::size_t &pos,
+                             std::size_t cap,
+                             std::size_t value) noexcept
+        {
+            char digits[32];
+            std::size_t count = 0;
+            do
+            {
+                digits[count++] = static_cast<char>('0' + (value % 10U));
+                value /= 10U;
+            } while (value > 0U && count < sizeof(digits));
+            while (count > 0U && pos < cap)
+            {
+                buf[pos++] = digits[--count];
+            }
+        }
+
+        void
+        HandleHangProbeSignal(int) noexcept
+        {
+            const int fd = static_cast<int>(g_signalEventFd);
+            if (fd < 0)
+            {
+                return;
+            }
+            char buf[2048];
+            std::size_t pos = 0;
+            const std::size_t cap = sizeof(buf) - 1;
+            const auto sections = static_cast<std::size_t>(
+                g_signalSectionCount > 0 ? g_signalSectionCount : 0);
+            const std::size_t limit
+                = sections < kSignalMaxSections ? sections : kSignalMaxSections;
+            for (std::size_t depth = 0; depth < limit; ++depth)
+            {
+                SignalAppendLiteral(buf,
+                                    pos,
+                                    cap,
+                                    R"({"t":"section","begin":true,"name":")");
+                SignalAppendJsonEscaped(buf,
+                                        pos,
+                                        cap,
+                                        g_signalSectionNames[depth]);
+                SignalAppendLiteral(buf, pos, cap, R"(","depth":)");
+                SignalAppendUnsigned(buf, pos, cap, depth);
+                SignalAppendLiteral(buf,
+                                    pos,
+                                    cap,
+                                    R"(,"at":0})"
+                                    "\n");
+            }
+#    if !defined(CATCH_CONFIG_THREAD_SAFE_ASSERTIONS)
+            const auto &info
+                = Catch::Detail::g_fastAssertionState.lastKnownLineInfo;
+            if (info.file != nullptr
+                && info.line != static_cast<std::size_t>(-1))
+            {
+                SignalAppendLiteral(buf, pos, cap, R"({"t":"at","location":")");
+                SignalAppendJsonEscaped(buf, pos, cap, info.file);
+                SignalAppendLiteral(buf, pos, cap, ":");
+                SignalAppendUnsigned(buf, pos, cap, info.line);
+                SignalAppendLiteral(buf,
+                                    pos,
+                                    cap,
+                                    R"("})"
+                                    "\n");
+            }
+#    endif
+            if (pos > 0)
+            {
+                const ssize_t ignored = ::write(fd, buf, pos);
+                static_cast<void>(ignored);
+            }
+        }
+#endif
+
         /// Turns the events of Catch2's engine into protocol messages.
         class ProtocolListener final: public Catch::IEventListener
         {
         public:
             ProtocolListener(const Catch::IConfig *config,
                              EventSink sink,
+                             TestEndSink endSink,
                              bool includeSuccessful,
-                             bool trackAssertionStarts)
+                             bool trackAssertionStarts,
+                             bool skipRootSection)
                 : IEventListener{ config }
                 , sink_{ std::move(sink) }
+                , endSink_{ std::move(endSink) }
                 , includeSuccessful_{ includeSuccessful }
+                , skipRootSection_{ skipRootSection }
             {
                 // Captured output belongs to the test that printed it.
                 m_preferences.shouldRedirectStdOut = true;
                 m_preferences.shouldReportAllAssertions = includeSuccessful;
-                // Only worker processes report periodic assertion locations
-                // for external hang/crash diagnostics; in-process runs have
-                // no external watchdog and take the zero-overhead fast path.
                 m_preferences.shouldReportAllAssertionStarts
                     = trackAssertionStarts;
             }
@@ -12677,20 +13287,25 @@ namespace Progmasoft::Catch3::Runner
             Begin(std::size_t index,
                   std::size_t attempt,
                   const std::string &tempDir,
+                  TemporaryDirectoryScope *tempScope,
                   bool keepTempOnFailure,
                   bool recordSections)
             {
                 index_ = index;
                 attempt_ = attempt;
                 tempDir_ = tempDir;
+                tempScope_ = tempScope;
                 keepTempOnFailure_ = keepTempOnFailure;
                 recordSections_ = recordSections;
                 tempDirNeedsReset_ = false;
-                depth_ = 0;
+                depth_ = skipRootSection_ ? 1 : 0;
                 sections_.clear();
                 sectionStarts_.clear();
                 openSectionLines_.clear();
                 flushedSectionCount_ = 0;
+#if !defined(_WIN32)
+                g_signalSectionCount = 0;
+#endif
                 firstCategory_ = FailureCategory::kNone;
                 lastLineInfo_ = Catch::SourceLineInfo{ nullptr, 0 };
                 assertionStarts_ = 0;
@@ -12721,11 +13336,14 @@ namespace Progmasoft::Catch3::Runner
             {
                 // Every run through the test case enters the sections
                 // again; depth starts over.
-                depth_ = 0;
+                depth_ = skipRootSection_ ? 1 : 0;
                 sections_.clear();
                 sectionStarts_.clear();
                 openSectionLines_.clear();
                 flushedSectionCount_ = 0;
+#if !defined(_WIN32)
+                g_signalSectionCount = 0;
+#endif
             }
 
             void
@@ -12737,7 +13355,22 @@ namespace Progmasoft::Catch3::Runner
                 {
                     return;
                 }
+                const std::size_t depthIndex = sections_.size();
                 sections_.push_back(info.name);
+#if !defined(_WIN32)
+                if (g_signalEventFd >= 0 && depthIndex < kSignalMaxSections)
+                {
+                    const std::size_t copyLen
+                        = std::min<std::size_t>(info.name.size(),
+                                                kSignalSectionNameSize - 1);
+                    std::memcpy(g_signalSectionNames[depthIndex],
+                                info.name.data(),
+                                copyLen);
+                    g_signalSectionNames[depthIndex][copyLen] = '\0';
+                    g_signalSectionCount
+                        = static_cast<sig_atomic_t>(depthIndex + 1);
+                }
+#endif
                 if (recordSections_)
                 {
                     const auto now = Clock::now();
@@ -12747,7 +13380,7 @@ namespace Progmasoft::Catch3::Runner
                     message.Set("name", info.name);
                     message.Set("file", std::string{ info.lineInfo.file });
                     message.Set("line", info.lineInfo.line);
-                    message.Set("depth", sections_.size() - 1);
+                    message.Set("depth", depthIndex);
                     message.Set("at", MicrosecondsBetween(start_, now));
                     sink_(message);
                     flushedSectionCount_ = sections_.size();
@@ -12807,6 +13440,13 @@ namespace Progmasoft::Catch3::Runner
                         = std::min(flushedSectionCount_, depthIndex);
                 }
                 sections_.pop_back();
+#if !defined(_WIN32)
+                if (g_signalEventFd >= 0)
+                {
+                    g_signalSectionCount
+                        = static_cast<sig_atomic_t>(sections_.size());
+                }
+#endif
                 if (!sectionStarts_.empty())
                 {
                     sectionStarts_.pop_back();
@@ -12947,31 +13587,10 @@ namespace Progmasoft::Catch3::Runner
                     // assertions under --warn=no-assertions.
                     category = FailureCategory::kAssertion;
                 }
-                JsonValue message = Message("end");
-                message.Set("index", index_);
-                message.Set("attempt", attempt_);
-                message.Set("outcome", OutcomeName(outcome));
-                if (outcome == Outcome::kFailed)
-                {
-                    message.Set("category", CategoryName(category));
-                }
-                message.Set("passed", stats.totals.assertions.passed);
-                // Failures [!mayfail] and [!shouldfail] allow are failures
-                // too; the verdict says whether they count.
-                message.Set("failed",
-                            stats.totals.assertions.failed
-                                + stats.totals.assertions.failedButOk);
-                message.Set("duration",
-                            MicrosecondsBetween(start_, Clock::now()));
-                if (!stats.stdOut.empty())
-                {
-                    message.Set("stdout", stats.stdOut);
-                }
-                if (!stats.stdErr.empty())
-                {
-                    message.Set("stderr", stats.stdErr);
-                }
-                if (!tempDir_.empty())
+                std::string keptTemp;
+                if (!tempDir_.empty()
+                    && (tempScope_ == nullptr
+                        || !tempScope_->IsUntouchedEmpty(tempDir_)))
                 {
                     if (!IsRealDirectory(tempDir_))
                     {
@@ -12989,7 +13608,7 @@ namespace Progmasoft::Catch3::Runner
                             std::filesystem::rename(tempDir_, preserved, error);
                             if (!error)
                             {
-                                message.Set("keptTemp", preserved);
+                                keptTemp = preserved;
                                 std::error_code recreateError;
                                 std::filesystem::create_directories(
                                     tempDir_,
@@ -12997,6 +13616,10 @@ namespace Progmasoft::Catch3::Runner
                                 if (recreateError || !IsRealDirectory(tempDir_))
                                 {
                                     tempDirNeedsReset_ = true;
+                                }
+                                else if (tempScope_ != nullptr)
+                                {
+                                    tempScope_->Restamp(tempDir_);
                                 }
                             }
                             else
@@ -13008,7 +13631,63 @@ namespace Progmasoft::Catch3::Runner
                         {
                             tempDirNeedsReset_ = true;
                         }
+                        else if (tempScope_ != nullptr)
+                        {
+                            tempScope_->Restamp(tempDir_);
+                        }
                     }
+                    else if (tempScope_ != nullptr)
+                    {
+                        tempScope_->Restamp(tempDir_);
+                    }
+                }
+                const std::int64_t duration
+                    = MicrosecondsBetween(start_, Clock::now());
+                const std::size_t failedAssertions
+                    = stats.totals.assertions.failed
+                      + stats.totals.assertions.failedButOk;
+                if (endSink_)
+                {
+                    TestEndEvent event;
+                    event.index = index_;
+                    event.attempt = attempt_;
+                    event.outcome = outcome;
+                    event.category = outcome == Outcome::kFailed
+                                         ? category
+                                         : FailureCategory::kNone;
+                    event.assertionsPassed = stats.totals.assertions.passed;
+                    event.assertionsFailed = failedAssertions;
+                    event.durationMicroseconds = duration;
+                    event.standardOutput = stats.stdOut;
+                    event.standardError = stats.stdErr;
+                    event.keptTemp = std::move(keptTemp);
+                    endSink_(std::move(event));
+                    return;
+                }
+                JsonValue message = Message("end");
+                message.Set("index", index_);
+                message.Set("attempt", attempt_);
+                message.Set("outcome", OutcomeName(outcome));
+                if (outcome == Outcome::kFailed)
+                {
+                    message.Set("category", CategoryName(category));
+                }
+                message.Set("passed", stats.totals.assertions.passed);
+                // Failures [!mayfail] and [!shouldfail] allow are failures
+                // too; the verdict says whether they count.
+                message.Set("failed", failedAssertions);
+                message.Set("duration", duration);
+                if (!stats.stdOut.empty())
+                {
+                    message.Set("stdout", stats.stdOut);
+                }
+                if (!stats.stdErr.empty())
+                {
+                    message.Set("stderr", stats.stdErr);
+                }
+                if (!keptTemp.empty())
+                {
+                    message.Set("keptTemp", keptTemp);
                 }
                 sink_(message);
             }
@@ -13027,12 +13706,25 @@ namespace Progmasoft::Catch3::Runner
             fatalErrorEncountered(Catch::StringRef error) override
             {
                 FlushOpenSections(Clock::now());
+                Catch::SourceLineInfo location = lastLineInfo_;
+#if !defined(CATCH_CONFIG_THREAD_SAFE_ASSERTIONS)
+                if (location.file == nullptr
+                    && Catch::Detail::g_fastAssertionState.lastKnownLineInfo
+                               .file
+                           != nullptr
+                    && Catch::Detail::g_fastAssertionState.lastKnownLineInfo
+                               .line
+                           != static_cast<std::size_t>(-1))
+                {
+                    location
+                        = Catch::Detail::g_fastAssertionState.lastKnownLineInfo;
+                }
+#endif
                 JsonValue message = Message("fatal");
                 message.Set("message", std::string{ error });
                 message.Set("location",
-                            lastLineInfo_.file != nullptr
-                                ? Location(lastLineInfo_)
-                                : std::string{});
+                            location.file != nullptr ? Location(location)
+                                                     : std::string{});
                 sink_(message);
             }
 
@@ -13067,10 +13759,13 @@ namespace Progmasoft::Catch3::Runner
             }
 
             EventSink sink_;
+            TestEndSink endSink_;
             bool includeSuccessful_;
+            bool skipRootSection_ = false;
             std::size_t index_ = 0;
             std::size_t attempt_ = 0;
             std::string tempDir_;
+            TemporaryDirectoryScope *tempScope_ = nullptr;
             bool keepTempOnFailure_ = true;
             bool recordSections_ = false;
             bool tempDirNeedsReset_ = false;
@@ -13170,26 +13865,55 @@ namespace Progmasoft::Catch3::Runner
     TestExecutor::TestExecutor(const Options &options,
                                const Catalog &catalog,
                                const std::string &programName,
-                               EventSink sink)
+                               EventSink sink,
+                               TestEndSink endSink)
         : state_{ std::make_unique<State>(ToConfigData(options, programName),
                                           catalog) }
     {
         Catch::getCurrentMutableContext().setConfig(&state_->config);
-        auto multi = std::make_unique<Catch::MultiReporter>(&state_->config);
-        for (const auto &factory :
-             Catch::getRegistryHub().getReporterRegistry().getListeners())
-        {
-            multi->addListener(factory->create(&state_->config));
-        }
+        const auto &listeners
+            = Catch::getRegistryHub().getReporterRegistry().getListeners();
+#if !defined(_WIN32) && !defined(CATCH_CONFIG_THREAD_SAFE_ASSERTIONS)
+        // On POSIX, hang diagnostics are delivered on demand via SIGUSR1 so
+        // both in-process runs and workers use the zero-overhead inline
+        // assertion fast path.
+        const bool trackAssertionStarts = false;
+#else
+        const bool trackAssertionStarts = !options.inProcess;
+#endif
+        const bool skipRootSection
+            = listeners.empty() && !options.warnNoAssertions;
         auto listener
             = std::make_unique<ProtocolListener>(&state_->config,
                                                  std::move(sink),
+                                                 std::move(endSink),
                                                  options.includeSuccessful,
-                                                 !options.inProcess);
+                                                 trackAssertionStarts,
+                                                 skipRootSection);
         state_->listener = listener.get();
-        multi->addReporter(std::move(listener));
+        Catch::IEventListenerPtr reporter;
+        if (listeners.empty())
+        {
+            reporter = std::move(listener);
+        }
+        else
+        {
+            auto multi
+                = std::make_unique<Catch::MultiReporter>(&state_->config);
+            for (const auto &factory : listeners)
+            {
+                multi->addListener(factory->create(&state_->config));
+            }
+            multi->addReporter(std::move(listener));
+            reporter = std::move(multi);
+        }
         Catch::seedRng(state_->config);
-        state_->context.emplace(&state_->config, std::move(multi));
+        state_->context.emplace(&state_->config, std::move(reporter));
+        if (skipRootSection)
+        {
+            state_->context->setSkipRootSectionEvents(true);
+        }
+        state_->context->engageFatalConditionHandler();
         static const bool registered
             = std::atexit(&WriteCapturedOutputAtExit) == 0;
         static_cast<void>(registered);
@@ -13197,6 +13921,10 @@ namespace Progmasoft::Catch3::Runner
 
     TestExecutor::~TestExecutor()
     {
+        if (state_->context)
+        {
+            state_->context->disengageFatalConditionHandler();
+        }
         // The run context reports the end of the run to the listeners.
         state_->context.reset();
         state_->tempScope.reset();
@@ -13235,10 +13963,24 @@ namespace Progmasoft::Catch3::Runner
             const bool listenerReset = state_->listener->NeedsTempDirReset();
             bool needReset
                 = requestedChanged || listenerReset || !state_->tempScope;
-            if (!needReset
-                && !state_->tempScope->EnsureActive(state_->activeTempDir))
+            if (!needReset)
             {
-                needReset = true;
+#if defined(_WIN32)
+                if (!state_->tempScope->EnsureActive(state_->activeTempDir))
+                {
+                    needReset = true;
+                }
+#else
+                if (state_->tempScope->IsUntouchedEmpty(state_->activeTempDir))
+                {
+                    state_->tempScope->EnsureEnvironment(state_->activeTempDir);
+                }
+                else if (!state_->tempScope->EnsureActive(
+                             state_->activeTempDir))
+                {
+                    needReset = true;
+                }
+#endif
             }
             if (needReset)
             {
@@ -13255,6 +13997,8 @@ namespace Progmasoft::Catch3::Runner
         state_->listener->Begin(index,
                                 attempt,
                                 state_->activeTempDir,
+                                state_->tempScope ? &*state_->tempScope
+                                                  : nullptr,
                                 keepTempOnFailure,
                                 recordSections);
         runningState.store(state_.get());
@@ -13278,20 +14022,298 @@ namespace Progmasoft::Catch3::Runner
             std::fflush(stderr);
             WriteStandardError(output);
         }
+
+        bool
+        ConsumeLiteral(std::string_view &input,
+                       std::string_view prefix) noexcept
+        {
+            if (input.size() < prefix.size()
+                || input.substr(0, prefix.size()) != prefix)
+            {
+                return false;
+            }
+            input.remove_prefix(prefix.size());
+            return true;
+        }
+
+        bool
+        ConsumeUnsigned(std::string_view &input, std::size_t &out) noexcept
+        {
+            const char *begin = input.data();
+            const char *end = begin + input.size();
+            const auto [ptr, ec] = std::from_chars(begin, end, out);
+            if (ec != std::errc{} || ptr == begin)
+            {
+                return false;
+            }
+            input.remove_prefix(static_cast<std::size_t>(ptr - begin));
+            return true;
+        }
+
+        bool
+        ParseFastRunCommand(std::string_view line,
+                            std::size_t &index,
+                            std::size_t &attempt,
+                            std::string &tempDir,
+                            bool &keepTemp,
+                            bool &recordSections)
+        {
+            if (!ConsumeLiteral(line, R"({"t":"run","index":)")
+                || !ConsumeUnsigned(line, index)
+                || !ConsumeLiteral(line, R"(,"attempt":)")
+                || !ConsumeUnsigned(line, attempt)
+                || !ConsumeLiteral(line, R"(,"temp":")"))
+            {
+                return false;
+            }
+            const std::size_t closeQuote = line.find('"');
+            if (closeQuote == std::string_view::npos)
+            {
+                return false;
+            }
+            const std::string_view rawTemp = line.substr(0, closeQuote);
+            if (rawTemp.find('\\') != std::string_view::npos)
+            {
+                return false;
+            }
+            line.remove_prefix(closeQuote + 1);
+            keepTemp = true;
+            recordSections = false;
+            if (ConsumeLiteral(line, R"(,"keepTemp":false)"))
+            {
+                keepTemp = false;
+            }
+            if (ConsumeLiteral(line, R"(,"sections":true)"))
+            {
+                recordSections = true;
+            }
+            if (line != "}")
+            {
+                return false;
+            }
+            tempDir.assign(rawTemp);
+            return true;
+        }
+
+        template<typename Int>
+        bool
+        AppendInt(char *&ptr, char *end, Int value) noexcept
+        {
+            const auto [next, ec] = std::to_chars(ptr, end, value);
+            if (ec != std::errc{})
+            {
+                return false;
+            }
+            ptr = next;
+            return true;
+        }
+
+        bool
+        AppendText(char *&ptr, const char *end, std::string_view text) noexcept
+        {
+            if (static_cast<std::size_t>(end - ptr) < text.size())
+            {
+                return false;
+            }
+            std::memcpy(ptr, text.data(), text.size());
+            ptr += text.size();
+            return true;
+        }
+
+        int
+        RunWorkerLoop(const Options &options,
+                      const Catalog &catalog,
+                      const std::string &programName,
+                      bool sendCatalogIdentity)
+        {
+            QuietCrashReporting();
+            auto streams = TakeStandardStreams();
+            if (!streams)
+            {
+                std::fprintf(stderr,
+                             "catch3 worker: %s\n",
+                             streams.GetError().Message().c_str());
+                return 1;
+            }
+#if !defined(_WIN32)
+            g_signalEventFd
+                = static_cast<sig_atomic_t>(streams->events.NativeHandle());
+            g_signalSectionCount = 0;
+            struct sigaction probeAction{};
+            probeAction.sa_handler = &HandleHangProbeSignal;
+            sigemptyset(&probeAction.sa_mask);
+            probeAction.sa_flags = SA_RESTART;
+            sigaction(SIGUSR1, &probeAction, nullptr);
+#endif
+            MessageWriter writer{ streams->events };
+            bool connected = true;
+            const auto send = [&](const JsonValue &message) {
+                if (connected && !writer.Send(message))
+                {
+                    // The runner is gone; there is no one to report to.
+                    connected = false;
+                }
+            };
+            const auto sendEnd = [&](TestEndEvent &&event) {
+                if (!connected)
+                {
+                    return;
+                }
+                if (event.outcome == Outcome::kPassed
+                    && event.standardOutput.empty()
+                    && event.standardError.empty() && event.keptTemp.empty())
+                {
+                    char buf[256];
+                    char *ptr = buf;
+                    char *const end = std::end(buf);
+                    if (AppendText(ptr, end, R"({"t":"end","index":)")
+                        && AppendInt(ptr, end, event.index)
+                        && AppendText(ptr, end, R"(,"attempt":)")
+                        && AppendInt(ptr, end, event.attempt)
+                        && AppendText(ptr,
+                                      end,
+                                      R"(,"outcome":"passed","passed":)")
+                        && AppendInt(ptr, end, event.assertionsPassed)
+                        && AppendText(ptr, end, R"(,"failed":)")
+                        && AppendInt(ptr, end, event.assertionsFailed)
+                        && AppendText(ptr, end, R"(,"duration":)")
+                        && AppendInt(ptr, end, event.durationMicroseconds)
+                        && AppendText(ptr, end, "}\n"))
+                    {
+                        if (!streams->events.Write(std::string_view{
+                                buf,
+                                static_cast<std::size_t>(ptr - buf) }))
+                        {
+                            connected = false;
+                        }
+                        return;
+                    }
+                }
+                JsonValue message = Message("end");
+                message.Set("index", event.index);
+                message.Set("attempt", event.attempt);
+                message.Set("outcome", OutcomeName(event.outcome));
+                if (event.outcome == Outcome::kFailed)
+                {
+                    message.Set("category", CategoryName(event.category));
+                }
+                message.Set("passed", event.assertionsPassed);
+                message.Set("failed", event.assertionsFailed);
+                message.Set("duration", event.durationMicroseconds);
+                if (!event.standardOutput.empty())
+                {
+                    message.Set("stdout", event.standardOutput);
+                }
+                if (!event.standardError.empty())
+                {
+                    message.Set("stderr", event.standardError);
+                }
+                if (!event.keptTemp.empty())
+                {
+                    message.Set("keptTemp", event.keptTemp);
+                }
+                send(message);
+            };
+            // Listeners are created, and told of the run, before the greeting.
+            // What they print then travels in the greeting: through the error
+            // stream it could arrive after the runner gave this worker a test,
+            // and pass for that test's output.
+            std::ostringstream startup;
+            auto *const previousOut = Catch::cout().rdbuf(startup.rdbuf());
+            auto *const previousErr = Catch::cerr().rdbuf(startup.rdbuf());
+            auto *const previousLog = Catch::clog().rdbuf(startup.rdbuf());
+            TestExecutor executor{ options,
+                                   catalog,
+                                   programName,
+                                   send,
+                                   sendEnd };
+            Catch::cout().rdbuf(previousOut);
+            Catch::cerr().rdbuf(previousErr);
+            Catch::clog().rdbuf(previousLog);
+            std::fflush(stdout);
+            std::fflush(stderr);
+
+            JsonValue hello = Message("hello");
+            hello.Set("output", startup.str());
+            hello.Set("pid", CurrentProcessId());
+            if (sendCatalogIdentity)
+            {
+                hello.Set("identity", catalog.Identity());
+            }
+            else
+            {
+                hello.Set("identity", "forked");
+            }
+            hello.Set("tests", catalog.Tests().size());
+            hello.Set("protocol", kWorkerProtocolVersion);
+            send(hello);
+            LineReader commands{ streams->commands };
+            std::string fastTempDir;
+            while (connected)
+            {
+                const auto line = commands.Next();
+                if (!line)
+                {
+                    break;
+                }
+                std::size_t fastIndex = 0;
+                std::size_t fastAttempt = 0;
+                bool fastKeepTemp = true;
+                bool fastRecordSections = false;
+                if (ParseFastRunCommand(*line,
+                                        fastIndex,
+                                        fastAttempt,
+                                        fastTempDir,
+                                        fastKeepTemp,
+                                        fastRecordSections))
+                {
+                    executor.Run(fastIndex,
+                                 fastAttempt,
+                                 fastTempDir,
+                                 fastKeepTemp,
+                                 fastRecordSections);
+                    continue;
+                }
+                if (*line == R"({"t":"quit"})")
+                {
+                    break;
+                }
+                const auto command = ParseJson(*line);
+                if (!command)
+                {
+                    continue;
+                }
+                const std::string &kind = (*command)["t"].AsString();
+                if (kind == "quit")
+                {
+                    break;
+                }
+                if (kind == "run")
+                {
+                    const bool keepTemp
+                        = (*command)["keepTemp"].AsBoolean(true);
+                    const bool recordSections
+                        = (*command)["sections"].AsBoolean(false);
+                    executor.Run(static_cast<std::size_t>(
+                                     (*command)["index"].AsUnsigned()),
+                                 static_cast<std::size_t>(
+                                     (*command)["attempt"].AsUnsigned()),
+                                 (*command)["temp"].AsString(),
+                                 keepTemp,
+                                 recordSections);
+                }
+            }
+#if !defined(_WIN32)
+            g_signalEventFd = -1;
+            g_signalSectionCount = 0;
+#endif
+            return 0;
+        }
     } // namespace
 
     int
     RunWorker(const Options &options, const std::string &programName)
     {
-        QuietCrashReporting();
-        auto streams = TakeStandardStreams();
-        if (!streams)
-        {
-            std::fprintf(stderr,
-                         "catch3 worker: %s\n",
-                         streams.GetError().Message().c_str());
-            return 1;
-        }
         auto catalog = Catalog::Load();
         if (!catalog)
         {
@@ -13300,70 +14322,15 @@ namespace Progmasoft::Catch3::Runner
                          catalog.GetError().Message().c_str());
             return 1;
         }
-        MessageWriter writer{ streams->events };
-        bool connected = true;
-        const auto send = [&](const JsonValue &message) {
-            if (connected && !writer.Send(message))
-            {
-                // The runner is gone; there is no one to report to.
-                connected = false;
-            }
-        };
-        // Listeners are created, and told of the run, before the greeting.
-        // What they print then travels in the greeting: through the error
-        // stream it could arrive after the runner gave this worker a test,
-        // and pass for that test's output.
-        std::ostringstream startup;
-        auto *const previousOut = Catch::cout().rdbuf(startup.rdbuf());
-        auto *const previousErr = Catch::cerr().rdbuf(startup.rdbuf());
-        auto *const previousLog = Catch::clog().rdbuf(startup.rdbuf());
-        TestExecutor executor{ options, *catalog, programName, send };
-        Catch::cout().rdbuf(previousOut);
-        Catch::cerr().rdbuf(previousErr);
-        Catch::clog().rdbuf(previousLog);
-        std::fflush(stdout);
-        std::fflush(stderr);
+        return RunWorkerLoop(options, *catalog, programName, true);
+    }
 
-        JsonValue hello = Message("hello");
-        hello.Set("output", startup.str());
-        hello.Set("pid", CurrentProcessId());
-        hello.Set("identity", catalog->Identity());
-        hello.Set("tests", catalog->Tests().size());
-        hello.Set("protocol", kWorkerProtocolVersion);
-        send(hello);
-        LineReader commands{ streams->commands };
-        while (connected)
-        {
-            const auto line = commands.Next();
-            if (!line)
-            {
-                break;
-            }
-            const auto command = ParseJson(*line);
-            if (!command)
-            {
-                continue;
-            }
-            const std::string &kind = (*command)["t"].AsString();
-            if (kind == "quit")
-            {
-                break;
-            }
-            if (kind == "run")
-            {
-                const bool keepTemp = (*command)["keepTemp"].AsBoolean(true);
-                const bool recordSections
-                    = (*command)["sections"].AsBoolean(false);
-                executor.Run(
-                    static_cast<std::size_t>((*command)["index"].AsUnsigned()),
-                    static_cast<std::size_t>(
-                        (*command)["attempt"].AsUnsigned()),
-                    (*command)["temp"].AsString(),
-                    keepTemp,
-                    recordSections);
-            }
-        }
-        return 0;
+    int
+    RunForkedWorker(const Options &options,
+                    const Catalog &catalog,
+                    const std::string &programName)
+    {
+        return RunWorkerLoop(options, catalog, programName, false);
     }
 } // namespace Progmasoft::Catch3::Runner
 // Copyright (c) 2026 Progmasoft.
@@ -16640,7 +17607,6 @@ namespace Progmasoft::Catch3::Runner
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 
-
 namespace Progmasoft::Catch3::Runner
 {
     namespace
@@ -16689,14 +17655,14 @@ namespace Progmasoft::Catch3::Runner
                     const std::string key = test["id"].AsString().empty()
                                                 ? test["name"].AsString()
                                                 : test["id"].AsString();
-                    durations[key] =
-                        test["durationMicroseconds"].AsInteger();
+                    durations[key] = test["durationMicroseconds"].AsInteger();
                 }
             }
             else
             {
-                return Error{path + " is neither a Catch3 history nor a "
-                                    "Catch3 JSON report"};
+                return Error{ path
+                              + " is neither a Catch3 history nor a "
+                                "Catch3 JSON report" };
             }
             return durations;
         }
@@ -16762,8 +17728,8 @@ namespace Progmasoft::Catch3::Runner
                 {
                     continue;
                 }
-                if (changed.wholeFile || LineInSorted(changed.oldLines, line) ||
-                    LineInSorted(changed.newLines, line))
+                if (changed.wholeFile || LineInSorted(changed.oldLines, line)
+                    || LineInSorted(changed.newLines, line))
                 {
                     return true;
                 }
@@ -16792,7 +17758,8 @@ namespace Progmasoft::Catch3::Runner
         plan.unmatchedSpecs = inputs.unmatchedSpecs;
         plan.candidates = inputs.matched.size();
 
-        const auto historyOf = [&](const TestEntry &entry) -> const TestHistory * {
+        const auto historyOf
+            = [&](const TestEntry &entry) -> const TestHistory * {
             return history == nullptr ? nullptr : history->Find(entry.key);
         };
 
@@ -16845,19 +17812,20 @@ namespace Progmasoft::Catch3::Runner
             }
             if (inputs.coverageMap != nullptr)
             {
-                if (const auto *covered =
-                        inputs.coverageMap->FindTest(entry.name);
+                if (const auto *covered
+                    = inputs.coverageMap->FindTest(entry.name);
                     covered != nullptr && covered->HasCoveredLines())
                 {
                     impacts[index] = ChangeImpact::EvaluateTestImpact(
-                        *covered, effectiveLineChanges);
+                        *covered,
+                        effectiveLineChanges);
                     if (!impacts[index].Impacted() && fileChanged)
                     {
-                        sourceChanged[index] =
-                            !hasLineGranularity ||
-                            SourceLineChanged(entry.file,
-                                              entry.line,
-                                              effectiveLineChanges);
+                        sourceChanged[index]
+                            = !hasLineGranularity
+                              || SourceLineChanged(entry.file,
+                                                   entry.line,
+                                                   effectiveLineChanges);
                     }
                     continue;
                 }
@@ -16882,8 +17850,9 @@ namespace Progmasoft::Catch3::Runner
                         continue;
                     }
                     selected[entry->index] = true;
-                    reasons[entry->index] =
-                        "failed in run " + std::to_string(test.lastFailure->run);
+                    reasons[entry->index]
+                        = "failed in run "
+                          + std::to_string(test.lastFailure->run);
                     replayKeys[entry->index] = test.lastFailure->precededBy;
                     replaySeeds[entry->index] = test.lastFailure->seed;
                 }
@@ -16902,22 +17871,24 @@ namespace Progmasoft::Catch3::Runner
             {
                 const TestEntry &entry = tests[index];
                 const TestHistory *past = historyOf(entry);
-                const TestRecord *last = past == nullptr ? nullptr : past->Last();
-                const bool failedLast =
-                    last != nullptr && (IsFailure(last->outcome) || last->flaky);
+                const TestRecord *last
+                    = past == nullptr ? nullptr : past->Last();
+                const bool failedLast
+                    = last != nullptr
+                      && (IsFailure(last->outcome) || last->flaky);
                 const bool isNew = last == nullptr;
                 const bool coveredChange = impacts[index].Impacted();
                 const bool changed = sourceChanged[index];
-                const double probability =
-                    past == nullptr ? 0.3 : past->FailureProbability();
+                const double probability
+                    = past == nullptr ? 0.3 : past->FailureProbability();
                 switch (options.selection)
                 {
                     case Selection::kAll:
                         selected[index] = true;
                         if (coveredChange)
                         {
-                            reasons[index] =
-                                ChangeImpact::FormatImpactReason(impacts[index]);
+                            reasons[index] = ChangeImpact::FormatImpactReason(
+                                impacts[index]);
                         }
                         break;
                     case Selection::kFailed:
@@ -16941,8 +17912,8 @@ namespace Progmasoft::Catch3::Runner
                         if (coveredChange)
                         {
                             selected[index] = true;
-                            reasons[index] =
-                                ChangeImpact::FormatImpactReason(impacts[index]);
+                            reasons[index] = ChangeImpact::FormatImpactReason(
+                                impacts[index]);
                             ++summary.byCoverage;
                         }
                         else if (changed)
@@ -16955,8 +17926,8 @@ namespace Progmasoft::Catch3::Runner
                     case Selection::kSmart:
                         if (coveredChange)
                         {
-                            reasons[index] =
-                                ChangeImpact::FormatImpactReason(impacts[index]);
+                            reasons[index] = ChangeImpact::FormatImpactReason(
+                                impacts[index]);
                             ++summary.byCoverage;
                         }
                         else if (changed)
@@ -16976,8 +17947,8 @@ namespace Progmasoft::Catch3::Runner
                         }
                         else if (probability >= 0.5)
                         {
-                            reasons[index] = "likely to fail (" +
-                                             Percent(probability) + ")";
+                            reasons[index] = "likely to fail ("
+                                             + Percent(probability) + ")";
                             ++summary.byHistory;
                         }
                         else if (past != nullptr && past->quarantine)
@@ -16994,76 +17965,84 @@ namespace Progmasoft::Catch3::Runner
         // 2. Dependencies come along, whatever selected the test.
         std::vector<std::vector<std::size_t>> dependencies(tests.size());
         std::vector<std::size_t> pending;
+        pending.reserve(tests.size());
+        bool anyDependency = false;
         for (std::size_t index = 0; index < tests.size(); ++index)
         {
             if (selected[index])
             {
+                if (!tests[index].dependsOn.empty())
+                {
+                    anyDependency = true;
+                }
                 pending.push_back(index);
             }
         }
-        while (!pending.empty())
+        if (anyDependency)
         {
-            const std::size_t index = pending.back();
-            pending.pop_back();
-            for (const auto &name : tests[index].dependsOn)
+            while (!pending.empty())
             {
-                const TestEntry *dependency = catalog.Find(name);
-                if (dependency == nullptr)
+                const std::size_t index = pending.back();
+                pending.pop_back();
+                for (const auto &name : tests[index].dependsOn)
                 {
-                    return Error{"test '" + tests[index].name +
-                                 "' depends on '" + name +
-                                 "', which is not a test of this binary"};
-                }
-                dependencies[index].push_back(dependency->index);
-                if (!selected[dependency->index])
-                {
-                    selected[dependency->index] = true;
-                    reasons[dependency->index] =
-                        "needed by '" + tests[index].name + "'";
-                    ++summary.byDependency;
-                    pending.push_back(dependency->index);
+                    const TestEntry *dependency = catalog.Find(name);
+                    if (dependency == nullptr)
+                    {
+                        return Error{
+                            "test '" + tests[index].name + "' depends on '"
+                            + name + "', which is not a test of this binary"
+                        };
+                    }
+                    dependencies[index].push_back(dependency->index);
+                    if (!selected[dependency->index])
+                    {
+                        selected[dependency->index] = true;
+                        reasons[dependency->index]
+                            = "needed by '" + tests[index].name + "'";
+                        ++summary.byDependency;
+                        pending.push_back(dependency->index);
+                    }
                 }
             }
-        }
 
-        // 3. A cycle can never run.
-        {
+            // 3. A cycle can never run.
             std::vector<int> state(tests.size(), 0);
             std::vector<std::size_t> path;
             std::string cycle;
-            const std::function<bool(std::size_t)> visit =
-                [&](std::size_t index) {
-                    state[index] = 1;
-                    path.push_back(index);
-                    for (const std::size_t next : dependencies[index])
-                    {
-                        if (state[next] == 1)
-                        {
-                            const auto start =
-                                std::find(path.begin(), path.end(), next);
-                            for (auto at = start; at != path.end(); ++at)
-                            {
-                                cycle += "'" + tests[*at].name + "' -> ";
-                            }
-                            cycle += "'" + tests[next].name + "'";
-                            return true;
-                        }
-                        if (state[next] == 0 && visit(next))
-                        {
-                            return true;
-                        }
-                    }
-                    path.pop_back();
-                    state[index] = 2;
-                    return false;
-                };
+            const std::function<bool(std::size_t)> visit
+                = [&](std::size_t index) {
+                      state[index] = 1;
+                      path.push_back(index);
+                      for (const std::size_t next : dependencies[index])
+                      {
+                          if (state[next] == 1)
+                          {
+                              const auto start
+                                  = std::find(path.begin(), path.end(), next);
+                              for (auto at = start; at != path.end(); ++at)
+                              {
+                                  cycle += "'" + tests[*at].name + "' -> ";
+                              }
+                              cycle += "'" + tests[next].name + "'";
+                              return true;
+                          }
+                          if (state[next] == 0 && visit(next))
+                          {
+                              return true;
+                          }
+                      }
+                      path.pop_back();
+                      state[index] = 2;
+                      return false;
+                  };
             for (std::size_t index = 0; index < tests.size(); ++index)
             {
                 if (selected[index] && state[index] == 0 && visit(index))
                 {
-                    return Error{"the tests depend on each other in a "
-                                 "cycle: " +
-                                 cycle};
+                    return Error{ "the tests depend on each other in a "
+                                  "cycle: "
+                                  + cycle };
                 }
             }
         }
@@ -17072,7 +18051,7 @@ namespace Progmasoft::Catch3::Runner
         if (options.shard.count > 1)
         {
             std::vector<std::size_t> parents(tests.size());
-            std::iota(parents.begin(), parents.end(), std::size_t{0});
+            std::iota(parents.begin(), parents.end(), std::size_t{ 0 });
             for (std::size_t index = 0; index < tests.size(); ++index)
             {
                 for (const std::size_t dependency : dependencies[index])
@@ -17131,8 +18110,8 @@ namespace Progmasoft::Catch3::Runner
                 for (const auto &group : ordered)
                 {
                     const auto least = static_cast<unsigned>(
-                        std::min_element(load.begin(), load.end()) -
-                        load.begin());
+                        std::min_element(load.begin(), load.end())
+                        - load.begin());
                     load[least] += group.duration;
                     for (const std::size_t member : *group.members)
                     {
@@ -17144,8 +18123,9 @@ namespace Progmasoft::Catch3::Runner
             {
                 for (const auto &[root, members] : groups)
                 {
-                    const unsigned shard = StableShard(
-                        tests[members.front()].key, options.shard.count);
+                    const unsigned shard
+                        = StableShard(tests[members.front()].key,
+                                      options.shard.count);
                     for (const std::size_t member : members)
                     {
                         shardOf[member] = shard;
@@ -17163,50 +18143,59 @@ namespace Progmasoft::Catch3::Runner
 
         // 5. Fingerprints, and what an incremental run may keep.
         std::vector<bool> kept(tests.size(), false);
-        for (std::size_t index = 0; index < tests.size(); ++index)
+        const bool needFingerprints
+            = options.historyEnabled || options.incremental;
+        if (needFingerprints)
         {
-            if (!selected[index])
+            for (std::size_t index = 0; index < tests.size(); ++index)
             {
-                continue;
-            }
-            const TestEntry &entry = tests[index];
-            // The binary holds the test, Catch3 and everything linked
-            // statically; declared files and variables come next. Without
-            // declared inputs the fingerprint is the one of earlier releases,
-            // so their history keeps its results.
-            const std::string fingerprint =
-                inputs.inputsFingerprint.empty()
-                    ? Sha256Hex(inputs.binaryFingerprint + "\n" + entry.key)
-                    : Sha256Hex(inputs.binaryFingerprint + "\n"
-                                + inputs.inputsFingerprint + "\n"
-                                + entry.key);
-            plan.fingerprints[entry.key] = fingerprint;
-            if (!options.incremental || options.replayFailures)
-            {
-                continue;
-            }
-            const TestHistory *past = historyOf(entry);
-            const TestRecord *last = past == nullptr ? nullptr : past->Last();
-            if (last != nullptr && last->outcome == Outcome::kPassed &&
-                !last->flaky && last->fingerprint == fingerprint &&
-                !(past->quarantine && options.quarantine != QuarantineMode::kOff))
-            {
-                kept[index] = true;
-                TestResult result;
-                result.id = entry.key;
-                result.name = entry.name;
-                result.className = entry.className;
-                result.file = entry.file;
-                result.line = entry.line;
-                result.tags = entry.tags;
-                result.outcome = Outcome::kUpToDate;
-                result.selectionReason = reasons[index];
-                plan.kept.push_back(std::move(result));
+                if (!selected[index])
+                {
+                    continue;
+                }
+                const TestEntry &entry = tests[index];
+                // The binary holds the test, Catch3 and everything linked
+                // statically; declared files and variables come next. Without
+                // declared inputs the fingerprint is the one of earlier
+                // releases, so their history keeps its results.
+                const std::string fingerprint
+                    = inputs.inputsFingerprint.empty()
+                          ? Sha256Hex(inputs.binaryFingerprint + "\n"
+                                      + entry.key)
+                          : Sha256Hex(inputs.binaryFingerprint + "\n"
+                                      + inputs.inputsFingerprint + "\n"
+                                      + entry.key);
+                plan.fingerprints[entry.key] = fingerprint;
+                if (!options.incremental || options.replayFailures)
+                {
+                    continue;
+                }
+                const TestHistory *past = historyOf(entry);
+                const TestRecord *last
+                    = past == nullptr ? nullptr : past->Last();
+                if (last != nullptr && last->outcome == Outcome::kPassed
+                    && !last->flaky && last->fingerprint == fingerprint
+                    && !(past->quarantine
+                         && options.quarantine != QuarantineMode::kOff))
+                {
+                    kept[index] = true;
+                    TestResult result;
+                    result.id = entry.key;
+                    result.name = entry.name;
+                    result.className = entry.className;
+                    result.file = entry.file;
+                    result.line = entry.line;
+                    result.tags = entry.tags;
+                    result.outcome = Outcome::kUpToDate;
+                    result.selectionReason = reasons[index];
+                    plan.kept.push_back(std::move(result));
+                }
             }
         }
 
         // 6. The tests to run, with their limits and predictions.
         std::vector<std::size_t> order;
+        order.reserve(tests.size());
         for (std::size_t index = 0; index < tests.size(); ++index)
         {
             if (selected[index] && !kept[index])
@@ -17214,46 +18203,59 @@ namespace Progmasoft::Catch3::Runner
                 order.push_back(index);
             }
         }
-        std::map<std::size_t, PlannedTest> planned;
+        std::vector<PlannedTest> plannedBySlot;
+        plannedBySlot.reserve(order.size());
+        std::vector<std::size_t> slotOrder(order.size());
+        std::iota(slotOrder.begin(), slotOrder.end(), std::size_t{ 0 });
         for (const std::size_t index : order)
         {
             const TestEntry &entry = tests[index];
             const TestHistory *past = historyOf(entry);
             PlannedTest test;
             test.entry = &entry;
-            test.selectionReason = reasons[index];
-            test.fingerprint = plan.fingerprints[entry.key];
-            const double historicalProbability =
-                past == nullptr ? 0.3 : past->FailureProbability();
-            test.failureProbability =
-                ChangeImpact::EffectiveFailureProbability(
-                    historicalProbability,
-                    impacts[index],
-                    sourceChanged[index]);
+            test.selectionReason = std::move(reasons[index]);
+            if (needFingerprints)
+            {
+                if (const auto found = plan.fingerprints.find(entry.key);
+                    found != plan.fingerprints.end())
+                {
+                    test.fingerprint = found->second;
+                }
+            }
+            const double historicalProbability
+                = past == nullptr ? 0.3 : past->FailureProbability();
+            test.failureProbability = ChangeImpact::EffectiveFailureProbability(
+                historicalProbability,
+                impacts[index],
+                sourceChanged[index]);
             if (impacts[index].Impacted() || sourceChanged[index])
             {
                 ++summary.prioritizedByImpact;
             }
             test.flakyHistory = past != nullptr && past->FlakyEvents(20) > 0;
-            const auto median =
-                past == nullptr ? std::nullopt : past->DurationPercentile(0.5);
-            test.predictedMicroseconds =
-                median ? *median : kUnknownDurationMicroseconds;
+            const auto median = past == nullptr ? std::nullopt
+                                                : past->DurationPercentile(0.5);
+            test.predictedMicroseconds
+                = median ? *median : kUnknownDurationMicroseconds;
 
-            const milliseconds cap =
-                options.timeoutGiven ? options.timeout : milliseconds{300000};
+            const milliseconds cap = options.timeoutGiven
+                                         ? options.timeout
+                                         : milliseconds{ 300000 };
             if (entry.timeout)
             {
                 test.timeout = *entry.timeout;
             }
-            else if (options.adaptiveTimeout && !entry.benchmark && past &&
-                     median)
+            else if (options.adaptiveTimeout && !entry.benchmark && past
+                     && median)
             {
                 // Generous enough for a slow machine, tight enough that a
                 // hang is noticed long before the global limit.
-                const auto p95 = past->DurationPercentile(0.95).value_or(*median);
-                const auto learned = std::max(p95 * 4, *median * 10) / 1000 + 2000;
-                test.timeout = milliseconds{std::max<std::int64_t>(5000, learned)};
+                const auto p95
+                    = past->DurationPercentile(0.95).value_or(*median);
+                const auto learned
+                    = std::max(p95 * 4, *median * 10) / 1000 + 2000;
+                test.timeout
+                    = milliseconds{ std::max<std::int64_t>(5000, learned) };
                 if (cap.count() > 0 && test.timeout > cap)
                 {
                     test.timeout = cap;
@@ -17292,7 +18294,7 @@ namespace Progmasoft::Catch3::Runner
             {
                 test.replaySeed = replaySeeds[index];
             }
-            planned.emplace(index, std::move(test));
+            plannedBySlot.push_back(std::move(test));
         }
 
         // 7. The order the scheduler prefers.
@@ -17301,35 +18303,45 @@ namespace Progmasoft::Catch3::Runner
             case Order::kDeclared:
                 break;
             case Order::kName:
-                std::stable_sort(order.begin(),
-                                 order.end(),
+                std::stable_sort(slotOrder.begin(),
+                                 slotOrder.end(),
                                  [&](std::size_t left, std::size_t right) {
-                                     return tests[left].name < tests[right].name;
+                                     return plannedBySlot[left].entry->name
+                                            < plannedBySlot[right].entry->name;
                                  });
                 break;
             case Order::kRandom:
             {
-                std::mt19937 generator{options.seed};
-                std::shuffle(order.begin(), order.end(), generator);
+                std::mt19937 generator{ options.seed };
+                std::shuffle(slotOrder.begin(), slotOrder.end(), generator);
                 break;
             }
             case Order::kPriority:
             {
+                // When neither history nor change-impact data is present, all
+                // tests share identical priority and duration predictions so
+                // declaration order is already sorted.
+                if (history == nullptr && inputs.changes == nullptr
+                    && inputs.coverageMap == nullptr)
+                {
+                    break;
+                }
                 // Tests likely to fail or impacted by a change go first, the
                 // most expected failures per second first, so a failing run
                 // fails early. The rest go longest first, which keeps the
                 // workers busy until the end.
-                const auto risky = [&](std::size_t index) {
-                    return planned.at(index).failureProbability >= 0.5;
+                const auto risky = [&](std::size_t slot) {
+                    return plannedBySlot[slot].failureProbability >= 0.5;
                 };
-                const auto rate = [&](std::size_t index) {
-                    const auto &test = planned.at(index);
+                const auto rate = [&](std::size_t slot) {
+                    const auto &test = plannedBySlot[slot];
                     return ChangeImpact::PrioritizationScore(
-                        test.failureProbability, test.predictedMicroseconds);
+                        test.failureProbability,
+                        test.predictedMicroseconds);
                 };
                 std::stable_sort(
-                    order.begin(),
-                    order.end(),
+                    slotOrder.begin(),
+                    slotOrder.end(),
                     [&](std::size_t left, std::size_t right) {
                         if (risky(left) != risky(right))
                         {
@@ -17339,32 +18351,43 @@ namespace Progmasoft::Catch3::Runner
                         {
                             return rate(left) > rate(right);
                         }
-                        return planned.at(left).predictedMicroseconds >
-                               planned.at(right).predictedMicroseconds;
+                        return plannedBySlot[left].predictedMicroseconds
+                               > plannedBySlot[right].predictedMicroseconds;
                     });
                 break;
             }
         }
-        std::map<std::size_t, std::size_t> position;
-        for (std::size_t at = 0; at < order.size(); ++at)
+        std::vector<std::size_t> position;
+        if (anyDependency)
         {
-            position[order[at]] = at;
+            position.assign(tests.size(), tests.size());
+            for (std::size_t at = 0; at < slotOrder.size(); ++at)
+            {
+                position[order[slotOrder[at]]] = at;
+            }
         }
         std::map<std::string, std::size_t> indexByKey;
-        for (const auto &entry : tests)
+        if (options.replayFailures)
         {
-            indexByKey[entry.key] = entry.index;
-        }
-        for (const std::size_t index : order)
-        {
-            PlannedTest test = std::move(planned.at(index));
-            for (const std::size_t dependency : dependencies[index])
+            for (const auto &entry : tests)
             {
-                // A dependency kept as up to date has already passed.
-                if (const auto found = position.find(dependency);
-                    found != position.end())
+                indexByKey[entry.key] = entry.index;
+            }
+        }
+        plan.tests.reserve(slotOrder.size());
+        for (const std::size_t slot : slotOrder)
+        {
+            const std::size_t index = order[slot];
+            PlannedTest test = std::move(plannedBySlot[slot]);
+            if (anyDependency)
+            {
+                for (const std::size_t dependency : dependencies[index])
                 {
-                    test.dependencies.push_back(found->second);
+                    // A dependency kept as up to date has already passed.
+                    if (position[dependency] < tests.size())
+                    {
+                        test.dependencies.push_back(position[dependency]);
+                    }
                 }
             }
             if (replayKeys[index])
@@ -17389,19 +18412,19 @@ namespace Progmasoft::Catch3::Runner
         {
             if (options.selection != Selection::kAll)
             {
-                if (options.selection == Selection::kChanged &&
-                    inputs.changes == nullptr)
+                if (options.selection == Selection::kChanged
+                    && inputs.changes == nullptr)
                 {
                     plan.notes.emplace_back(
-                        "Git could not list the changed files, so 0 of " +
-                        std::to_string(summary.candidates) +
-                        " test(s) selected (--select=changed; pass "
-                        "--select=all for a full run)");
+                        "Git could not list the changed files, so 0 of "
+                        + std::to_string(summary.candidates)
+                        + " test(s) selected (--select=changed; pass "
+                          "--select=all for a full run)");
                 }
                 else
                 {
-                    if (options.selection == Selection::kSmart &&
-                        inputs.changes == nullptr)
+                    if (options.selection == Selection::kSmart
+                        && inputs.changes == nullptr)
                     {
                         plan.notes.emplace_back(
                             "Git could not list the changed files, so no test "
@@ -17419,12 +18442,13 @@ namespace Progmasoft::Catch3::Runner
                         "--coverage-map: Git could not list the changed files, "
                         "so change-impact prioritization was skipped");
                 }
-                else if (options.order == Order::kPriority &&
-                         summary.prioritizedByImpact > 0)
+                else if (options.order == Order::kPriority
+                         && summary.prioritizedByImpact > 0)
                 {
                     plan.notes.push_back(
                         ChangeImpact::FormatPrioritizationSummary(
-                            summary.prioritizedByImpact, plan.tests.size()));
+                            summary.prioritizedByImpact,
+                            plan.tests.size()));
                 }
             }
         }
@@ -17449,10 +18473,14 @@ namespace Progmasoft::Catch3::Runner
 #    include <windows.h>
 #else
 #    include <fcntl.h>
+#    include <poll.h>
 #    include <spawn.h>
 #    include <sys/types.h>
 #    include <sys/wait.h>
 #    include <unistd.h>
+#    if defined(__linux__)
+#        include <sys/syscall.h>
+#    endif
 #    if defined(__APPLE__)
 #        include <crt_externs.h>
 #        include <mach-o/dyld.h>
@@ -17467,14 +18495,36 @@ namespace Progmasoft::Catch3::Runner
     bool
     IsSecretVariable(std::string_view name)
     {
-        std::string upper;
-        upper.reserve(name.size());
-        for (const char character : name)
-        {
-            upper.push_back(character >= 'a' && character <= 'z'
-                                ? static_cast<char>(character - 'a' + 'A')
-                                : character);
-        }
+        auto containsInsensitive
+            = [](std::string_view haystack, std::string_view needle) noexcept {
+                  if (needle.size() > haystack.size())
+                  {
+                      return false;
+                  }
+                  const std::size_t limit = haystack.size() - needle.size();
+                  for (std::size_t i = 0; i <= limit; ++i)
+                  {
+                      bool matched = true;
+                      for (std::size_t j = 0; j < needle.size(); ++j)
+                      {
+                          char ch = haystack[i + j];
+                          if (ch >= 'a' && ch <= 'z')
+                          {
+                              ch = static_cast<char>(ch - 'a' + 'A');
+                          }
+                          if (ch != needle[j])
+                          {
+                              matched = false;
+                              break;
+                          }
+                      }
+                      if (matched)
+                      {
+                          return true;
+                      }
+                  }
+                  return false;
+              };
         constexpr std::string_view kSecretWords[] = {
             "TOKEN",   "SECRET", "PASSWORD",    "PASSWD",     "CREDENTIAL",
             "API_KEY", "APIKEY", "PRIVATE_KEY", "ACCESS_KEY",
@@ -17482,7 +18532,7 @@ namespace Progmasoft::Catch3::Runner
         return std::any_of(std::begin(kSecretWords),
                            std::end(kSecretWords),
                            [&](std::string_view word) {
-                               return upper.find(word) != std::string::npos;
+                               return containsInsensitive(name, word);
                            });
     }
 
@@ -18269,6 +19319,18 @@ namespace Progmasoft::Catch3::Runner
         return Wait();
     }
 
+    bool
+    ChildProcess::Signal(int) noexcept
+    {
+        return false;
+    }
+
+    bool
+    IsSingleThreadedProcess() noexcept
+    {
+        return false;
+    }
+
     Expected<WorkerStreams>
     TakeStandardStreams()
     {
@@ -18585,6 +19647,168 @@ namespace Progmasoft::Catch3::Runner
         return child;
     }
 
+    Expected<std::unique_ptr<ChildProcess>>
+    ChildProcess::Fork(const ChildOptions &options,
+                       const std::vector<int> &closeFds,
+                       const std::function<int()> &entry)
+    {
+        int input[2] = { -1, -1 };
+        int output[2] = { -1, -1 };
+        int errors[2] = { -1, -1 };
+        auto closeAll = [&] {
+            for (int *p : { input, output, errors })
+            {
+                for (int i = 0; i < 2; ++i)
+                {
+                    if (p[i] != -1)
+                    {
+                        close(p[i]);
+                        p[i] = -1;
+                    }
+                }
+            }
+        };
+        if (!MakePipe(input) || !MakePipe(output) || !MakePipe(errors))
+        {
+            const int err = errno;
+            closeAll();
+            return Error{ ErrnoMessage("cannot create a pipe", err) };
+        }
+        std::fflush(nullptr);
+        const pid_t pid = fork();
+        if (pid < 0)
+        {
+            const int err = errno;
+            closeAll();
+            return Error{ ErrnoMessage("cannot fork worker", err) };
+        }
+        if (pid == 0)
+        {
+            setpgid(0, 0);
+            std::signal(SIGPIPE, SIG_DFL);
+            sigset_t mask;
+            sigemptyset(&mask);
+            sigprocmask(SIG_SETMASK, &mask, nullptr);
+            dup2(input[0], 0);
+            dup2(output[1], 1);
+            dup2(errors[1], 2);
+            closeAll();
+            for (const int fd : closeFds)
+            {
+                if (fd > 2)
+                {
+                    close(fd);
+                }
+            }
+            std::vector<std::string> removeVars;
+            for (char **e = CurrentEnvironment(); e != nullptr && *e != nullptr;
+                 ++e)
+            {
+                const std::string_view text{ *e };
+                const std::string_view name = text.substr(0, text.find('='));
+                if (Withheld(name, options.keptEnvironment))
+                {
+                    removeVars.emplace_back(name);
+                }
+            }
+            for (const auto &name : removeVars)
+            {
+                unsetenv(name.c_str());
+            }
+            for (const auto &[name, value] : options.environment)
+            {
+                setenv(name.c_str(), value.c_str(), 1);
+            }
+            const int code = entry();
+            std::fflush(nullptr);
+            _exit(code);
+        }
+        close(input[0]);
+        close(output[1]);
+        close(errors[1]);
+        setpgid(pid, pid);
+        std::unique_ptr<ChildProcess> child{ new ChildProcess{} };
+        child->input_ = PipeWriter{ input[1] };
+        child->output_ = PipeReader{ output[0] };
+        child->errors_ = PipeReader{ errors[0] };
+        child->id_ = pid;
+        child->process_ = pid;
+        child->group_ = pid;
+        return child;
+    }
+
+    bool
+    ChildProcess::Signal(int signum) noexcept
+    {
+        if (exit_ || process_ == -1)
+        {
+            return false;
+        }
+        return kill(static_cast<pid_t>(process_), signum) == 0;
+    }
+
+    bool
+    IsSingleThreadedProcess() noexcept
+    {
+#    if defined(__linux__) && !defined(__SANITIZE_THREAD__)                    \
+        && !defined(__SANITIZE_ADDRESS__)
+#        if defined(__has_feature)
+#            if __has_feature(thread_sanitizer)                                \
+                || __has_feature(address_sanitizer)                            \
+                || __has_feature(memory_sanitizer)
+#                define CATCH3_DISABLE_FORK_WORKERS 1
+#            endif
+#        endif
+#        if defined(CATCH3_DISABLE_FORK_WORKERS)
+#            undef CATCH3_DISABLE_FORK_WORKERS
+        return false;
+#        else
+#            if defined(__cpp_exceptions)                                      \
+                && !defined(CATCH_CONFIG_DISABLE_EXCEPTIONS)
+        try
+#            endif
+        {
+            std::ifstream status{ "/proc/self/status" };
+            if (!status)
+            {
+                return false;
+            }
+            std::string line;
+            while (std::getline(status, line))
+            {
+                if (line.size() >= 8 && line.compare(0, 8, "Threads:") == 0)
+                {
+                    std::size_t i = 8;
+                    while (i < line.size()
+                           && (line[i] == ' ' || line[i] == '\t'))
+                    {
+                        ++i;
+                    }
+                    unsigned threads = 0;
+                    while (i < line.size() && line[i] >= '0' && line[i] <= '9')
+                    {
+                        threads = threads * 10U
+                                  + static_cast<unsigned>(line[i] - '0');
+                        ++i;
+                    }
+                    return threads == 1U;
+                }
+            }
+            return false;
+        }
+#            if defined(__cpp_exceptions)                                      \
+                && !defined(CATCH_CONFIG_DISABLE_EXCEPTIONS)
+        catch (...)
+        {
+            return false;
+        }
+#            endif
+#        endif
+#    else
+        return false;
+#    endif
+    }
+
     // Non-const: it ends the process this object stands for.
     void
     ChildProcess::Kill() noexcept
@@ -18642,6 +19866,11 @@ namespace Progmasoft::Catch3::Runner
             return Wait();
         }
         const auto deadline = std::chrono::steady_clock::now() + timeout;
+        auto waitStep = std::chrono::microseconds(50);
+#    if defined(__linux__) && defined(SYS_pidfd_open)
+        int pidfd = static_cast<int>(
+            syscall(SYS_pidfd_open, static_cast<pid_t>(process_), 0U));
+#    endif
         while (true)
         {
             int raw = 0;
@@ -18649,6 +19878,12 @@ namespace Progmasoft::Catch3::Runner
                 = waitpid(static_cast<pid_t>(process_), &raw, WNOHANG);
             if (result == static_cast<pid_t>(process_))
             {
+#    if defined(__linux__) && defined(SYS_pidfd_open)
+                if (pidfd >= 0)
+                {
+                    close(pidfd);
+                }
+#    endif
                 ExitStatus status;
                 if (WIFSIGNALED(raw))
                 {
@@ -18665,13 +19900,49 @@ namespace Progmasoft::Catch3::Runner
             }
             if (result < 0 && errno != EINTR)
             {
+#    if defined(__linux__) && defined(SYS_pidfd_open)
+                if (pidfd >= 0)
+                {
+                    close(pidfd);
+                }
+#    endif
                 return Wait();
             }
-            if (std::chrono::steady_clock::now() >= deadline)
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= deadline)
             {
+#    if defined(__linux__) && defined(SYS_pidfd_open)
+                if (pidfd >= 0)
+                {
+                    close(pidfd);
+                }
+#    endif
                 return std::nullopt;
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+#    if defined(__linux__) && defined(SYS_pidfd_open)
+            if (pidfd >= 0)
+            {
+                const auto remaining
+                    = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        deadline - now);
+                const int waitMs
+                    = remaining.count() > 0
+                          ? static_cast<int>(std::min<std::int64_t>(
+                                remaining.count(),
+                                std::numeric_limits<int>::max()))
+                          : 1;
+                struct pollfd pfd{ pidfd, POLLIN, 0 };
+                const int ready = ::poll(&pfd, 1, waitMs);
+                if (ready < 0 && errno != EINTR)
+                {
+                    close(pidfd);
+                    pidfd = -1;
+                }
+                continue;
+            }
+#    endif
+            std::this_thread::sleep_for(waitStep);
+            waitStep = std::min(waitStep * 2, std::chrono::microseconds(5000));
         }
     }
 
@@ -21544,12 +22815,20 @@ namespace Progmasoft::Catch3
                                stdout);
                     break;
                 case Runner::ListFormat::kNames:
+                {
+                    std::string out;
+                    out.reserve(matched.size() * 32);
                     for (const std::size_t index : matched)
                     {
-                        std::printf("%s\n",
-                                    catalog.Tests()[index].name.c_str());
+                        out.append(catalog.Tests()[index].name);
+                        out.push_back('\n');
+                    }
+                    if (!out.empty())
+                    {
+                        std::fwrite(out.data(), 1, out.size(), stdout);
                     }
                     break;
+                }
                 case Runner::ListFormat::kText:
                     for (const std::size_t index : matched)
                     {
@@ -21844,11 +23123,8 @@ namespace Progmasoft::Catch3
             {
                 record.failed += test.FailsRun() ? 1 : 0;
             }
-            auto committed = Runner::History::Commit(file,
-                                                     run,
-                                                     record,
-                                                     fingerprints,
-                                                     {});
+            auto committed
+                = Runner::History::Commit(file, run, record, fingerprints, {});
             if (!committed)
             {
                 std::fprintf(stderr,
@@ -21949,8 +23225,8 @@ namespace Progmasoft::Catch3
                 = HistoryFileOf(options, program, programName);
             Runner::History history;
             RunResult run;
-            run.binary = options.importName.empty() ? "imported"
-                                                    : options.importName;
+            run.binary
+                = options.importName.empty() ? "imported" : options.importName;
             if (options.historyEnabled)
             {
                 auto loaded = Runner::History::Load(historyFile);
@@ -22193,8 +23469,8 @@ namespace Progmasoft::Catch3
                         searchDir = first.parent_path();
                     }
                 }
-                auto read = Runner::ReadChanges(searchDir,
-                                                options.changesSince);
+                auto read
+                    = Runner::ReadChanges(searchDir, options.changesSince);
                 if (!read)
                 {
                     PrintError(read.GetError().Message());
@@ -22213,8 +23489,7 @@ namespace Progmasoft::Catch3
                 = std::filesystem::current_path(here);
             mutationOptions.buildCommand = options.mutateBuildCommand;
             mutationOptions.testBinary = program;
-            mutationOptions.coverageMap
-                = coverageMap ? &*coverageMap : nullptr;
+            mutationOptions.coverageMap = coverageMap ? &*coverageMap : nullptr;
             mutationOptions.changedLines
                 = changes ? &changes->lineChanges : nullptr;
             mutationOptions.limit = options.mutateLimit;
@@ -22262,8 +23537,9 @@ namespace Progmasoft::Catch3
                 rest.assign(arguments.begin() + 1, arguments.end());
             }
             std::error_code here;
-            auto parsed = Runner::ParseCommandLine(
-                rest, std::filesystem::current_path(here));
+            auto parsed
+                = Runner::ParseCommandLine(rest,
+                                           std::filesystem::current_path(here));
             if (!parsed)
             {
                 PrintError(parsed.GetError().Message());
@@ -22325,56 +23601,156 @@ namespace Progmasoft::Catch3
             {
                 ApplyBazel(options, notes);
             }
-            if (!options.seedGiven)
+            if (options.mode == Runner::Mode::kListTests
+                && options.listFormat == Runner::ListFormat::kNames
+                && options.testSpecs.empty()
+                && options.selection == Runner::Selection::kAll
+                && options.shard.count <= 1 && options.coverageMap.empty()
+                && !options.historyEnabled)
+            {
+                if (auto status = Runner::Catalog::ValidateRegistry(); !status)
+                {
+                    PrintError(status.GetError().Message());
+                    return Catch::UnspecifiedErrorExitCode;
+                }
+                const auto &handles = Catch::getRegistryHub()
+                                          .getTestCaseRegistry()
+                                          .getAllTests();
+                std::string out;
+                out.reserve(handles.size() * 32);
+                for (const auto &handle : handles)
+                {
+                    const auto &info = handle.getTestCaseInfo();
+                    if (info.isHidden() || (options.noThrow && info.throws()))
+                    {
+                        continue;
+                    }
+                    out.append(info.name);
+                    out.push_back('\n');
+                }
+                if (!out.empty())
+                {
+                    std::fwrite(out.data(), 1, out.size(), stdout);
+                }
+                return 0;
+            }
+            if (!options.seedGiven && options.mode != Runner::Mode::kListTests
+                && options.mode != Runner::Mode::kListTags)
             {
                 std::random_device device;
                 options.seed = device();
             }
 
-            auto catalog = Runner::Catalog::Load();
-            if (!catalog)
-            {
-                PrintError(catalog.GetError().Message());
-                return Catch::UnspecifiedErrorExitCode;
-            }
-            const Catch::Config config{ Runner::ToConfigData(options,
-                                                             programName) };
-            const auto &invalid = config.testSpec().getInvalidSpecs();
-            if (!invalid.empty())
-            {
-                for (const auto &spec : invalid)
+            const auto isPlainExactSpec = [](std::string_view spec) noexcept {
+                if (spec.empty() || spec.front() == ' ' || spec.front() == '\t'
+                    || spec.back() == ' ' || spec.back() == '\t')
                 {
-                    PrintError("invalid test spec: " + spec);
+                    return false;
                 }
-                return Catch::InvalidTestSpecExitCode;
-            }
+                return spec.find_first_of(R"(*,[]~\"#)")
+                       == std::string_view::npos;
+            };
+            std::optional<Runner::Catalog> loadedCatalog;
+            std::vector<std::size_t> matched;
+            std::vector<std::string> unmatched;
             std::optional<Canonique::Catch3::Runner::CoverageImpactMap>
                 coverageMap;
             if (!LoadCoverageMapIfRequested(options, coverageMap))
             {
                 return Catch::UnspecifiedErrorExitCode;
             }
-
-            std::vector<std::string> unmatched;
-            auto matched = catalog->Match(config, unmatched);
+            if (options.mode == Runner::Mode::kRun && options.inProcess
+                && options.testSpecs.size() == 1
+                && isPlainExactSpec(options.testSpecs.front())
+                && options.sections.empty() && options.paths.empty()
+                && !options.historyEnabled && !options.incremental
+                && options.selection == Runner::Selection::kAll
+                && options.shard.count <= 1 && options.coverageMap.empty()
+                && options.coverageDirectory.empty() && !options.replayFailures)
+            {
+                auto exact
+                    = Runner::Catalog::LoadExact(options.testSpecs.front(),
+                                                 !options.noThrow);
+                if (!exact)
+                {
+                    PrintError(exact.GetError().Message());
+                    return Catch::UnspecifiedErrorExitCode;
+                }
+                if (exact->has_value())
+                {
+                    loadedCatalog = std::move(**exact);
+                    matched.reserve(loadedCatalog->Tests().size());
+                    for (std::size_t i = 0; i < loadedCatalog->Tests().size();
+                         ++i)
+                    {
+                        matched.push_back(i);
+                    }
+                    if (matched.empty())
+                    {
+                        unmatched.push_back(options.testSpecs.front());
+                    }
+                }
+            }
+            if (!loadedCatalog)
+            {
+                auto fullCatalog = Runner::Catalog::Load();
+                if (!fullCatalog)
+                {
+                    PrintError(fullCatalog.GetError().Message());
+                    return Catch::UnspecifiedErrorExitCode;
+                }
+                loadedCatalog = std::move(*fullCatalog);
+                if (options.testSpecs.empty() && options.sections.empty()
+                    && options.paths.empty())
+                {
+                    matched.reserve(loadedCatalog->Tests().size());
+                    for (const auto &entry : loadedCatalog->Tests())
+                    {
+                        if (!entry.hidden
+                            && (!options.noThrow
+                                || !loadedCatalog->Handles()[entry.index]
+                                        .getTestCaseInfo()
+                                        .throws()))
+                        {
+                            matched.push_back(entry.index);
+                        }
+                    }
+                }
+                else
+                {
+                    const Catch::Config config{
+                        Runner::ToConfigData(options, programName)
+                    };
+                    const auto &invalid = config.testSpec().getInvalidSpecs();
+                    if (!invalid.empty())
+                    {
+                        for (const auto &spec : invalid)
+                        {
+                            PrintError("invalid test spec: " + spec);
+                        }
+                        return Catch::InvalidTestSpecExitCode;
+                    }
+                    matched = loadedCatalog->Match(config, unmatched);
+                }
+            }
+            const Runner::Catalog &catalog = *loadedCatalog;
             const std::filesystem::path historyFile
                 = HistoryFileOf(options, program, programName);
             std::optional<Runner::Changes> changes;
             if (options.mode == Runner::Mode::kListTests
                 || options.mode == Runner::Mode::kListTags)
             {
-                if (!ResolveListSelection(
-                        options,
-                        *catalog,
-                        historyFile,
-                        coverageMap ? &*coverageMap : nullptr,
-                        changes,
-                        matched,
-                        notes))
+                if (!ResolveListSelection(options,
+                                          catalog,
+                                          historyFile,
+                                          coverageMap ? &*coverageMap : nullptr,
+                                          changes,
+                                          matched,
+                                          notes))
                 {
                     return Catch::UnspecifiedErrorExitCode;
                 }
-                return List(options, *catalog, matched, programName);
+                return List(options, catalog, matched, programName);
             }
 
             Runner::History history;
@@ -22408,11 +23784,11 @@ namespace Progmasoft::Catch3
                 || options.selection == Runner::Selection::kSmart
                 || coverageMap.has_value())
             {
-                ReadChangesOnce(options, *catalog, changes, notes);
+                ReadChangesOnce(options, catalog, changes, notes);
             }
 
             Runner::PlanInputs inputs;
-            inputs.catalog = &*catalog;
+            inputs.catalog = &catalog;
             inputs.matched = matched;
             inputs.unmatchedSpecs = unmatched;
             inputs.history = options.historyEnabled ? &history : nullptr;
@@ -22423,13 +23799,14 @@ namespace Progmasoft::Catch3
             {
                 // The variables handed to the tests on purpose are inputs
                 // whether or not they were declared.
-                std::vector<std::string> variables =
-                    options.incrementalEnvironment;
+                std::vector<std::string> variables
+                    = options.incrementalEnvironment;
                 variables.insert(variables.end(),
                                  options.passedEnvironment.begin(),
                                  options.passedEnvironment.end());
-                inputs.inputsFingerprint = Runner::DeclaredInputsDigest(
-                    options.incrementalInputs, std::move(variables));
+                inputs.inputsFingerprint
+                    = Runner::DeclaredInputsDigest(options.incrementalInputs,
+                                                   std::move(variables));
             }
             auto plan = Runner::MakePlan(options, inputs);
             if (!plan)
@@ -22527,8 +23904,7 @@ namespace Progmasoft::Catch3
 
                 ScopedPropertyDatabase(const ScopedPropertyDatabase &) = delete;
                 ScopedPropertyDatabase &
-                operator=(const ScopedPropertyDatabase &)
-                    = delete;
+                operator=(const ScopedPropertyDatabase &) = delete;
 
                 ~ScopedPropertyDatabase()
                 {
@@ -22557,7 +23933,7 @@ namespace Progmasoft::Catch3
 
             auto outcome = Runner::RunPlan(options,
                                            *plan,
-                                           *catalog,
+                                           catalog,
                                            program.string(),
                                            programName,
                                            events);
@@ -22601,7 +23977,7 @@ namespace Progmasoft::Catch3
                               });
             if (anyFailure)
             {
-                ReadChangesOnce(options, *catalog, changes, notes);
+                ReadChangesOnce(options, catalog, changes, notes);
             }
             Runner::AnalysisInputs analysis;
             analysis.history = options.historyEnabled ? &history : nullptr;
@@ -22617,8 +23993,9 @@ namespace Progmasoft::Catch3
             // second time to the console.
             if (!plan->notes.empty())
             {
-                run.notes.insert(
-                    run.notes.begin(), plan->notes.begin(), plan->notes.end());
+                run.notes.insert(run.notes.begin(),
+                                 plan->notes.begin(),
+                                 plan->notes.end());
             }
 
             const bool reportMissing
@@ -22664,6 +24041,11 @@ namespace Progmasoft::Catch3
 // Copyright (c) 2026 Progmasoft.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #include <condition_variable>
+
+#if !defined(_WIN32)
+#    include <poll.h>
+#    include <unistd.h>
+#endif
 
 
 namespace Progmasoft::Catch3::Runner
@@ -22718,6 +24100,8 @@ namespace Progmasoft::Catch3::Runner
                     1,
                     std::min(maximumWorkers_, plan.tests.size()));
                 retryBudget_ = std::max<std::size_t>(5, plan.tests.size() / 10);
+                canForkWorkers_ = options.coverageDirectory.empty()
+                                  && IsSingleThreadedProcess();
                 states_.resize(plan.tests.size());
                 for (std::size_t position = 0; position < plan.tests.size();
                      ++position)
@@ -22777,6 +24161,7 @@ namespace Progmasoft::Catch3::Runner
                     RunInWorkers();
                 }
                 ScheduleOutcome outcome;
+                outcome.tests.reserve(states_.size());
                 for (auto &state : states_)
                 {
                     if (!state.finished)
@@ -23049,7 +24434,7 @@ namespace Progmasoft::Catch3::Runner
                                       worker.running->target,
                                       recordSections);
                 const std::size_t maxExtra = std::min<std::size_t>(
-                    31,
+                    63,
                     queue_.size() / (maximumWorkers_ * 2));
                 while (worker.pipeline.size() < maxExtra && !queue_.empty()
                        && CanPipeline(queue_.front()))
@@ -23411,17 +24796,100 @@ namespace Progmasoft::Catch3::Runner
 
             // Messages.
 
-            void
-            HandleLine(Worker &worker, const std::string &line)
+            static bool
+            ConsumeLiteral(std::string_view &input,
+                           std::string_view prefix) noexcept
             {
+                if (input.size() < prefix.size()
+                    || input.substr(0, prefix.size()) != prefix)
+                {
+                    return false;
+                }
+                input.remove_prefix(prefix.size());
+                return true;
+            }
+
+            template<typename Int>
+            static bool
+            ConsumeInt(std::string_view &input, Int &out) noexcept
+            {
+                const char *begin = input.data();
+                const char *end = begin + input.size();
+                const auto [ptr, ec] = std::from_chars(begin, end, out);
+                if (ec != std::errc{} || ptr == begin)
+                {
+                    return false;
+                }
+                input.remove_prefix(static_cast<std::size_t>(ptr - begin));
+                return true;
+            }
+
+            static bool
+            ParseFastPassedEnd(std::string_view line,
+                               std::size_t &passed,
+                               std::size_t &failed,
+                               std::int64_t &duration) noexcept
+            {
+                std::size_t index = 0;
+                std::size_t attempt = 0;
+                if (!ConsumeLiteral(line, R"({"t":"end","index":)")
+                    || !ConsumeInt(line, index)
+                    || !ConsumeLiteral(line, R"(,"attempt":)")
+                    || !ConsumeInt(line, attempt)
+                    || !ConsumeLiteral(line, R"(,"outcome":"passed","passed":)")
+                    || !ConsumeInt(line, passed)
+                    || !ConsumeLiteral(line, R"(,"failed":)")
+                    || !ConsumeInt(line, failed)
+                    || !ConsumeLiteral(line, R"(,"duration":)")
+                    || !ConsumeInt(line, duration) || line != "}")
+                {
+                    return false;
+                }
+                return true;
+            }
+
+            void
+            HandleLine(Worker &worker, std::string_view line)
+            {
+                std::size_t fastPassed = 0;
+                std::size_t fastFailed = 0;
+                std::int64_t fastDuration = 0;
+                if (ParseFastPassedEnd(line,
+                                       fastPassed,
+                                       fastFailed,
+                                       fastDuration))
+                {
+                    if (!worker.running || worker.timeoutProbed)
+                    {
+                        return;
+                    }
+                    Attempt &attempt = worker.running->attempt;
+                    attempt.outcome = worker.running->fatal ? Outcome::kCrashed
+                                                            : Outcome::kPassed;
+                    attempt.category = worker.running->fatal
+                                           ? FailureCategory::kCrash
+                                           : FailureCategory::kNone;
+                    attempt.assertionsPassed = fastPassed;
+                    attempt.assertionsFailed = fastFailed;
+                    attempt.durationMicroseconds = fastDuration;
+                    if (!worker.running->fatal)
+                    {
+                        StepEnded(worker);
+                    }
+                    return;
+                }
                 auto parsed = ParseJson(line);
                 if (!parsed)
                 {
                     // Not a message: something wrote to the protocol stream.
                     if (worker.running)
                     {
+                        std::string output;
+                        output.reserve(line.size() + 1);
+                        output.append(line);
+                        output.push_back('\n');
                         AppendBounded(worker.running->attempt.processOutput,
-                                      line + "\n");
+                                      output);
                     }
                     return;
                 }
@@ -23434,7 +24902,10 @@ namespace Progmasoft::Catch3::Runner
                 const std::string &kind = message["t"].AsString();
                 if (kind == "hello")
                 {
-                    if (message["identity"].AsString() != catalog_.Identity())
+                    const std::string &identity
+                        = message["identity"].AsString();
+                    if (!(worker.forked && identity == "forked")
+                        && identity != catalog_.Identity())
                     {
                         notes_.push_back(
                             "a worker saw different tests than the runner; "
@@ -23458,6 +24929,12 @@ namespace Progmasoft::Catch3::Runner
                 {
                     return;
                 }
+                if (worker.timeoutProbed && kind == "end")
+                {
+                    // Deadline already expired; keep the attempt timed out
+                    // while collecting any final diagnostics before SIGKILL.
+                    return;
+                }
                 if (ApplyRunningMessage(*worker.running, kind, message))
                 {
                     StepEnded(worker);
@@ -23470,6 +24947,8 @@ namespace Progmasoft::Catch3::Runner
             {
                 Running running = std::move(*worker.running);
                 worker.running.reset();
+                worker.timeoutProbed = false;
+                worker.killDeadline = Clock::time_point::max();
                 worker.history.push_back(running.catalogIndex);
                 if (!running.target)
                 {
@@ -23616,8 +25095,16 @@ namespace Progmasoft::Catch3::Runner
                 }
                 if (!keepWorkerTemp && !worker.tempDir.empty())
                 {
+#if !defined(_WIN32)
+                    if (::rmdir(worker.tempDir.c_str()) != 0)
+                    {
+                        std::error_code error;
+                        std::filesystem::remove_all(worker.tempDir, error);
+                    }
+#else
                     std::error_code error;
                     std::filesystem::remove_all(worker.tempDir, error);
+#endif
                 }
             }
 
@@ -23695,7 +25182,50 @@ namespace Progmasoft::Catch3::Runner
                                                    base + ".gcov");
                 }
                 child.keptEnvironment = options_.passedEnvironment;
-                auto process = ChildProcess::Start(child);
+                bool forked = false;
+                Expected<std::unique_ptr<ChildProcess>> process
+                    = Error{ "uninitialized" };
+#if !defined(_WIN32)
+                if (canForkWorkers_ && IsSingleThreadedProcess())
+                {
+                    std::vector<int> closeFds;
+                    closeFds.reserve(workers_.size() * 3);
+                    for (const auto &existing : workers_)
+                    {
+                        if (!existing->process)
+                        {
+                            continue;
+                        }
+                        if (existing->process->Input().IsOpen())
+                        {
+                            closeFds.push_back(static_cast<int>(
+                                existing->process->Input().NativeHandle()));
+                        }
+                        if (existing->process->Output().IsOpen())
+                        {
+                            closeFds.push_back(static_cast<int>(
+                                existing->process->Output().NativeHandle()));
+                        }
+                        if (existing->process->Errors().IsOpen())
+                        {
+                            closeFds.push_back(static_cast<int>(
+                                existing->process->Errors().NativeHandle()));
+                        }
+                    }
+                    process = ChildProcess::Fork(child, closeFds, [&] {
+                        return RunForkedWorker(workerOptions,
+                                               catalog_,
+                                               programName_);
+                    });
+                    forked = static_cast<bool>(process);
+                }
+                else
+                {
+                    process = ChildProcess::Start(child);
+                }
+#else
+                process = ChildProcess::Start(child);
+#endif
                 if (!process)
                 {
                     ++startupFailures_;
@@ -23708,6 +25238,7 @@ namespace Progmasoft::Catch3::Runner
                 }
                 auto worker = std::make_unique<Worker>();
                 worker->id = id;
+                worker->forked = forked;
                 worker->dedicated = dedicated;
                 worker->seed = seed;
                 worker->coverageProfile = std::move(coverageProfile);
@@ -23716,6 +25247,7 @@ namespace Progmasoft::Catch3::Runner
                 worker->started = Clock::now();
                 worker->process = std::move(*process);
                 Worker *raw = worker.get();
+#if defined(_WIN32)
                 worker->outputReader = std::thread([this, raw] {
                     LineReader reader{ raw->process->Output() };
                     while (auto line = reader.Next())
@@ -23742,10 +25274,12 @@ namespace Progmasoft::Catch3::Runner
                     }
                     Push({ raw->id, Event::Kind::kErrorsClosed, {} });
                 });
+#endif
                 workers_.push_back(std::move(worker));
                 return raw;
             }
 
+#if defined(_WIN32)
             void
             Push(Event event)
             {
@@ -23755,6 +25289,7 @@ namespace Progmasoft::Catch3::Runner
                 }
                 eventReady_.notify_one();
             }
+#endif
 
             Worker *
             FindWorker(std::size_t id)
@@ -23894,6 +25429,22 @@ namespace Progmasoft::Catch3::Runner
                     if (worker->running && !worker->killedForTimeout
                         && now >= worker->running->deadline)
                     {
+#if !defined(_WIN32)
+                        if (!worker->timeoutProbed)
+                        {
+                            worker->timeoutProbed = true;
+                            worker->killDeadline = now + milliseconds{ 50 };
+                            if (worker->process
+                                && worker->process->Signal(SIGUSR1))
+                            {
+                                continue;
+                            }
+                        }
+                        if (now < worker->killDeadline)
+                        {
+                            continue;
+                        }
+#endif
                         worker->killedForTimeout = true;
                         Attempt &attempt = worker->running->attempt;
                         attempt.durationMicroseconds
@@ -23920,6 +25471,10 @@ namespace Progmasoft::Catch3::Runner
                     {
                         deadline
                             = std::min(deadline, worker->running->deadline);
+                        if (worker->timeoutProbed)
+                        {
+                            deadline = std::min(deadline, worker->killDeadline);
+                        }
                     }
                 }
                 return deadline;
@@ -23978,6 +25533,7 @@ namespace Progmasoft::Catch3::Runner
                     {
                         break;
                     }
+#if defined(_WIN32)
                     std::deque<Event> events;
                     {
                         std::unique_lock lock{ eventMutex_ };
@@ -23990,6 +25546,9 @@ namespace Progmasoft::Catch3::Runner
                     {
                         Handle(event);
                     }
+#else
+                    PollWorkers();
+#endif
                     CheckDeadlines();
                     Reap();
                     if (queue_.empty() && workers_.empty())
@@ -24006,6 +25565,170 @@ namespace Progmasoft::Catch3::Runner
             }
 
             void
+            HandleErrors(Worker &worker, std::string_view text)
+            {
+                if (worker.running)
+                {
+                    AppendBounded(worker.running->attempt.processOutput, text);
+                }
+                else
+                {
+                    // Output of no test: listeners and global set-up of the
+                    // worker. It is passed on, not lost.
+                    AppendBounded(worker.startupOutput, text);
+                    std::fwrite(text.data(), 1, text.size(), stderr);
+                    std::fflush(stderr);
+                }
+            }
+
+#if !defined(_WIN32)
+            void
+            PollWorkers()
+            {
+                std::vector<struct pollfd> fds;
+                std::vector<std::pair<std::size_t, bool>> targets;
+                fds.reserve(workers_.size() * 2);
+                targets.reserve(workers_.size() * 2);
+                for (const auto &worker : workers_)
+                {
+                    if (!worker->process)
+                    {
+                        continue;
+                    }
+                    if (!worker->outputClosed
+                        && worker->process->Output().IsOpen())
+                    {
+                        fds.push_back(
+                            { static_cast<int>(
+                                  worker->process->Output().NativeHandle()),
+                              POLLIN,
+                              0 });
+                        targets.emplace_back(worker->id, true);
+                    }
+                    if (!worker->errorsClosed
+                        && worker->process->Errors().IsOpen())
+                    {
+                        fds.push_back(
+                            { static_cast<int>(
+                                  worker->process->Errors().NativeHandle()),
+                              POLLIN,
+                              0 });
+                        targets.emplace_back(worker->id, false);
+                    }
+                }
+                if (fds.empty())
+                {
+                    return;
+                }
+                const auto now = Clock::now();
+                const auto deadline = NextDeadline();
+                const int timeoutMs
+                    = deadline > now
+                          ? static_cast<int>(
+                                std::chrono::duration_cast<milliseconds>(
+                                    deadline - now)
+                                    .count())
+                          : 0;
+                const int ready = ::poll(fds.data(), fds.size(), timeoutMs);
+                if (ready <= 0)
+                {
+                    return;
+                }
+                char buffer[16384];
+                // Drain stderr before stdout so output written immediately
+                // before an `end` message stays attributed to that test.
+                for (const bool readOutput : { false, true })
+                {
+                    for (std::size_t i = 0; i < fds.size(); ++i)
+                    {
+                        const auto readyMask = static_cast<unsigned>(POLLIN)
+                                               | static_cast<unsigned>(POLLHUP)
+                                               | static_cast<unsigned>(POLLERR);
+                        if (targets[i].second != readOutput
+                            || (static_cast<unsigned>(fds[i].revents)
+                                & readyMask)
+                                   == 0U)
+                        {
+                            continue;
+                        }
+                        Worker *worker = FindWorker(targets[i].first);
+                        if (worker == nullptr || !worker->process)
+                        {
+                            continue;
+                        }
+                        if (readOutput)
+                        {
+                            const auto count = worker->process->Output().Read(
+                                buffer,
+                                sizeof(buffer));
+                            if (count <= 0)
+                            {
+                                if (!worker->outputBuffer.empty())
+                                {
+                                    if (worker->outputBuffer.back() == '\r')
+                                    {
+                                        worker->outputBuffer.pop_back();
+                                    }
+                                    std::string trailing
+                                        = std::move(worker->outputBuffer);
+                                    worker->outputBuffer.clear();
+                                    HandleLine(*worker, trailing);
+                                }
+                                worker->process->Output().Close();
+                                worker->outputClosed = true;
+                                continue;
+                            }
+                            worker->outputBuffer.append(
+                                buffer,
+                                static_cast<std::size_t>(count));
+                            std::size_t start = 0;
+                            while (true)
+                            {
+                                const auto nl
+                                    = worker->outputBuffer.find('\n', start);
+                                if (nl == std::string::npos)
+                                {
+                                    break;
+                                }
+                                std::size_t end = nl;
+                                if (end > start
+                                    && worker->outputBuffer[end - 1] == '\r')
+                                {
+                                    --end;
+                                }
+                                HandleLine(
+                                    *worker,
+                                    std::string_view{
+                                        worker->outputBuffer.data() + start,
+                                        end - start });
+                                start = nl + 1;
+                            }
+                            if (start > 0)
+                            {
+                                worker->outputBuffer.erase(0, start);
+                            }
+                        }
+                        else
+                        {
+                            const auto count = worker->process->Errors().Read(
+                                buffer,
+                                sizeof(buffer));
+                            if (count <= 0)
+                            {
+                                worker->process->Errors().Close();
+                                worker->errorsClosed = true;
+                                continue;
+                            }
+                            HandleErrors(*worker,
+                                         std::string_view(
+                                             buffer,
+                                             static_cast<std::size_t>(count)));
+                        }
+                    }
+                }
+            }
+#else
+            void
             Handle(Event &event)
             {
                 Worker *worker = FindWorker(event.worker);
@@ -24019,23 +25742,7 @@ namespace Progmasoft::Catch3::Runner
                         HandleLine(*worker, event.text);
                         break;
                     case Event::Kind::kErrors:
-                        if (worker->running)
-                        {
-                            AppendBounded(
-                                worker->running->attempt.processOutput,
-                                event.text);
-                        }
-                        else
-                        {
-                            // Output of no test: listeners and global set-up
-                            // of the worker. It is passed on, not lost.
-                            AppendBounded(worker->startupOutput, event.text);
-                            std::fwrite(event.text.data(),
-                                        1,
-                                        event.text.size(),
-                                        stderr);
-                            std::fflush(stderr);
-                        }
+                        HandleErrors(*worker, event.text);
                         break;
                     case Event::Kind::kOutputClosed:
                         worker->outputClosed = true;
@@ -24045,6 +25752,7 @@ namespace Progmasoft::Catch3::Runner
                         break;
                 }
             }
+#endif
 
             /// Collects workers whose streams have both closed.
             void
@@ -24057,8 +25765,10 @@ namespace Progmasoft::Catch3::Runner
                         ++worker;
                         continue;
                     }
+#if defined(_WIN32)
                     (*worker)->outputReader.join();
                     (*worker)->errorReader.join();
+#endif
                     WorkerEnded(**worker);
                     worker = workers_.erase(worker);
                 }
@@ -24073,12 +25783,44 @@ namespace Progmasoft::Catch3::Runner
                 local.tempDir = (temporaryRoot_ / "w0").string();
                 workersStarted_ = 1;
                 {
-                    TestExecutor executor{ options_,
-                                           catalog_,
-                                           programName_,
-                                           [&](const JsonValue &message) {
-                                               HandleMessage(local, message);
-                                           } };
+                    TestExecutor executor{
+                        options_,
+                        catalog_,
+                        programName_,
+                        [&](const JsonValue &message) {
+                            HandleMessage(local, message);
+                        },
+                        [&](TestEndEvent &&end) {
+                            if (!local.running)
+                            {
+                                return;
+                            }
+                            Attempt &attempt = local.running->attempt;
+                            attempt.outcome = local.running->fatal
+                                                  ? Outcome::kCrashed
+                                                  : end.outcome;
+                            attempt.category = local.running->fatal
+                                                   ? FailureCategory::kCrash
+                                                   : end.category;
+                            attempt.assertionsPassed = end.assertionsPassed;
+                            attempt.assertionsFailed = end.assertionsFailed;
+                            attempt.durationMicroseconds
+                                = end.durationMicroseconds;
+                            attempt.standardOutput
+                                = std::move(end.standardOutput);
+                            attempt.standardError
+                                = std::move(end.standardError);
+                            if (!end.keptTemp.empty())
+                            {
+                                attempt.temporaryDirectory
+                                    = std::move(end.keptTemp);
+                            }
+                            if (!local.running->fatal)
+                            {
+                                StepEnded(local);
+                            }
+                        }
+                    };
                     while (true)
                     {
                         SettleBlocked();
@@ -24122,8 +25864,16 @@ namespace Progmasoft::Catch3::Runner
                         }
                     }
                 }
+#if !defined(_WIN32)
+                if (::rmdir(local.tempDir.c_str()) != 0)
+                {
+                    std::error_code error;
+                    std::filesystem::remove_all(local.tempDir, error);
+                }
+#else
                 std::error_code error;
                 std::filesystem::remove_all(local.tempDir, error);
+#endif
                 for (const auto &job : queue_)
                 {
                     --states_[job.test].pendingJobs;
@@ -24143,6 +25893,7 @@ namespace Progmasoft::Catch3::Runner
             std::size_t retryBudget_ = 0;
             bool hasDependencies_ = false;
             bool dependencyStateChanged_ = false;
+            bool canForkWorkers_ = false;
             std::vector<TestState> states_;
             std::deque<Job> queue_;
             std::vector<std::unique_ptr<Worker>> workers_;
@@ -24156,9 +25907,11 @@ namespace Progmasoft::Catch3::Runner
             bool stopping_ = false;
             std::size_t failedTests_ = 0;
             std::vector<std::string> notes_;
+#if defined(_WIN32)
             std::mutex eventMutex_;
             std::condition_variable eventReady_;
             std::deque<Event> eventQueue_;
+#endif
         };
     } // namespace
 
@@ -24181,6 +25934,8 @@ namespace Progmasoft::Catch3::Runner
 
 #if !defined(_WIN32)
 #    include <dirent.h>
+#    include <fcntl.h>
+#    include <sys/stat.h>
 #endif
 
 namespace Progmasoft::Catch3::Runner
@@ -24230,12 +25985,37 @@ namespace Progmasoft::Catch3::Runner
         {
             return;
         }
+#if !defined(_WIN32)
+        bool created = (::mkdir(directory.c_str(), 0700) == 0);
+        if (!created && errno == ENOENT)
+        {
+            const auto slash = directory.rfind('/');
+            if (slash != std::string::npos && slash > 0)
+            {
+                const std::string parent = directory.substr(0, slash);
+                if (::mkdir(parent.c_str(), 0700) == 0 || errno == EEXIST)
+                {
+                    created = (::mkdir(directory.c_str(), 0700) == 0);
+                }
+            }
+        }
+        if (!created && errno != EEXIST)
+        {
+            std::error_code error;
+            std::filesystem::create_directories(directory, error);
+            if (error)
+            {
+                return;
+            }
+        }
+#else
         std::error_code error;
         std::filesystem::create_directories(directory, error);
         if (error)
         {
             return;
         }
+#endif
         active_ = true;
         for (std::size_t index = 0; index < kVariables.size(); ++index)
         {
@@ -24247,6 +26027,7 @@ namespace Progmasoft::Catch3::Runner
         }
         const std::scoped_lock lock{ CurrentMutex() };
         Current() = directory;
+        Restamp(directory);
     }
 
     TemporaryDirectoryScope::~TemporaryDirectoryScope()
@@ -24263,8 +26044,35 @@ namespace Progmasoft::Catch3::Runner
         Current().clear();
     }
 
+    void
+    TemporaryDirectoryScope::EnsureEnvironment(
+        const std::string &directory) const
+    {
+        if (!active_ || directory.empty())
+        {
+            return;
+        }
+        for (const char *name : kVariables)
+        {
+#if defined(_WIN32)
+            if (ReadEnvironment(name) != directory)
+            {
+                SetVariable(name, directory);
+            }
+#else
+            // NOLINTNEXTLINE(concurrency-mt-unsafe): worker test setup runs on
+            // the test thread
+            const char *current = std::getenv(name);
+            if (current == nullptr || directory != current)
+            {
+                SetVariable(name, directory);
+            }
+#endif
+        }
+    }
+
     bool
-    TemporaryDirectoryScope::EnsureActive(const std::string &directory) const
+    TemporaryDirectoryScope::EnsureActive(const std::string &directory)
     {
         if (!active_ || directory.empty())
         {
@@ -24278,22 +26086,91 @@ namespace Progmasoft::Catch3::Runner
             std::filesystem::create_directories(directory, error);
             if (error || !IsRealDirectory(directory))
             {
+                stamped_ = false;
                 return false;
             }
+            Restamp(directory);
         }
         else if (error || !std::filesystem::is_directory(status)
                  || std::filesystem::is_symlink(status))
         {
+            stamped_ = false;
             return false;
         }
-        for (const char *name : kVariables)
-        {
-            if (ReadEnvironment(name) != directory)
-            {
-                SetVariable(name, directory);
-            }
-        }
+        EnsureEnvironment(directory);
         return true;
+    }
+
+    bool
+    TemporaryDirectoryScope::IsUntouchedEmpty(
+        const std::string &directory) const
+    {
+#if !defined(_WIN32)
+        if (!active_ || !stamped_ || directory.empty())
+        {
+            return false;
+        }
+        struct stat st{};
+        if (lstat(directory.c_str(), &st) != 0 || !S_ISDIR(st.st_mode))
+        {
+            return false;
+        }
+        if (static_cast<std::uint64_t>(st.st_dev) != dev_
+            || static_cast<std::uint64_t>(st.st_ino) != ino_)
+        {
+            return false;
+        }
+#    if defined(__APPLE__)
+        return st.st_mtimespec.tv_sec == 1 && st.st_mtimespec.tv_nsec == 0;
+#    else
+        return st.st_mtim.tv_sec == 1 && st.st_mtim.tv_nsec == 0;
+#    endif
+#else
+        static_cast<void>(directory);
+        return false;
+#endif
+    }
+
+    void
+    TemporaryDirectoryScope::Restamp(const std::string &directory)
+    {
+        stamped_ = false;
+#if !defined(_WIN32)
+        if (!active_ || directory.empty() || !IsRealDirectory(directory)
+            || !IsDirectoryEmpty(directory))
+        {
+            return;
+        }
+        struct timespec times[2]{};
+        times[0].tv_sec = 1;
+        times[0].tv_nsec = 0;
+        times[1].tv_sec = 1;
+        times[1].tv_nsec = 0;
+        if (utimensat(AT_FDCWD, directory.c_str(), times, AT_SYMLINK_NOFOLLOW)
+            != 0)
+        {
+            return;
+        }
+        struct stat st{};
+        if (lstat(directory.c_str(), &st) != 0 || !S_ISDIR(st.st_mode))
+        {
+            return;
+        }
+#    if defined(__APPLE__)
+        const bool matched
+            = st.st_mtimespec.tv_sec == 1 && st.st_mtimespec.tv_nsec == 0;
+#    else
+        const bool matched = st.st_mtim.tv_sec == 1 && st.st_mtim.tv_nsec == 0;
+#    endif
+        if (matched)
+        {
+            dev_ = static_cast<std::uint64_t>(st.st_dev);
+            ino_ = static_cast<std::uint64_t>(st.st_ino);
+            stamped_ = true;
+        }
+#else
+        static_cast<void>(directory);
+#endif
     }
 
     bool

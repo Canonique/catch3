@@ -89,11 +89,15 @@ namespace Catch {
                       SourceLineInfo const& lineInfo,
                       StringRef classOrMethod,
                       NameAndTags const& nameAndTags ) noexcept {
-        registerTestOrRecord(
-            [testAsFunction] { return makeTestInvoker( testAsFunction ); },
-            lineInfo,
-            classOrMethod,
-            nameAndTags );
+        CATCH_TRY {
+            getMutableRegistryHub().registerFunctionTest(
+                testAsFunction,
+                lineInfo,
+                extractClassName( classOrMethod ),
+                nameAndTags );
+        } CATCH_CATCH_ALL {
+            Detail::registerStartupException();
+        }
     }
 
     AutoReg::AutoReg( std::unique_ptr<ITestInvoker> ( *makeInvoker )(),

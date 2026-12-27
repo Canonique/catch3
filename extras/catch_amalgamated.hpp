@@ -623,6 +623,8 @@ namespace Catch {
 
         //! Returns the serialized state
         std::string str() const;
+        //! Returns true when nothing has been written to the stream.
+        bool empty() const;
         //! Sets internal state to `str`
         void str(std::string const& str);
 
@@ -2142,6 +2144,8 @@ namespace Catch {
 
     class StartupExceptionRegistry;
     class EventListenerFactory;
+    struct NameAndTags;
+    class StringRef;
 
 
     class IRegistryHub {
@@ -2162,6 +2166,10 @@ namespace Catch {
         virtual ~IMutableRegistryHub(); // = default
         virtual void registerListener( std::unique_ptr<EventListenerFactory> factory ) = 0;
         virtual void registerTest(std::unique_ptr<TestCaseInfo>&& testInfo, std::unique_ptr<ITestInvoker>&& invoker) = 0;
+        virtual void registerFunctionTest( void ( *testAsFunction )(),
+                                           SourceLineInfo const& lineInfo,
+                                           StringRef className,
+                                           NameAndTags const& nameAndTags ) = 0;
         virtual void registerTranslator( std::unique_ptr<IExceptionTranslator>&& translator ) = 0;
         virtual void registerTagAlias( std::string const& alias, std::string const& tag, SourceLineInfo const& lineInfo ) = 0;
         virtual void registerStartupException() noexcept = 0;
@@ -5824,6 +5832,10 @@ namespace Catch {
         constexpr auto makeUnaryExpr() const -> UnaryExpr<LhsT> {
             return UnaryExpr<LhsT>{ m_lhs };
         }
+
+        constexpr bool getFastResult() const {
+            return static_cast<bool>( m_lhs );
+        }
     };
 
 /*
@@ -6030,9 +6042,106 @@ namespace Catch {
 
 
 
+#if defined( __GNUC__ ) || defined( __clang__ )
+#    define CATCH_INTERNAL_LIKELY( expr ) __builtin_expect( !!( expr ), 1 )
+#    define CATCH_INTERNAL_UNLIKELY( expr ) __builtin_expect( !!( expr ), 0 )
+#    define CATCH_INTERNAL_COLD __attribute__( ( cold ) )
+#else
+#    define CATCH_INTERNAL_LIKELY( expr ) ( expr )
+#    define CATCH_INTERNAL_UNLIKELY( expr ) ( expr )
+#    define CATCH_INTERNAL_COLD
+#endif
+
 namespace Catch {
 
     class RunContext;
+
+    namespace Detail {
+        struct FastAssertionState {
+            bool enabled = false;
+            bool lastPassed = false;
+            bool clearMessageScopes = false;
+            std::uint64_t passedCount = 0;
+            SourceLineInfo lastKnownLineInfo{ "DummyLocation",
+                                              static_cast<std::size_t>( -1 ) };
+        };
+
+#if !defined( CATCH_CONFIG_THREAD_SAFE_ASSERTIONS )
+        extern FastAssertionState g_fastAssertionState;
+
+        CATCH_INTERNAL_COLD void notifySlowAssertionStart(
+            AssertionInfo const& info );
+
+        CATCH_INTERNAL_COLD std::uint8_t finishSlowAssertion(
+            AssertionInfo const& info,
+            ITransientExpression const& expr );
+
+        template <typename T>
+        CATCH_INTERNAL_COLD std::uint8_t finishSlowAssertion(
+            AssertionInfo const& info,
+            ExprLhs<T> const& expr ) {
+            return finishSlowAssertion( info, expr.makeUnaryExpr() );
+        }
+
+        CATCH_INTERNAL_COLD std::uint8_t finishSlowAssertionException(
+            AssertionInfo const& info ) noexcept;
+
+        CATCH_INTERNAL_COLD void applySlowReaction( std::uint8_t reaction );
+
+        inline bool enterFastAssertion( AssertionInfo const& info ) {
+            if ( CATCH_INTERNAL_LIKELY( g_fastAssertionState.enabled ) ) {
+                g_fastAssertionState.lastKnownLineInfo = info.lineInfo;
+                return true;
+            }
+            notifySlowAssertionStart( info );
+            return false;
+        }
+
+        inline bool fastExprPassed(
+            ITransientExpression const& expr,
+            ResultDisposition::Flags resultDisposition ) noexcept {
+            return expr.getResult() != isFalseTest( resultDisposition );
+        }
+
+        template <typename T>
+        constexpr bool fastExprPassed(
+            ExprLhs<T> const& expr,
+            ResultDisposition::Flags resultDisposition ) {
+            return expr.getFastResult() != isFalseTest( resultDisposition );
+        }
+
+        inline void recordFastAssertionPass() noexcept {
+            g_fastAssertionState.lastPassed = true;
+            g_fastAssertionState.clearMessageScopes = true;
+            ++g_fastAssertionState.passedCount;
+        }
+
+        inline std::uint8_t handleFastOrSlowExpr(
+            bool fast,
+            AssertionInfo const& info,
+            ITransientExpression const& expr ) {
+            if ( CATCH_INTERNAL_LIKELY(
+                     fast && fastExprPassed( expr, info.resultDisposition ) ) ) {
+                recordFastAssertionPass();
+                return 0;
+            }
+            return finishSlowAssertion( info, expr );
+        }
+
+        template <typename T>
+        inline std::uint8_t handleFastOrSlowExpr(
+            bool fast,
+            AssertionInfo const& info,
+            ExprLhs<T> const& expr ) {
+            if ( CATCH_INTERNAL_LIKELY(
+                     fast && fastExprPassed( expr, info.resultDisposition ) ) ) {
+                recordFastAssertionPass();
+                return 0;
+            }
+            return finishSlowAssertion( info, expr );
+        }
+#endif
+    } // namespace Detail
 
     struct AssertionReaction {
         bool shouldDebugBreak = false;
@@ -6454,7 +6563,7 @@ namespace Catch {
      * is caught, the binary will end up terminating. Thus, there
      */
     class FatalConditionHandler {
-        bool m_started = false;
+        unsigned m_depth = 0;
 
         // Install/disengage implementation for specific platform.
         // Should be if-defed to work on current platform, can assume
@@ -6467,15 +6576,16 @@ namespace Catch {
         ~FatalConditionHandler();
 
         void engage() {
-            assert(!m_started && "Handler cannot be installed twice.");
-            m_started = true;
-            engage_platform();
+            if ( m_depth++ == 0 ) {
+                engage_platform();
+            }
         }
 
         void disengage() noexcept {
-            assert(m_started && "Handler cannot be uninstalled without being installed first");
-            m_started = false;
-            disengage_platform();
+            assert( m_depth > 0 && "Handler cannot be uninstalled without being installed first" );
+            if ( --m_depth == 0 ) {
+                disengage_platform();
+            }
         }
     };
 
@@ -7852,6 +7962,40 @@ namespace TestCaseTracking {
             m_newStyleFilters = newStyleFilters;
         }
 
+        void resetForReuse( NameAndLocationRef const& nameAndLoc ) {
+            m_nameAndLocation.name.assign( nameAndLoc.name.data(), nameAndLoc.name.size() );
+            m_nameAndLocation.location = nameAndLoc.location;
+            m_children.clear();
+            m_runState = NotStarted;
+        }
+
+        void resetRootForReuse() {
+            m_runState = NotStarted;
+            if ( m_children.size() > 1 ) {
+                m_children.clear();
+            } else if ( m_children.size() == 1 ) {
+                if ( !m_children.front()->isSectionTracker() ) {
+                    m_children.clear();
+                } else {
+                    m_children.front()->m_children.clear();
+                    m_children.front()->m_runState = NotStarted;
+                }
+            }
+        }
+
+        std::vector<PathFilter> const* getFilters() const noexcept {
+            return m_filterRef;
+        }
+        bool usesNewStyleFilters() const noexcept {
+            return m_newStyleFilters;
+        }
+
+        ITracker* reusableSingleChild() {
+            return ( m_children.size() == 1 && m_children.front()->m_runState == NotStarted )
+                       ? m_children.front().get()
+                       : nullptr;
+        }
+
         // actions
         virtual void close() = 0; // Successfully complete
         virtual void fail() = 0;
@@ -7969,6 +8113,10 @@ namespace TestCaseTracking {
         static SectionTracker& acquire( TrackerContext& ctx, NameAndLocationRef const& nameAndLocation );
 
         void tryOpen();
+
+        void resetTestCase( NameAndLocationRef const& nameAndLoc,
+                            std::vector<PathFilter> const* filters,
+                            bool newStyleFilters );
 
         //! Returns whitespace-trimmed name of the tracked section
         StringRef trimmedName() const;
@@ -8115,6 +8263,10 @@ namespace Catch {
         //! which may be gone by then.
         std::string endCapture();
 
+        void engageFatalConditionHandler() { m_fatalConditionhandler.engage(); }
+        void disengageFatalConditionHandler() noexcept { m_fatalConditionhandler.disengage(); }
+        void setSkipRootSectionEvents( bool skip ) noexcept { m_skipRootSectionEvents = skip; }
+
     private:
         void assertionPassedFastPath( SourceLineInfo lineInfo );
         // Update the non-thread-safe m_totals from the atomic assertion counts.
@@ -8167,6 +8319,10 @@ namespace Catch {
         bool m_includeSuccessfulResults;
         // Caches m_config->shouldDebugBreak() to avoid vptr calls/allow inlining
         bool m_shouldDebugBreak;
+        bool m_skipRootSectionEvents = false;
+#if !defined( CATCH_CONFIG_THREAD_SAFE_ASSERTIONS )
+        bool m_prevFastAssertionEnabled = false;
+#endif
     };
 
     void seedRng(IConfig const& config);
@@ -8806,6 +8962,7 @@ namespace Catch {
 
 
 
+#include <deque>
 
 
 namespace Catch {
@@ -8814,6 +8971,7 @@ namespace Catch {
     class ITestInvoker;
     class TestCaseHandle;
     class TestSpec;
+    struct NameAndTags;
 
     std::vector<TestCaseHandle> sortTests( IConfig const& config, std::vector<TestCaseHandle> const& unsortedTestCases );
 
@@ -8825,6 +8983,10 @@ namespace Catch {
     class TestRegistry final : public ITestCaseRegistry {
     public:
         void registerTest( std::unique_ptr<TestCaseInfo> testInfo, std::unique_ptr<ITestInvoker> testInvoker );
+        void registerFunctionTest( void ( *testAsFunction )(),
+                                   SourceLineInfo const& lineInfo,
+                                   StringRef className,
+                                   NameAndTags const& nameAndTags );
         void enableFilenameTags() override;
 
         std::vector<TestCaseHandle> const& getAllTests() const override;
@@ -8834,6 +8996,15 @@ namespace Catch {
         ~TestRegistry() override; // = default
 
     private:
+        class FunctionInvoker final : public ITestInvoker {
+            void ( *m_fn )();
+
+        public:
+            explicit constexpr FunctionInvoker( void ( *fn )() ) noexcept:
+                m_fn( fn ) {}
+            void invoke() const override;
+        };
+
         // Owns the test infos for handles
         // Used in the .cpp file; Cppcheck reading this header alone cannot see it.
         // cppcheck-suppress [unusedStructMember, unmatchedSuppression]
@@ -8841,6 +9012,11 @@ namespace Catch {
         // Owns the test invokers for handles
         // cppcheck-suppress [unusedStructMember, unmatchedSuppression]
         std::vector<std::unique_ptr<ITestInvoker>> m_invokers;
+        // Contiguous slab storage for function-pointer TEST_CASE registrations.
+        // cppcheck-suppress [unusedStructMember, unmatchedSuppression]
+        std::deque<TestCaseInfo> m_owned_infos;
+        // cppcheck-suppress [unusedStructMember, unmatchedSuppression]
+        std::deque<FunctionInvoker> m_owned_fn_invokers;
 
         std::vector<TestCaseHandle> m_handles;
         mutable TestRunOrder m_currentSortOrder = TestRunOrder::Declared;
@@ -8901,6 +9077,27 @@ namespace Catch {
 #endif
 
 ///////////////////////////////////////////////////////////////////////////////
+#if !defined(CATCH_CONFIG_THREAD_SAFE_ASSERTIONS) && !defined(CATCH_CONFIG_FAST_COMPILE) && !defined(CATCH_CONFIG_DISABLE_EXCEPTIONS)
+#define INTERNAL_CATCH_TEST( macroName, resultDisposition, ... ) \
+    do { /* NOLINT(bugprone-infinite-loop) */ \
+        /* The expression should not be evaluated, but warnings should hopefully be checked */ \
+        CATCH_INTERNAL_IGNORE_BUT_WARN(__VA_ARGS__); \
+        static constexpr Catch::AssertionInfo catchAssertionInfo{ macroName##_catch_sr, CATCH_INTERNAL_LINEINFO, CATCH_INTERNAL_STRINGIFY(__VA_ARGS__), resultDisposition }; \
+        const bool catchAssertionFast = Catch::Detail::enterFastAssertion( catchAssertionInfo ); \
+        std::uint8_t catchAssertionReaction = 0; \
+        try { \
+            CATCH_INTERNAL_START_WARNINGS_SUPPRESSION \
+            CATCH_INTERNAL_SUPPRESS_PARENTHESES_WARNINGS \
+            catchAssertionReaction = Catch::Detail::handleFastOrSlowExpr( catchAssertionFast, catchAssertionInfo, Catch::Decomposer() <= __VA_ARGS__ ); /* NOLINT(bugprone-chained-comparison) */ \
+            CATCH_INTERNAL_STOP_WARNINGS_SUPPRESSION \
+        } catch( ... ) { \
+            catchAssertionReaction = Catch::Detail::finishSlowAssertionException( catchAssertionInfo ); \
+        } \
+        if ( CATCH_INTERNAL_UNLIKELY( catchAssertionReaction != 0 ) ) { \
+            Catch::Detail::applySlowReaction( catchAssertionReaction ); \
+        } \
+    } while( INTERNAL_CATCH_TEST_LOOP_CONDITION( __VA_ARGS__ ) ) // the expression here is never evaluated at runtime, but is shown to some compilers
+#else
 #define INTERNAL_CATCH_TEST( macroName, resultDisposition, ... ) \
     do { /* NOLINT(bugprone-infinite-loop) */ \
         /* The expression should not be evaluated, but warnings should hopefully be checked */ \
@@ -8914,6 +9111,7 @@ namespace Catch {
         } INTERNAL_CATCH_CATCH( catchAssertionHandler ) \
         catchAssertionHandler.complete(); \
     } while( INTERNAL_CATCH_TEST_LOOP_CONDITION( __VA_ARGS__ ) ) // the expression here is never evaluated at runtime, but is shown to some compilers
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 #define INTERNAL_CATCH_IF( macroName, resultDisposition, ... ) \
@@ -9513,20 +9711,48 @@ namespace Catch::Matchers
 // clang-format off
 #if !defined(CATCH_CONFIG_DISABLE)
 
-#    define INTERNAL_CATCH_THAT(macroName, disposition, value, matcher)                           \
-        do                                                                                        \
-        {                                                                                         \
-            Catch::AssertionHandler catchAssertionHandler(                                        \
-                macroName##_catch_sr, CATCH_INTERNAL_LINEINFO,                                    \
-                CATCH_INTERNAL_STRINGIFY(value) ", " CATCH_INTERNAL_STRINGIFY(matcher),           \
-                disposition);                                                                     \
-            INTERNAL_CATCH_TRY                                                                    \
-            {                                                                                     \
-                catchAssertionHandler.handleExpr(Catch::Matchers::Detail::Judge(value, matcher)); \
-            }                                                                                     \
-            INTERNAL_CATCH_CATCH(catchAssertionHandler)                                           \
-            catchAssertionHandler.complete();                                                     \
-        } while (false)
+#    if !defined(CATCH_CONFIG_THREAD_SAFE_ASSERTIONS) && !defined(CATCH_CONFIG_FAST_COMPILE) && !defined(CATCH_CONFIG_DISABLE_EXCEPTIONS)
+#        define INTERNAL_CATCH_THAT(macroName, disposition, value, matcher)                                     \
+            do                                                                                                  \
+            {                                                                                                   \
+                static constexpr Catch::AssertionInfo catchAssertionInfo{                                       \
+                    macroName##_catch_sr, CATCH_INTERNAL_LINEINFO,                                              \
+                    CATCH_INTERNAL_STRINGIFY(value) ", " CATCH_INTERNAL_STRINGIFY(matcher),                     \
+                    disposition                                                                                 \
+                };                                                                                              \
+                const bool catchAssertionFast = Catch::Detail::enterFastAssertion(catchAssertionInfo);          \
+                std::uint8_t catchAssertionReaction = 0;                                                        \
+                try                                                                                             \
+                {                                                                                               \
+                    catchAssertionReaction = Catch::Detail::handleFastOrSlowExpr(                               \
+                        catchAssertionFast, catchAssertionInfo,                                                 \
+                        Catch::Matchers::Detail::Judge(value, matcher));                                        \
+                }                                                                                               \
+                catch (...)                                                                                     \
+                {                                                                                               \
+                    catchAssertionReaction = Catch::Detail::finishSlowAssertionException(catchAssertionInfo);   \
+                }                                                                                               \
+                if (CATCH_INTERNAL_UNLIKELY(catchAssertionReaction != 0))                                       \
+                {                                                                                               \
+                    Catch::Detail::applySlowReaction(catchAssertionReaction);                                   \
+                }                                                                                               \
+            } while (false)
+#    else
+#        define INTERNAL_CATCH_THAT(macroName, disposition, value, matcher)                           \
+            do                                                                                        \
+            {                                                                                         \
+                Catch::AssertionHandler catchAssertionHandler(                                        \
+                    macroName##_catch_sr, CATCH_INTERNAL_LINEINFO,                                    \
+                    CATCH_INTERNAL_STRINGIFY(value) ", " CATCH_INTERNAL_STRINGIFY(matcher),           \
+                    disposition);                                                                     \
+                INTERNAL_CATCH_TRY                                                                    \
+                {                                                                                     \
+                    catchAssertionHandler.handleExpr(Catch::Matchers::Detail::Judge(value, matcher)); \
+                }                                                                                     \
+                INTERNAL_CATCH_CATCH(catchAssertionHandler)                                           \
+                catchAssertionHandler.complete();                                                     \
+            } while (false)
+#    endif
 
 #    define INTERNAL_CATCH_THROWS_MATCHES(macroName, disposition, expression, type, matcher)           \
         do                                                                                             \

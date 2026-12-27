@@ -18,9 +18,67 @@
 
 namespace Catch {
 
-    void AssertionHandler::finishIncomplete() {
-        m_resultCapture.handleIncomplete( m_assertionInfo );
-    }
+    namespace {
+        std::uint8_t encodeReaction( AssertionReaction const& reaction ) noexcept {
+            std::uint8_t bits = 0;
+            if ( reaction.shouldDebugBreak ) { bits |= 1U; }
+            if ( reaction.shouldThrow ) { bits |= 2U; }
+            if ( reaction.shouldSkip ) { bits |= 4U; }
+            return bits;
+        }
+
+        void applyEncodedReaction( std::uint8_t bits ) {
+            if ( ( bits & 1U ) != 0U ) {
+                // If you find your debugger stopping you here then go one level
+                // up on the call-stack for the code that caused it (typically a
+                // failed assertion).
+                // (To go back to the test and change execution, jump over the
+                // throw, next.)
+                CATCH_BREAK_INTO_DEBUGGER();
+            }
+            if ( ( bits & 2U ) != 0U ) {
+                throw_test_failure_exception();
+            }
+            if ( ( bits & 4U ) != 0U ) {
+                throw_test_skip_exception();
+            }
+        }
+
+        void finishReaction( AssertionReaction const& reaction ) {
+            applyEncodedReaction( encodeReaction( reaction ) );
+        }
+    } // namespace
+
+#if !defined( CATCH_CONFIG_THREAD_SAFE_ASSERTIONS )
+    namespace Detail {
+        void notifySlowAssertionStart( AssertionInfo const& info ) {
+            static_cast<RunContext&>( getResultCapture() )
+                .notifyAssertionStarted( info );
+        }
+
+        std::uint8_t finishSlowAssertion(
+            AssertionInfo const& info,
+            ITransientExpression const& expr ) {
+            AssertionReaction reaction;
+            static_cast<RunContext&>( getResultCapture() )
+                .handleExpr( info, expr, reaction );
+            return encodeReaction( reaction );
+        }
+
+        std::uint8_t finishSlowAssertionException(
+            AssertionInfo const& info ) noexcept {
+            AssertionReaction reaction;
+            static_cast<RunContext&>( getResultCapture() )
+                .handleUnexpectedInflightException(
+                    info, Catch::translateActiveException(), reaction );
+            return encodeReaction( reaction );
+        }
+
+        void applySlowReaction( std::uint8_t reaction ) {
+            applyEncodedReaction( reaction );
+        }
+    } // namespace Detail
+#endif
 
     AssertionHandler::AssertionHandler
         (   StringRef macroName,
@@ -28,9 +86,13 @@ namespace Catch {
             StringRef capturedExpression,
             ResultDisposition::Flags resultDisposition )
     :   m_assertionInfo{ macroName, lineInfo, capturedExpression, resultDisposition },
-        m_resultCapture( static_cast<RunContext&>(getResultCapture()) )
+        m_resultCapture( static_cast<RunContext&>( getResultCapture() ) )
     {
         m_resultCapture.notifyAssertionStarted( m_assertionInfo );
+    }
+
+    void AssertionHandler::finishIncomplete() {
+        m_resultCapture.handleIncomplete( m_assertionInfo );
     }
 
     void AssertionHandler::handleExpr( ITransientExpression const& expr ) {
@@ -46,20 +108,7 @@ namespace Catch {
 
     void AssertionHandler::complete() {
         m_completed = true;
-        if( m_reaction.shouldDebugBreak ) {
-
-            // If you find your debugger stopping you here then go one level up on the
-            // call-stack for the code that caused it (typically a failed assertion)
-
-            // (To go back to the test and change execution, jump over the throw, next)
-            CATCH_BREAK_INTO_DEBUGGER();
-        }
-        if (m_reaction.shouldThrow) {
-            throw_test_failure_exception();
-        }
-        if ( m_reaction.shouldSkip ) {
-            throw_test_skip_exception();
-        }
+        finishReaction( m_reaction );
     }
 
     void AssertionHandler::handleUnexpectedInflightException() noexcept {

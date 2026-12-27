@@ -106,11 +106,15 @@ namespace Progmasoft::Catch3::Runner::Scheduling
         std::thread outputReader;
         std::thread errorReader;
         bool ready = false;
+        bool forked = false;
         bool dedicated = false;
         bool quitting = false;
         bool outputClosed = false;
         bool errorsClosed = false;
+        bool timeoutProbed = false;
         bool killedForTimeout = false;
+        Clock::time_point killDeadline = Clock::time_point::max();
+        std::string outputBuffer;
         std::optional<std::uint32_t> seed;
         Clock::time_point started;
         std::optional<Job> job;
@@ -173,6 +177,53 @@ namespace Progmasoft::Catch3::Runner::Scheduling
         Bisection bisection;
     };
 
+    inline void
+    AppendJsonEscaped(std::string &target, std::string_view text)
+    {
+        for (const char ch : text)
+        {
+            const auto byte = static_cast<unsigned char>(ch);
+            switch (ch)
+            {
+                case '"':
+                    target += R"(\")";
+                    break;
+                case '\\':
+                    target += R"(\\)";
+                    break;
+                case '\b':
+                    target += R"(\b)";
+                    break;
+                case '\f':
+                    target += R"(\f)";
+                    break;
+                case '\n':
+                    target += R"(\n)";
+                    break;
+                case '\r':
+                    target += R"(\r)";
+                    break;
+                case '\t':
+                    target += R"(\t)";
+                    break;
+                default:
+                    if (byte < 0x20U)
+                    {
+                        static constexpr char kHex[] = "0123456789abcdef";
+                        const auto code = static_cast<unsigned>(byte);
+                        target += R"(\u00)";
+                        target.push_back(kHex[(code >> 4U) & 0x0FU]);
+                        target.push_back(kHex[code & 0x0FU]);
+                    }
+                    else
+                    {
+                        target.push_back(ch);
+                    }
+                    break;
+            }
+        }
+    }
+
     inline std::string
     BuildRunCommand(std::size_t catalogIndex,
                     std::size_t attemptNumber,
@@ -180,19 +231,25 @@ namespace Progmasoft::Catch3::Runner::Scheduling
                     bool keepTemp,
                     bool recordSections)
     {
-        JsonValue command = Message("run");
-        command.Set("index", catalogIndex);
-        command.Set("attempt", attemptNumber);
-        command.Set("temp", tempDir);
+        std::string line;
+        line.reserve(96 + tempDir.size());
+        line += R"({"t":"run","index":)";
+        line += std::to_string(catalogIndex);
+        line += R"(,"attempt":)";
+        line += std::to_string(attemptNumber);
+        line += R"(,"temp":")";
+        AppendJsonEscaped(line, tempDir);
+        line.push_back('"');
         if (!keepTemp)
         {
-            command.Set("keepTemp", false);
+            line += R"(,"keepTemp":false)";
         }
         if (recordSections)
         {
-            command.Set("sections", true);
+            line += R"(,"sections":true)";
         }
-        return command.ToString() + "\n";
+        line += "}\n";
+        return line;
     }
 
     /// Applies one protocol message for the active `running` step. Returns

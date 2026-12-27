@@ -22,7 +22,7 @@ namespace Catch {
      * is caught, the binary will end up terminating. Thus, there
      */
     class FatalConditionHandler {
-        bool m_started = false;
+        unsigned m_depth = 0;
 
         // Install/disengage implementation for specific platform.
         // Should be if-defed to work on current platform, can assume
@@ -35,15 +35,16 @@ namespace Catch {
         ~FatalConditionHandler();
 
         void engage() {
-            assert(!m_started && "Handler cannot be installed twice.");
-            m_started = true;
-            engage_platform();
+            if ( m_depth++ == 0 ) {
+                engage_platform();
+            }
         }
 
         void disengage() noexcept {
-            assert(m_started && "Handler cannot be uninstalled without being installed first");
-            m_started = false;
-            disengage_platform();
+            assert( m_depth > 0 && "Handler cannot be uninstalled without being installed first" );
+            if ( --m_depth == 0 ) {
+                disengage_platform();
+            }
         }
     };
 

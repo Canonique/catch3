@@ -1,15 +1,15 @@
 // Copyright (c) 2026 Progmasoft.
 // SPDX-License-Identifier: LGPL-3.0-or-later
-#include <algorithm>
-#include <Progmasoft/Catch3/TestCaseInfo.hpp>
-#include <Progmasoft/Catch3/TestSpec.hpp>
 #include <Progmasoft/Catch3/Interfaces/IConfig.hpp>
 #include <Progmasoft/Catch3/Interfaces/IRegistryHub.hpp>
 #include <Progmasoft/Catch3/Interfaces/ITestCaseRegistry.hpp>
 #include <Progmasoft/Catch3/Internal/TestCaseRegistryImpl.hpp>
+#include <Progmasoft/Catch3/TestCaseInfo.hpp>
+#include <Progmasoft/Catch3/TestSpec.hpp>
+#include <algorithm>
 #include <cmath>
 #include <iterator>
-#include <map>
+#include <unordered_map>
 
 #include "Catalog.hpp"
 #include "Hash.hpp"
@@ -93,9 +93,8 @@ namespace Progmasoft::Catch3::Runner
                                   + " needs a number of seconds, such as "
                                     "[!timeout:30]" };
                 }
-                entry.timeout = std::chrono::milliseconds{
-                    std::llround(*seconds * 1000.0)
-                };
+                entry.timeout = std::chrono::milliseconds{ std::llround(
+                    *seconds * 1000.0) };
             }
             else if (HasPrefix(tag, "!retries:"))
             {
@@ -110,7 +109,214 @@ namespace Progmasoft::Catch3::Runner
             }
             return Status::Ok();
         }
+        bool
+        EqualsIgnoreCase(std::string_view lhs, std::string_view rhs) noexcept
+        {
+            if (lhs.size() != rhs.size())
+            {
+                return false;
+            }
+            for (std::size_t i = 0; i < lhs.size(); ++i)
+            {
+                unsigned char a = static_cast<unsigned char>(lhs[i]);
+                unsigned char b = static_cast<unsigned char>(rhs[i]);
+                if (a >= 'A' && a <= 'Z')
+                {
+                    a = static_cast<unsigned char>(a - 'A' + 'a');
+                }
+                if (b >= 'A' && b <= 'Z')
+                {
+                    b = static_cast<unsigned char>(b - 'A' + 'a');
+                }
+                if (a != b)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        Status
+        ValidateRunnerTags(const Catch::TestCaseInfo &info)
+        {
+            for (const auto &tag : info.tags)
+            {
+                if (!tag.original.empty() && tag.original[0] == '!')
+                {
+                    const std::string tagStr{ tag.original.data(),
+                                              tag.original.size() };
+                    if (tagStr == "!benchmark")
+                    {
+                        continue;
+                    }
+                    TestEntry dummy;
+                    dummy.name = info.name;
+                    dummy.file.assign(info.lineInfo.file);
+                    dummy.line = info.lineInfo.line;
+                    if (auto status = ApplyRunnerTag(dummy, tagStr); !status)
+                    {
+                        return status;
+                    }
+                }
+            }
+            return Status::Ok();
+        }
+
+        Status
+        CheckDuplicateTestCases(
+            const std::vector<Catch::TestCaseHandle> &handles,
+            std::unordered_map<std::string_view, std::size_t> &plainNameCounts,
+            std::unordered_map<std::string, std::size_t> &classNameCounts)
+        {
+            plainNameCounts.reserve(handles.size());
+            bool anyDuplicateName = false;
+            for (const auto &handle : handles)
+            {
+                const auto &info = handle.getTestCaseInfo();
+                if (auto status = ValidateRunnerTags(info); !status)
+                {
+                    return status;
+                }
+                if (info.className.empty())
+                {
+                    if (++plainNameCounts[info.name] > 1)
+                    {
+                        anyDuplicateName = true;
+                    }
+                }
+                else
+                {
+                    std::string combined;
+                    combined.reserve(info.className.size() + 2
+                                     + info.name.size());
+                    combined.append(info.className.data(),
+                                    info.className.size());
+                    combined.append("::");
+                    combined.append(info.name);
+                    if (++classNameCounts[std::move(combined)] > 1)
+                    {
+                        anyDuplicateName = true;
+                    }
+                }
+            }
+            if (!anyDuplicateName)
+            {
+                return Status::Ok();
+            }
+            // Two tests with the same class, name and tags cannot be told apart
+            // by any filter, history record or report, so they are refused.
+            std::vector<const Catch::TestCaseInfo *> sorted;
+            sorted.reserve(handles.size());
+            for (const auto &handle : handles)
+            {
+                sorted.push_back(&handle.getTestCaseInfo());
+            }
+            std::stable_sort(sorted.begin(),
+                             sorted.end(),
+                             [](const auto *lhs, const auto *rhs) {
+                                 return *lhs < *rhs;
+                             });
+            const auto duplicate
+                = std::adjacent_find(sorted.begin(),
+                                     sorted.end(),
+                                     [](const auto *lhs, const auto *rhs) {
+                                         return *lhs == *rhs;
+                                     });
+            if (duplicate != sorted.end())
+            {
+                const auto *first = *duplicate;
+                const auto *again = *std::next(duplicate);
+                return Error{ "test case \"" + again->name + "\", with tags \""
+                              + again->tagsAsString() + "\" already defined.\n"
+                              + "\tFirst seen at "
+                              + std::string{ first->lineInfo.file } + ":"
+                              + std::to_string(first->lineInfo.line) + "\n"
+                              + "\tRedefined at "
+                              + std::string{ again->lineInfo.file } + ":"
+                              + std::to_string(again->lineInfo.line) };
+            }
+            return Status::Ok();
+        }
+
+        Expected<TestEntry>
+        BuildTestEntry(
+            std::size_t index,
+            const Catch::TestCaseInfo &info,
+            const std::unordered_map<std::string_view, std::size_t>
+                &plainNameCounts,
+            const std::unordered_map<std::string, std::size_t> &classNameCounts)
+        {
+            TestEntry entry;
+            entry.index = index;
+            entry.name = info.name;
+            if (!info.className.empty())
+            {
+                entry.className.assign(info.className.data(),
+                                       info.className.size());
+            }
+            entry.file.assign(info.lineInfo.file);
+            entry.line = info.lineInfo.line;
+            entry.hidden = info.isHidden();
+            entry.mayFail = info.okToFail() && !info.expectedToFail();
+            entry.shouldFail = info.expectedToFail();
+            entry.tags.reserve(info.tags.size());
+            for (const auto &tag : info.tags)
+            {
+                entry.tags.emplace_back(tag.original.data(),
+                                        tag.original.size());
+                const std::string &added = entry.tags.back();
+                if (!added.empty() && added.front() == '!')
+                {
+                    if (added == "!benchmark")
+                    {
+                        entry.benchmark = true;
+                    }
+                    else if (auto status = ApplyRunnerTag(entry, added);
+                             !status)
+                    {
+                        return status.GetError();
+                    }
+                }
+            }
+            bool duplicateName = false;
+            if (entry.className.empty())
+            {
+                entry.key = entry.name;
+                const auto found = plainNameCounts.find(info.name);
+                duplicateName
+                    = found != plainNameCounts.end() && found->second > 1;
+            }
+            else
+            {
+                entry.key.reserve(entry.className.size() + 2
+                                  + entry.name.size());
+                entry.key.append(entry.className);
+                entry.key.append("::");
+                entry.key.append(entry.name);
+                const auto found = classNameCounts.find(entry.key);
+                duplicateName
+                    = found != classNameCounts.end() && found->second > 1;
+            }
+            if (duplicateName)
+            {
+                entry.key.push_back(' ');
+                entry.key.append(info.tagsAsString());
+            }
+            return entry;
+        }
     } // namespace
+
+    Status
+    Catalog::ValidateRegistry()
+    {
+        const auto &handles
+            = Catch::getRegistryHub().getTestCaseRegistry().getAllTests();
+        std::unordered_map<std::string_view, std::size_t> plainNameCounts;
+        std::unordered_map<std::string, std::size_t> classNameCounts;
+        return CheckDuplicateTestCases(handles,
+                                       plainNameCounts,
+                                       classNameCounts);
+    }
 
     Expected<Catalog>
     Catalog::Load()
@@ -118,102 +324,81 @@ namespace Progmasoft::Catch3::Runner
         Catalog catalog;
         const auto &handles
             = Catch::getRegistryHub().getTestCaseRegistry().getAllTests();
+        std::unordered_map<std::string_view, std::size_t> plainNameCounts;
+        std::unordered_map<std::string, std::size_t> classNameCounts;
+        if (auto status = CheckDuplicateTestCases(handles,
+                                                  plainNameCounts,
+                                                  classNameCounts);
+            !status)
+        {
+            return status.GetError();
+        }
         catalog.handles_ = handles;
-        // Two tests with the same class, name and tags cannot be told apart
-        // by any filter, history record or report, so they are refused.
-        std::vector<const Catch::TestCaseInfo *> sorted;
-        sorted.reserve(handles.size());
-        for (const auto &handle : handles)
-        {
-            sorted.push_back(&handle.getTestCaseInfo());
-        }
-        std::stable_sort(sorted.begin(),
-                         sorted.end(),
-                         [](const auto *lhs, const auto *rhs) {
-                             return *lhs < *rhs;
-                         });
-        const auto duplicate
-            = std::adjacent_find(sorted.begin(),
-                                 sorted.end(),
-                                 [](const auto *lhs, const auto *rhs) {
-                                     return *lhs == *rhs;
-                                 });
-        if (duplicate != sorted.end())
-        {
-            const auto *first = *duplicate;
-            const auto *again = *std::next(duplicate);
-            return Error{ "test case \"" + again->name + "\", with tags \""
-                          + again->tagsAsString() + "\" already defined.\n"
-                          + "\tFirst seen at "
-                          + std::string{ first->lineInfo.file } + ":"
-                          + std::to_string(first->lineInfo.line) + "\n"
-                          + "\tRedefined at "
-                          + std::string{ again->lineInfo.file } + ":"
-                          + std::to_string(again->lineInfo.line) };
-        }
-        std::map<std::string, std::size_t> nameCounts;
-        for (const auto &handle : handles)
-        {
-            const auto &info = handle.getTestCaseInfo();
-            const std::string className{ info.className.data(),
-                                         info.className.size() };
-            ++nameCounts[className.empty() ? info.name
-                                           : className + "::" + info.name];
-        }
-        Sha256 identity;
         catalog.tests_.reserve(handles.size());
         for (std::size_t index = 0; index < handles.size(); ++index)
         {
-            const auto &info = handles[index].getTestCaseInfo();
-            TestEntry entry;
-            entry.index = index;
-            entry.name = info.name;
-            entry.className
-                = std::string{ info.className.data(), info.className.size() };
-            entry.file = std::string{ info.lineInfo.file };
-            entry.line = info.lineInfo.line;
-            entry.hidden = info.isHidden();
-            entry.mayFail = info.okToFail() && !info.expectedToFail();
-            entry.shouldFail = info.expectedToFail();
-            for (const auto &tag : info.tags)
+            auto entry = BuildTestEntry(index,
+                                        handles[index].getTestCaseInfo(),
+                                        plainNameCounts,
+                                        classNameCounts);
+            if (!entry)
             {
-                entry.tags.emplace_back(tag.original.data(),
-                                        tag.original.size());
+                return entry.GetError();
             }
-            entry.benchmark
-                = std::find(entry.tags.begin(), entry.tags.end(), "!benchmark")
-                  != entry.tags.end();
-            for (const auto &tag : entry.tags)
-            {
-                if (!tag.empty() && tag.front() == '!')
-                {
-                    if (auto status = ApplyRunnerTag(entry, tag); !status)
-                    {
-                        return status.GetError();
-                    }
-                }
-            }
-            const std::string base = entry.className.empty()
-                                         ? entry.name
-                                         : entry.className + "::" + entry.name;
-            entry.key = base;
-            if (nameCounts[base] > 1)
-            {
-                entry.key += " " + info.tagsAsString();
-            }
-            identity.Update(entry.key);
-            identity.Update("\n");
-            catalog.tests_.push_back(std::move(entry));
+            catalog.tests_.push_back(std::move(*entry));
         }
-        catalog.identity_ = identity.HexDigest();
         return catalog;
+    }
+
+    Expected<std::optional<Catalog>>
+    Catalog::LoadExact(std::string_view exactName, bool allowThrows)
+    {
+        const auto &handles
+            = Catch::getRegistryHub().getTestCaseRegistry().getAllTests();
+        std::unordered_map<std::string_view, std::size_t> plainNameCounts;
+        std::unordered_map<std::string, std::size_t> classNameCounts;
+        if (auto status = CheckDuplicateTestCases(handles,
+                                                  plainNameCounts,
+                                                  classNameCounts);
+            !status)
+        {
+            return status.GetError();
+        }
+        Catalog catalog;
+        for (const auto &handle : handles)
+        {
+            const auto &info = handle.getTestCaseInfo();
+            if (!EqualsIgnoreCase(info.name, exactName))
+            {
+                continue;
+            }
+            if (info.throws() && !allowThrows)
+            {
+                continue;
+            }
+            auto entry = BuildTestEntry(catalog.handles_.size(),
+                                        info,
+                                        plainNameCounts,
+                                        classNameCounts);
+            if (!entry)
+            {
+                return entry.GetError();
+            }
+            if (!entry->dependsOn.empty())
+            {
+                // Dependencies need the full catalog to resolve targets.
+                return std::optional<Catalog>{ std::nullopt };
+            }
+            catalog.handles_.push_back(handle);
+            catalog.tests_.push_back(std::move(*entry));
+        }
+        return std::optional<Catalog>{ std::move(catalog) };
     }
 
     Catalog
     Catalog::FromEntries(std::vector<TestEntry> entries)
     {
         Catalog catalog;
-        Sha256 identity;
         for (std::size_t index = 0; index < entries.size(); ++index)
         {
             TestEntry &entry = entries[index];
@@ -222,12 +407,25 @@ namespace Progmasoft::Catch3::Runner
             {
                 entry.key = entry.name;
             }
-            identity.Update(entry.key);
-            identity.Update("\n");
         }
         catalog.tests_ = std::move(entries);
-        catalog.identity_ = identity.HexDigest();
         return catalog;
+    }
+
+    const std::string &
+    Catalog::Identity() const
+    {
+        if (identity_.empty())
+        {
+            Sha256 identity;
+            for (const auto &entry : tests_)
+            {
+                identity.Update(entry.key);
+                identity.Update("\n");
+            }
+            identity_ = identity.HexDigest();
+        }
+        return identity_;
     }
 
     const TestEntry *

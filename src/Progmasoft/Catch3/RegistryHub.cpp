@@ -55,6 +55,13 @@ namespace Catch {
             void registerTest( std::unique_ptr<TestCaseInfo>&& testInfo, std::unique_ptr<ITestInvoker>&& invoker ) override {
                 m_testCaseRegistry.registerTest( std::move( testInfo ), std::move( invoker ) );
             }
+            void registerFunctionTest( void ( *testAsFunction )(),
+                                       SourceLineInfo const& lineInfo,
+                                       StringRef className,
+                                       NameAndTags const& nameAndTags ) override {
+                m_testCaseRegistry.registerFunctionTest(
+                    testAsFunction, lineInfo, className, nameAndTags );
+            }
             void registerTranslator( std::unique_ptr<IExceptionTranslator>&& translator ) override {
                 m_exceptionTranslatorRegistry.registerTranslator( std::move( translator ) );
             }

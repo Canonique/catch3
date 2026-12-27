@@ -113,13 +113,6 @@ namespace Catch {
 
             return filename.substr(nameStart, lastDot - nameStart);
         }
-
-        // Returns the upper bound on size of extra tags ([#file]+[.])
-        constexpr size_t sizeOfExtraTags(StringRef filepath) {
-            // [.] is 3, [#] is another 3
-            const size_t extras = 3 + 3;
-            return extractFilenamePart(filepath).size() + extras;
-        }
     } // end unnamed namespace
 
     bool operator<(  Tag const& lhs, Tag const& rhs ) {
@@ -146,21 +139,17 @@ namespace Catch {
         lineInfo( _lineInfo )
     {
         StringRef originalTags = _nameAndTags.tags;
-        // We need to reserve enough space to store all of the tags
-        // (including optional hidden tag and filename tag)
-        auto requiredSize = originalTags.size() + sizeOfExtraTags(_lineInfo.file);
-        backingTags.reserve(requiredSize);
-
-        // Since there is usually only small number of tags on a test case,
-        // the geometric growth on vector does not get time to properly
-        // amortize the reallocations. But we can save a lot of time by
-        // pre-allocating space for all tags.
+        // Reserve only for the declared tags; addFilenameTag() grows and
+        // rebases StringRefs on demand when --filenames-as-tags is used.
         if ( !originalTags.empty() ) {
-            size_t tagCount = 1; // 1 for filename tag
+            backingTags.reserve( originalTags.size() );
+            size_t tagCount = 0;
             for (char originalTag : originalTags) {
                 if ( originalTag == '[' ) { ++tagCount; }
             }
-            tags.reserve( tagCount );
+            if ( tagCount > 0 ) {
+                tags.reserve( tagCount );
+            }
         }
 
         // We cannot copy the tags directly, as we need to normalize
@@ -274,6 +263,20 @@ namespace Catch {
     }
 
     void TestCaseInfo::internalAppendTag(StringRef tagStr) {
+        const size_t needed = backingTags.size() + tagStr.size() + 2;
+        if ( needed > backingTags.capacity() ) {
+            std::vector<size_t> offsets;
+            offsets.reserve( tags.size() );
+            const char* oldBase = backingTags.data();
+            for ( auto const& tag : tags ) {
+                offsets.push_back( static_cast<size_t>( tag.original.data() - oldBase ) );
+            }
+            backingTags.reserve( needed );
+            const char* newBase = backingTags.data();
+            for ( size_t i = 0; i < tags.size(); ++i ) {
+                tags[i].original = StringRef( newBase + offsets[i], tags[i].original.size() );
+            }
+        }
         backingTags += '[';
         const auto backingStart = backingTags.size();
         backingTags += tagStr;

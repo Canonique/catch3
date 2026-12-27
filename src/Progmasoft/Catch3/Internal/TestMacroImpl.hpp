@@ -57,6 +57,27 @@ namespace Catch {
 #endif
 
 ///////////////////////////////////////////////////////////////////////////////
+#if !defined(CATCH_CONFIG_THREAD_SAFE_ASSERTIONS) && !defined(CATCH_CONFIG_FAST_COMPILE) && !defined(CATCH_CONFIG_DISABLE_EXCEPTIONS)
+#define INTERNAL_CATCH_TEST( macroName, resultDisposition, ... ) \
+    do { /* NOLINT(bugprone-infinite-loop) */ \
+        /* The expression should not be evaluated, but warnings should hopefully be checked */ \
+        CATCH_INTERNAL_IGNORE_BUT_WARN(__VA_ARGS__); \
+        static constexpr Catch::AssertionInfo catchAssertionInfo{ macroName##_catch_sr, CATCH_INTERNAL_LINEINFO, CATCH_INTERNAL_STRINGIFY(__VA_ARGS__), resultDisposition }; \
+        const bool catchAssertionFast = Catch::Detail::enterFastAssertion( catchAssertionInfo ); \
+        std::uint8_t catchAssertionReaction = 0; \
+        try { \
+            CATCH_INTERNAL_START_WARNINGS_SUPPRESSION \
+            CATCH_INTERNAL_SUPPRESS_PARENTHESES_WARNINGS \
+            catchAssertionReaction = Catch::Detail::handleFastOrSlowExpr( catchAssertionFast, catchAssertionInfo, Catch::Decomposer() <= __VA_ARGS__ ); /* NOLINT(bugprone-chained-comparison) */ \
+            CATCH_INTERNAL_STOP_WARNINGS_SUPPRESSION \
+        } catch( ... ) { \
+            catchAssertionReaction = Catch::Detail::finishSlowAssertionException( catchAssertionInfo ); \
+        } \
+        if ( CATCH_INTERNAL_UNLIKELY( catchAssertionReaction != 0 ) ) { \
+            Catch::Detail::applySlowReaction( catchAssertionReaction ); \
+        } \
+    } while( INTERNAL_CATCH_TEST_LOOP_CONDITION( __VA_ARGS__ ) ) // the expression here is never evaluated at runtime, but is shown to some compilers
+#else
 #define INTERNAL_CATCH_TEST( macroName, resultDisposition, ... ) \
     do { /* NOLINT(bugprone-infinite-loop) */ \
         /* The expression should not be evaluated, but warnings should hopefully be checked */ \
@@ -70,6 +91,7 @@ namespace Catch {
         } INTERNAL_CATCH_CATCH( catchAssertionHandler ) \
         catchAssertionHandler.complete(); \
     } while( INTERNAL_CATCH_TEST_LOOP_CONDITION( __VA_ARGS__ ) ) // the expression here is never evaluated at runtime, but is shown to some compilers
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 #define INTERNAL_CATCH_IF( macroName, resultDisposition, ... ) \

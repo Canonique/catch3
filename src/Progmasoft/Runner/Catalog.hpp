@@ -64,6 +64,20 @@ namespace Progmasoft::Catch3::Runner
         [[nodiscard]] static Expected<Catalog>
         Load();
 
+        /// Validates that no two registered tests share the same class, name,
+        /// and tag set.
+        [[nodiscard]] static Status
+        ValidateRegistry();
+
+        /// Fast path for a single plain exact test-name filter in
+        /// `--in-process` mode: validates registry uniqueness and builds
+        /// entries only for the matching test(s). Returns `std::nullopt` inside
+        /// the `Expected` when a full catalog load is required (for example,
+        /// when a match declares
+        /// `[!depends:...]`).
+        [[nodiscard]] static Expected<std::optional<Catalog>>
+        LoadExact(std::string_view exactName, bool allowThrows);
+
         /// A catalog of the given tests, without a registry behind it: the
         /// tests cannot run, but they can be planned. Each entry's index
         /// becomes its position, and an empty key becomes its name.
@@ -89,10 +103,7 @@ namespace Progmasoft::Catch3::Runner
         /// A digest of every key in order. A worker reports it, so the runner
         /// knows the worker sees the same tests.
         [[nodiscard]] const std::string &
-        Identity() const noexcept
-        {
-            return identity_;
-        }
+        Identity() const;
 
         /// The tests the specs of `config` select, in registration order, as
         /// Catch2 selects them: hidden tests only when a spec names them.
@@ -104,6 +115,6 @@ namespace Progmasoft::Catch3::Runner
     private:
         std::vector<TestEntry> tests_;
         std::vector<Catch::TestCaseHandle> handles_;
-        std::string identity_;
+        mutable std::string identity_;
     };
 } // namespace Progmasoft::Catch3::Runner

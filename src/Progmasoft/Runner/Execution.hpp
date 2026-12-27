@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #pragma once
 
+#include <Progmasoft/Catch3/Results.hpp>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
@@ -26,6 +28,24 @@ namespace Progmasoft::Catch3::Runner
     /// messages a worker sends; see `Protocol.hpp`.
     using EventSink = std::function<void(const JsonValue &)>;
 
+    /// Direct typed completion payload used in `--in-process` mode to avoid
+    /// per-test JSON object construction and key lookups.
+    struct TestEndEvent final
+    {
+        std::size_t index = 0;
+        std::size_t attempt = 0;
+        Outcome outcome = Outcome::kPassed;
+        FailureCategory category = FailureCategory::kNone;
+        std::size_t assertionsPassed = 0;
+        std::size_t assertionsFailed = 0;
+        std::int64_t durationMicroseconds = 0;
+        std::string standardOutput;
+        std::string standardError;
+        std::string keptTemp;
+    };
+
+    using TestEndSink = std::function<void(TestEndEvent &&)>;
+
     /// Runs tests of this binary in this process with Catch2's engine: the
     /// sections, generators, assertions and listeners are Catch2's.
     ///
@@ -38,7 +58,8 @@ namespace Progmasoft::Catch3::Runner
         TestExecutor(const Options &options,
                      const Catalog &catalog,
                      const std::string &programName,
-                     EventSink sink);
+                     EventSink sink,
+                     TestEndSink endSink = {});
         TestExecutor(const TestExecutor &) = delete;
         TestExecutor &
         operator=(const TestExecutor &) = delete;
@@ -69,4 +90,11 @@ namespace Progmasoft::Catch3::Runner
     /// Serves a runner over the standard streams until it says to stop.
     [[nodiscard]] int
     RunWorker(const Options &options, const std::string &programName);
+
+    /// Serves a runner inside a forked worker process using the already-loaded
+    /// `catalog` from the coordinator without reloading or hashing it.
+    [[nodiscard]] int
+    RunForkedWorker(const Options &options,
+                    const Catalog &catalog,
+                    const std::string &programName);
 } // namespace Progmasoft::Catch3::Runner
