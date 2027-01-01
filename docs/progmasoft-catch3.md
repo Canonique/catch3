@@ -430,8 +430,8 @@ gives the same flags with the include and library directories:
 c++ -std=c++17 tests.cpp $(pkg-config --cflags --libs catch3-with-main)
 ```
 
-The pkg-config modules are `catch3` and `catch3-with-main`. CMake, Meson,
-Xmake and the deprecated Premake build make the files under the same names.
+The pkg-config modules are `catch3` and `catch3-with-main`. CMake, Meson
+and the deprecated Xmake and Premake builds make the files under the same names.
 
 The Bazel module is `canonique_catch3`, for Bazel 8 and later. Up to 0.8.2 its
 name was `progmasoft_catch3`:
@@ -461,10 +461,11 @@ archive_override(
 In this repository the Bazel target is `//:catch3`; its tests are
 `//tests/Progmasoft:property_tests`, and `tests/Progmasoft/BazelModule` is a
 module that depends on Catch3 as a user's does. Bazel is the primary
-build path; CMake, Meson and Xmake are also maintained as alternate ways to
-build the same engine and property tests. Their root files are
-`CMakeLists.txt`, `meson.build` and `xmake.lua`. `premake5.lua` remains but is
-deprecated: it is not tested, and APIs added from now on are not added to it.
+build path; CMake and Meson are also maintained as alternate ways to build the
+same engine and property tests. Their root files are `CMakeLists.txt` and
+`meson.build`. `xmake.lua` and `premake5.lua` remain until Catch3 1.0.0 but are
+deprecated: they are not tested, and APIs added from now on are not added to
+them.
 Xmake and Premake materialize the default generated configuration header,
 `Progmasoft/Catch3/UserConfig.hpp`, from the checked-in template. Meson 1.1.0 or newer is required for the Clang-CL
 C++17 test target.
@@ -488,25 +489,22 @@ cmake -S . -B build/cmake -DCATCH3_DEVELOPMENT_BUILD=ON -DCATCH3_BUILD_TESTING=O
 cmake --build build/cmake --target ProgmasoftSelfTest
 ctest --test-dir build/cmake -R Progmasoft --output-on-failure
 
-# Xmake
-xmake build ProgmasoftPropertyTests
-xmake run ProgmasoftPropertyTests
-
 # Meson (Windows PowerShell; requires the Visual C++ SDK/CRT)
 $env:CC = 'clang-cl'; $env:CXX = 'clang-cl'
 meson setup build/meson --vsenv -Dtests=true -Dinstall=false
 meson compile -C build/meson
 meson test -C build/meson --print-errorlogs
 
-# Premake, deprecated: not tested, and without the APIs added from now on
+# Xmake and Premake, deprecated: not tested, and without new APIs
+xmake build ProgmasoftPropertyTests
 premake5 vs2022
 ```
 
 Premake generates projects rather than compiling directly; build the generated
 solution with the corresponding host toolchain. On macOS, use
-`premake5 gmake`, then build the generated makefiles with `make`. The Premake
-build is deprecated: it is not tested, it warns when it runs, and APIs added
-from now on are not added to it. Meson users on
+`premake5 gmake`, then build the generated makefiles with `make`. The Xmake
+and Premake builds are deprecated: they are not tested, APIs added from now on
+are not added to them, and they go away with Catch3 1.0.0. Meson users on
 macOS can select Apple Clang with `CC=clang CXX=clang++` before configuration.
 
 ## Compatibility and licensing boundary

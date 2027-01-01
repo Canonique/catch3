@@ -29,6 +29,12 @@ based on Catch2 3.16.1; Catch2's own history is in
   name in `bazel_dep` and in the labels: `@canonique_catch3//:catch3` and
   `@canonique_catch3//:catch3_main`. The targets are the same.
 
+### Deprecated
+
+* The Xmake build. CI does not test it any more, APIs added from now on are not
+  added to it, and Catch3 1.0.0 comes without it. The Premake build, deprecated
+  since 0.5.0, goes away with it. Use Bazel, CMake or Meson.
+
 ### Features
 
 * Micro-benchmarks can run in several processes (`--bench-processes=N`),

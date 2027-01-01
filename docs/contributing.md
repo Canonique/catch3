@@ -46,9 +46,9 @@ cmake --build build
 ctest --test-dir build -j
 ```
 
-Meson and Xmake builds exist as well and are checked in CI. The Premake build is
-deprecated: it is not tested, and new APIs are not added to it, so a change does
-not need to touch `premake5.lua`.
+A Meson build exists as well and is checked in CI. The Xmake and Premake builds
+are deprecated: they are not tested, and new APIs are not added to them, so a
+change does not need to touch `xmake.lua` or `premake5.lua`.
 
 Before you push, run the repository checks:
 

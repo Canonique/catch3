@@ -2,9 +2,9 @@
 -- SPDX-License-Identifier: LGPL-3.0-or-later
 
 -- Deprecated: this Premake build is no longer tested, and APIs added to Catch3 from now on are not added to it.
--- Use Bazel, CMake, Meson or Xmake.
+-- It goes away with Catch3 1.0.0. Use Bazel, CMake or Meson.
 premake.warn("The Premake build of Catch3 is deprecated: it is not tested, and new APIs are not added to it. " ..
-    "Use Bazel, CMake, Meson or Xmake.")
+    "It goes away with Catch3 1.0.0. Use Bazel, CMake or Meson.")
 
 local repository_root = path.getabsolute(".")
 local generated_include = path.join(repository_root, "build", "premake", "generated")
