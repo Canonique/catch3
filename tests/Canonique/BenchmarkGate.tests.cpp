@@ -158,6 +158,14 @@ namespace
         REQUIRE_FALSE(options);
         return options.GetError().Message();
     }
+
+    /// Skips the test when the build has no fixture program. It has to come
+    /// first: a CHECK cannot hold a skip.
+    void
+    RequireFixture()
+    {
+        static_cast<void>(FixtureClient::Fixture());
+    }
 } // namespace
 
 TEST_CASE("--bench-processes and --bench-baseline are typed and checked",
@@ -224,6 +232,7 @@ TEST_CASE("catch3.json says how many processes, and gives way",
 TEST_CASE("A run as fast as its baseline passes the gate",
           "[canonique][benchmark][gate]")
 {
+    RequireFixture();
     const Scratch scratch;
     const auto saved
         = Run(scratch, { "--bench-baseline=save:main", "[gatefixture]" });
@@ -257,6 +266,7 @@ TEST_CASE("A run as fast as its baseline passes the gate",
 TEST_CASE("A slower benchmark fails the run, and the reports say why",
           "[canonique][benchmark][gate]")
 {
+    RequireFixture();
     const Scratch scratch;
     CHECK(ExitCode(
               Run(scratch, { "--bench-baseline=save:main", "[gatefixture]" }))
@@ -306,6 +316,7 @@ TEST_CASE("A slower benchmark fails the run, and the reports say why",
 TEST_CASE("Every format shows a regression and the run fails",
           "[canonique][benchmark][gate]")
 {
+    RequireFixture();
     const Scratch scratch;
     CHECK(ExitCode(
               Run(scratch, { "--bench-baseline=save:main", "[gatefixture]" }))
@@ -336,6 +347,7 @@ TEST_CASE("Every format shows a regression and the run fails",
 TEST_CASE("A report of an earlier run is a baseline too",
           "[canonique][benchmark][gate]")
 {
+    RequireFixture();
     const Scratch scratch;
     const auto report
         = Document(scratch, { "--bench-format=json", "[gatefixture]" });
@@ -357,6 +369,7 @@ TEST_CASE("A report of an earlier run is a baseline too",
 TEST_CASE("Benchmarks on one side alone are named and do not fail",
           "[canonique][benchmark][gate]")
 {
+    RequireFixture();
     const Scratch scratch;
     CHECK(ExitCode(Run(scratch,
                        { "--bench-baseline=save:two", "[gatefixture]" },
@@ -383,6 +396,7 @@ TEST_CASE("Benchmarks on one side alone are named and do not fail",
 TEST_CASE("A slower benchmark in quarantine fails no run",
           "[canonique][benchmark][gate]")
 {
+    RequireFixture();
     const Scratch scratch;
     CHECK(
         ExitCode(Run(
@@ -420,6 +434,7 @@ TEST_CASE("A slower benchmark in quarantine fails no run",
 TEST_CASE("A baseline that cannot be used stops the run before it starts",
           "[canonique][benchmark][gate]")
 {
+    RequireFixture();
     const Scratch scratch;
     const auto missing
         = Run(scratch, { "--bench-baseline=compare:nothing", "[gatefixture]" });
@@ -447,6 +462,7 @@ TEST_CASE("A baseline that cannot be used stops the run before it starts",
 TEST_CASE("A baseline that cannot be written fails the run",
           "[canonique][benchmark][gate]")
 {
+    RequireFixture();
     const Scratch scratch;
     // A file where the directory of the history would be.
     Write(History(scratch), "in the way");
@@ -459,6 +475,7 @@ TEST_CASE("A baseline that cannot be written fails the run",
 
 TEST_CASE("A shard saves no baseline", "[canonique][benchmark][gate]")
 {
+    RequireFixture();
     const Scratch scratch;
     // Of two shards of one test, the first runs it.
     const auto run
@@ -472,6 +489,7 @@ TEST_CASE("A shard saves no baseline", "[canonique][benchmark][gate]")
 TEST_CASE("A baseline is saved only from a run with results that passed",
           "[canonique][benchmark][gate]")
 {
+    RequireFixture();
     const Scratch scratch;
     const auto none
         = Run(scratch, { "--bench-baseline=save:none", "fixture passes" });
@@ -492,6 +510,7 @@ TEST_CASE("A baseline is saved only from a run with results that passed",
 TEST_CASE("--bench-processes measures in fresh processes and pools them",
           "[canonique][benchmark][gate][processes]")
 {
+    RequireFixture();
     const Scratch scratch;
     const auto run = Document(
         scratch,
@@ -522,6 +541,7 @@ TEST_CASE("--bench-processes measures in fresh processes and pools them",
 TEST_CASE("A slower benchmark fails across processes too",
           "[canonique][benchmark][gate][processes]")
 {
+    RequireFixture();
     const Scratch scratch;
     CHECK(ExitCode(Run(scratch,
                        { "--bench-baseline=save:main",
@@ -544,6 +564,7 @@ TEST_CASE("A slower benchmark fails across processes too",
 TEST_CASE("A process that fails fails its benchmark without a retry",
           "[canonique][benchmark][gate][processes]")
 {
+    RequireFixture();
     const Scratch scratch;
     const auto run
         = Run(scratch, { "--bench-processes=4", "--retries=3", "[gatefail]" });
@@ -560,6 +581,7 @@ TEST_CASE("A process that fails fails its benchmark without a retry",
 TEST_CASE("A test that does not say it benchmarks runs in processes too",
           "[canonique][benchmark][gate][processes]")
 {
+    RequireFixture();
     const Scratch scratch;
     const auto run = Run(scratch, { "--bench-processes=2", "[gateuntagged]" });
     CHECK(ExitCode(run) == 0);
@@ -572,6 +594,7 @@ TEST_CASE("A test that does not say it benchmarks runs in processes too",
 TEST_CASE("The history keeps the times of the benchmarks",
           "[canonique][benchmark][gate][history]")
 {
+    RequireFixture();
     const Scratch scratch;
     CHECK(ExitCode(Run(scratch, { "[gatefixture]" })) == 0);
     CHECK(ExitCode(Run(scratch, { "--bench-processes=2", "[gatefixture]" }))
@@ -596,6 +619,7 @@ TEST_CASE("The history keeps the times of the benchmarks",
 TEST_CASE("--no-history keeps no times, but a baseline that was asked for",
           "[canonique][benchmark][gate][history]")
 {
+    RequireFixture();
     const Scratch scratch;
     CHECK(
         ExitCode(Run(

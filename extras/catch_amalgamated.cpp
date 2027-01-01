@@ -28874,6 +28874,14 @@ namespace Canonique::Catch3::Runner
 
         struct Comparison final
         {
+            Comparison(const BenchMeasurements &before,
+                       const std::set<std::string> &excused,
+                       std::string name)
+                : baseline(before)
+                , quarantined(excused)
+                , source(std::move(name))
+            {}
+
             const BenchMeasurements &baseline;
             const std::set<std::string> &quarantined;
             std::string source;
@@ -28994,8 +29002,7 @@ namespace Canonique::Catch3::Runner
                          std::string_view source,
                          const std::set<std::string> &quarantined)
     {
-        Comparison comparison{ baseline, quarantined, Visible(source), {}, {},
-                               false,    false };
+        Comparison comparison(baseline, quarantined, Visible(source));
         if (auto *entries = Items(document, "benchmarks"))
         {
             BenchIdentities identities;
