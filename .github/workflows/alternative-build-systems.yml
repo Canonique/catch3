@@ -66,3 +66,6 @@ jobs:
 
       - name: Run property tests
         run: xmake run ProgmasoftPropertyTests
+
+      - name: Run allocation hooks tests
+        run: xmake run AllocationHooksTest

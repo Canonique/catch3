@@ -172,10 +172,14 @@ add_executable(ProgmasoftSelfTest
   Progmasoft/Snapshot.tests.cpp
   Canonique/StructuredSnapshot.tests.cpp
   Canonique/Approval.tests.cpp
+  Canonique/BenchmarkAffinity.tests.cpp
+  Canonique/BenchmarkAllocations.tests.cpp
   Canonique/BenchmarkClock.tests.cpp
   Canonique/BenchmarkCompare.tests.cpp
   Canonique/BenchmarkComplexity.tests.cpp
+  Canonique/BenchmarkCounters.tests.cpp
   Canonique/BenchmarkDiagnosis.tests.cpp
+  Canonique/BenchmarkEnvironment.tests.cpp
   Canonique/BenchmarkOptimizer.tests.cpp
   Canonique/BenchmarkStats.tests.cpp
   Canonique/ChangeImpact.tests.cpp
@@ -191,6 +195,17 @@ add_executable(ProgmasoftSelfTest
 )
 target_link_libraries(ProgmasoftSelfTest PRIVATE Catch3WithMain)
 target_compile_features(ProgmasoftSelfTest PRIVATE cxx_std_17)
+
+# The counting operator new and delete replace those of a whole program, so
+# their tests are a program of their own.
+add_executable(AllocationHooksTest
+  Canonique/Allocations/BenchmarkAllocationHooks.tests.cpp
+)
+target_link_libraries(AllocationHooksTest PRIVATE Catch3WithMain)
+target_compile_features(AllocationHooksTest PRIVATE cxx_std_17)
+add_test(NAME Progmasoft::AllocationHooks
+  COMMAND $<TARGET_FILE:AllocationHooksTest> --no-history
+)
 
 # Tests that misbehave on purpose, for the runner's integration tests.
 add_executable(RunnerFixture Progmasoft/RunnerFixture.cpp)

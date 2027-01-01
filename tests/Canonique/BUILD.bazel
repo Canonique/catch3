@@ -1,5 +1,6 @@
 # Copyright (c) 2026 Canonique.
 # SPDX-License-Identifier: LGPL-3.0-or-later
+load("@rules_cc//cc:defs.bzl", "cc_test")
 
 # Tests of the features in src/Canonique, built into
 # //tests/Progmasoft:property_tests.
@@ -7,4 +8,20 @@ filegroup(
     name = "tests",
     srcs = glob(["*.tests.cpp"]),
     visibility = ["//tests/Progmasoft:__pkg__"],
+)
+
+# The counting operator new and delete replace those of a whole program, so
+# their tests are a program of their own.
+cc_test(
+    name = "allocation_hooks_tests",
+    srcs = ["Allocations/BenchmarkAllocationHooks.tests.cpp"],
+    args = ["--no-history"],
+    copts = select({
+        "@platforms//os:windows": ["/std:c++17"],
+        "//conditions:default": ["-std=c++17"],
+    }),
+    deps = [
+        "//:catch3",
+        "//:catch3_main",
+    ],
 )
