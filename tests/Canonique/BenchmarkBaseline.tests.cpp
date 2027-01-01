@@ -93,7 +93,8 @@ namespace
 
     /// A report with one result, whose members after "name" are `result`.
     std::string
-    Text(const std::string &result, const std::string &cell = R"("arguments":[])")
+    Text(const std::string &result,
+         const std::string &cell = R"("arguments":[])")
     {
         return R"({"format":"catch3-bench","version":1,"benchmarks":[)"
                R"({"test":"t","name":"n","cells":[{)"
@@ -134,18 +135,17 @@ namespace
 TEST_CASE("The name of a baseline is safe in a file name on every system",
           "[canonique][benchmark][baseline]")
 {
-    for (const char *name : { "a", "main", "v1.2-rc_3", "CONSOLE", "com10",
-                              "nul-run", "x.con" })
+    for (const char *name :
+         { "a", "main", "v1.2-rc_3", "CONSOLE", "com10", "nul-run", "x.con" })
     {
         INFO(name);
         CHECK(Reports::ValidBenchBaselineName(name));
     }
     for (const char *name :
-         { "",       ".",       "..",      ".hidden", "end.",    "a..b",
-           "a/b",    "a\\b",    "../x",    "C:",      "a b",     "a*",
-           "a?",     "a\"",     "a<b",     "a|b",     "a\n",     "CON",
-           "con",    "Prn",     "aux.txt", "NUL",     "com1",    "LPT9",
-           "COM0.x", "\xC3\xA9" })
+         { "",     ".",    "..",   ".hidden", "end.",    "a..b", "a/b",
+           "a\\b", "../x", "C:",   "a b",     "a*",      "a?",   "a\"",
+           "a<b",  "a|b",  "a\n",  "CON",     "con",     "Prn",  "aux.txt",
+           "NUL",  "com1", "LPT9", "COM0.x",  "\xC3\xA9" })
     {
         INFO(name);
         CHECK_FALSE(Reports::ValidBenchBaselineName(name));
@@ -154,8 +154,7 @@ TEST_CASE("The name of a baseline is safe in a file name on every system",
     CHECK_FALSE(Reports::ValidBenchBaselineName(std::string(65, 'a')));
 }
 
-TEST_CASE("--bench-baseline is taken apart",
-          "[canonique][benchmark][baseline]")
+TEST_CASE("--bench-baseline is taken apart", "[canonique][benchmark][baseline]")
 {
     using Action = Reports::BenchBaselineAction;
     const auto save = Reports::ParseBenchBaseline("save:main");
@@ -187,8 +186,7 @@ TEST_CASE("The file of a baseline is named after the binary",
 {
     const auto file = Reports::BenchBaselineFile("dir", "my tests:x", "main");
     CHECK(file
-          == std::filesystem::path{ "dir" }
-                 / "my_tests_x.main.baseline.json");
+          == std::filesystem::path{ "dir" } / "my_tests_x.main.baseline.json");
 }
 
 TEST_CASE("A saved baseline reads back as it was",
@@ -235,13 +233,13 @@ TEST_CASE("What cannot be compared with is not saved",
     const auto file = scratch.Path() / "b.json";
     const auto empty = Reports::SaveBenchBaseline(file, Document({}));
     REQUIRE_FALSE(empty);
-    CHECK_THAT(empty.GetError().Message(),
-               ContainsSubstring("no results"));
+    CHECK_THAT(empty.GetError().Message(), ContainsSubstring("no results"));
 
     JsonValue large = Document({ Entry("fast", 100) });
-    large.Set("filler",
-              std::string(
-                  static_cast<std::size_t>(Reports::kBenchBaselineBytes), 'a'));
+    large.Set(
+        "filler",
+        std::string(static_cast<std::size_t>(Reports::kBenchBaselineBytes),
+                    'a'));
     const auto big = Reports::SaveBenchBaseline(file, large);
     REQUIRE_FALSE(big);
     CHECK_THAT(big.GetError().Message(), ContainsSubstring("larger than"));
@@ -274,8 +272,7 @@ TEST_CASE("A report that cannot be compared with says why",
         ReadError(R"({"format":"catch3-bench","version":1,"benchmarks":[]})"),
         ContainsSubstring("no results"));
     CHECK_THAT(
-        ReadError(
-            R"({"format":"catch3-bench","version":1,"benchmarks":[3]})"),
+        ReadError(R"({"format":"catch3-bench","version":1,"benchmarks":[3]})"),
         ContainsSubstring("damaged"));
     CHECK_THAT(ReadError(Text(R"("x":1)", R"("arguments":3)")),
                ContainsSubstring("a cell"));
@@ -353,10 +350,9 @@ TEST_CASE("A report of any size is not read",
                ContainsSubstring("at most 100000"));
 
     // One more result with that many than all may have together.
-    results().assign(Reports::kBenchBaselineAllSamples
-                             / Reports::kBenchBaselineSamples
-                         + 1,
-                     many);
+    results().assign(
+        Reports::kBenchBaselineAllSamples / Reports::kBenchBaselineSamples + 1,
+        many);
     const auto together = Reports::ReadBenchMeasurements(document);
     REQUIRE_FALSE(together);
     CHECK_THAT(together.GetError().Message(),
@@ -450,9 +446,12 @@ TEST_CASE("Only a slower result is a regression",
             = Reports::CompareBenchDocument(now, baseline, "main", {});
         CHECK(Against(now)["verdict"].AsString() == verdict);
         CHECK(summary.compared == 1U);
-        CHECK(summary.regressions.size()
-              == (verdict == "slower" ? 1U : 0U));
-        CHECK(summary.warnings.empty());
+        CHECK(summary.regressions.size() == (verdict == "slower" ? 1U : 0U));
+        // Both sides are one process, which is worth a word.
+        REQUIRE(summary.warnings.size() == 1U);
+        CHECK_THAT(
+            summary.warnings.front(),
+            ContainsSubstring("both sides were measured in one process"));
         CHECK(now["baselineRun"]["source"].AsString() == "main");
         CHECK(now["version"].AsUnsigned() == 1U);
     }
@@ -505,11 +504,9 @@ TEST_CASE("A time that one side does not know is not compared",
     // Work that takes no time at all is within the overhead.
     const auto nothing = [] {
         FakeSystem system;
-        JsonValue entry = Detail::BenchEntryJson(Bench::Bench("work", system)
-                                                     .epochs(12)
-                                                     .iterations(4)
-                                                     .run([] {
-                                                     }));
+        JsonValue entry = Detail::BenchEntryJson(
+            Bench::Bench("work", system).epochs(12).iterations(4).run([] {
+            }));
         entry.Set("test", "speed");
         return entry;
     };
@@ -543,8 +540,8 @@ TEST_CASE("Runs measured differently are warned about",
     old.Set("platform", platform);
     old.Set("catch3", "0.0.1");
     JsonValue now = Document({ Entry("work", 100) });
-    const auto summary = Reports::CompareBenchDocument(
-        now, Measurements(old), "main", {});
+    const auto summary
+        = Reports::CompareBenchDocument(now, Measurements(old), "main", {});
     std::string warnings;
     for (const auto &warning : summary.warnings)
     {
@@ -557,14 +554,14 @@ TEST_CASE("Runs measured differently are warned about",
     CHECK_THAT(warnings, ContainsSubstring("tcc"));
     CHECK_THAT(warnings, ContainsSubstring("unknown build"));
     CHECK_THAT(warnings, ContainsSubstring("engine version"));
-    CHECK(summary.warnings.size() == 7U);
+    CHECK(summary.warnings.size() == 8U);
     CHECK(Strings(now["baselineRun"]["warnings"]) == summary.warnings);
 
     // A report that says nothing of its machine.
     old = Reports::BenchDocument("binary", { Entry("work", 100) });
-    const auto silent = Reports::CompareBenchDocument(
-        now, Measurements(old), "main", {});
-    REQUIRE(silent.warnings.size() == 1U);
+    const auto silent
+        = Reports::CompareBenchDocument(now, Measurements(old), "main", {});
+    REQUIRE(silent.warnings.size() == 2U);
     CHECK_THAT(silent.warnings.front(), ContainsSubstring("does not say"));
 }
 
@@ -587,7 +584,8 @@ TEST_CASE("One process against several is warned about",
     const auto summary
         = Reports::CompareBenchDocument(one, baseline, "main", {});
     REQUIRE(summary.warnings.size() == 1U);
-    CHECK_THAT(summary.warnings.front(), ContainsSubstring("one process"));
+    CHECK_THAT(summary.warnings.front(),
+               ContainsSubstring("one side was measured in one process"));
 }
 
 TEST_CASE("Every format shows what a run is against its baseline",
@@ -596,8 +594,7 @@ TEST_CASE("Every format shows what a run is against its baseline",
     const auto baseline
         = Measurements(Document({ Entry("work", 100), Entry("gone", 100) }));
     JsonValue now = Document({ Entry("work", 200) });
-    static_cast<void>(
-        Reports::CompareBenchDocument(now, baseline, "main", {}));
+    static_cast<void>(Reports::CompareBenchDocument(now, baseline, "main", {}));
     const auto counters = Bench::BenchCounterMode::kAuto;
 
     for (const std::string &text : { Reports::BenchTable(now, counters),

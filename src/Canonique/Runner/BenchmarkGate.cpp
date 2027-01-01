@@ -115,17 +115,16 @@ namespace Canonique::Catch3::Runner
             }
             else
             {
-                constexpr std::array<
-                    std::pair<std::string_view, std::string_view>,
-                    6>
-                    kinds{ {
-                        { "processor", "machine (processor)" },
-                        { "threads", "machine (hardware threads)" },
-                        { "system", "system" },
-                        { "architecture", "architecture" },
-                        { "compiler", "compiler" },
-                        { "build", "build type" },
-                    } };
+                constexpr std::
+                    array<std::pair<std::string_view, std::string_view>, 6>
+                        kinds{ {
+                            { "processor", "machine (processor)" },
+                            { "threads", "machine (hardware threads)" },
+                            { "system", "system" },
+                            { "architecture", "architecture" },
+                            { "compiler", "compiler" },
+                            { "build", "build type" },
+                        } };
                 for (const auto &[key, what] : kinds)
                 {
                     const std::string before
@@ -133,9 +132,13 @@ namespace Canonique::Catch3::Runner
                     const std::string now = PlatformValue(platform, key);
                     if (before != now)
                     {
-                        warnings.push_back("another " + std::string{ what }
-                                           + ": the baseline has " + before
-                                           + ", this run " + now);
+                        std::string warning = "another ";
+                        warning.append(what)
+                            .append(": the baseline has ")
+                            .append(before)
+                            .append(", this run ")
+                            .append(now);
+                        warnings.push_back(std::move(warning));
                     }
                 }
             }
@@ -154,9 +157,11 @@ namespace Canonique::Catch3::Runner
         {
             const BenchMeasurements &baseline;
             const std::set<std::string> &quarantined;
+            std::string source;
             BenchComparisonSummary summary;
             std::set<std::string> seen;
             bool oneSided = false;
+            bool single = false;
 
             /// What `result` is against the baseline, as its "baselineRun".
             JsonValue
@@ -181,7 +186,8 @@ namespace Canonique::Catch3::Runner
                 }
                 if (!before.nanoseconds)
                 {
-                    against.Set("reason", "the baseline does not know its time");
+                    against.Set("reason",
+                                "the baseline does not know its time");
                     return against;
                 }
 
@@ -193,18 +199,21 @@ namespace Canonique::Catch3::Runner
                 options.bootstrap.seed
                     = Detail::ParseBenchSeed(entry["seed"].AsString());
                 const Detail::SampleGroups now = Groups(result);
-                const SampleComparison compared = Detail::CompareGroupedSamples(
-                    before.processes, now, options);
+                const SampleComparison compared
+                    = Detail::CompareGroupedSamples(before.processes,
+                                                    now,
+                                                    options);
                 ++summary.compared;
-                oneSided = oneSided
-                           || (before.processes.size() > 1U) != (now.size() > 1U);
+                oneSided
+                    = oneSided
+                      || (before.processes.size() > 1U) != (now.size() > 1U);
+                single = single
+                         || (before.processes.size() <= 1U && now.size() <= 1U);
 
-                against.Set("verdict",
-                            ComparisonVerdictName(compared.verdict));
+                against.Set("verdict", ComparisonVerdictName(compared.verdict));
                 if (compared.status != StatisticStatus::kOk)
                 {
-                    against.Set("reason",
-                                StatisticStatusName(compared.status));
+                    against.Set("reason", StatisticStatusName(compared.status));
                 }
                 against.Set("nanosecondsPerIteration", *before.nanoseconds);
                 const auto number
@@ -228,10 +237,21 @@ namespace Canonique::Catch3::Runner
                 against.Set("processes", before.processes.size());
                 if (compared.verdict == ComparisonVerdict::kSlower)
                 {
-                    const bool excused
-                        = quarantined.count(entry["test"].AsString()) != 0U;
-                    (excused ? summary.quarantined : summary.regressions)
-                        .push_back(identity.label);
+                    const std::string &test = entry["test"].AsString();
+                    if (quarantined.count(test) != 0U)
+                    {
+                        summary.quarantined.push_back(identity.label);
+                    }
+                    else
+                    {
+                        summary.regressions.push_back(identity.label);
+                        summary.regressedTests[test].push_back(
+                            BenchRegressionLine(
+                                identity.label,
+                                source,
+                                result["nanosecondsPerIteration"].AsNumber(),
+                                against));
+                    }
                 }
                 return against;
             }
@@ -255,10 +275,11 @@ namespace Canonique::Catch3::Runner
                          std::string_view source,
                          const std::set<std::string> &quarantined)
     {
-        Comparison comparison{ baseline, quarantined, {}, {}, false };
-        BenchIdentities identities;
+        Comparison comparison{ baseline, quarantined, Visible(source), {}, {},
+                               false,    false };
         if (auto *entries = Items(document, "benchmarks"))
         {
+            BenchIdentities identities;
             for (JsonValue &entry : *entries)
             {
                 identities.Entry(entry);
@@ -277,7 +298,9 @@ namespace Canonique::Catch3::Runner
                     for (JsonValue &result : *results)
                     {
                         JsonValue against = comparison.Against(
-                            identities.Result(cell, result), entry, result);
+                            identities.Result(cell, result),
+                            entry,
+                            result);
                         result.Set("baselineRun", std::move(against));
                     }
                 }
@@ -298,6 +321,14 @@ namespace Canonique::Catch3::Runner
             summary.warnings.emplace_back(
                 "one side was measured in one process, so what differs from "
                 "process to process is not counted for it");
+        }
+
+        if (comparison.single)
+        {
+            summary.warnings.emplace_back(
+                "both sides were measured in one process, so chance can look "
+                "like a regression; --bench-processes=5 on both sides counts "
+                "it");
         }
 
         JsonValue run = JsonValue::Object();

@@ -34,8 +34,7 @@ namespace Progmasoft::Catch3::Runner::Cli
         {
             return options.historyDirectory;
         }
-        std::string fromEnvironment
-            = Runner::ReadEnvironment("CATCH3_HISTORY");
+        std::string fromEnvironment = Runner::ReadEnvironment("CATCH3_HISTORY");
         if (!fromEnvironment.empty())
         {
             return fromEnvironment;
@@ -72,15 +71,15 @@ namespace Progmasoft::Catch3::Runner::Cli
     WriteReports(const Runner::Options &options, const RunResult &run)
     {
         bool written = true;
-        const auto write = [&](const std::string &path,
-                               const std::string &contents) {
-            if (auto status = Runner::WriteFileAtomically(path, contents);
-                !status)
-            {
-                PrintError(status.GetError().Message());
-                written = false;
-            }
-        };
+        const auto write
+            = [&](const std::string &path, const std::string &contents) {
+                  if (auto status = Runner::WriteFileAtomically(path, contents);
+                      !status)
+                  {
+                      PrintError(status.GetError().Message());
+                      written = false;
+                  }
+              };
         if (!options.junitPath.empty())
         {
             write(options.junitPath, JUnitXmlWriter::ToString(run));
@@ -182,11 +181,9 @@ namespace Progmasoft::Catch3::Runner::Cli
             || (options.mode == Runner::Mode::kAnalytics
                 && !options.importName.empty()))
         {
-            name = options.importName.empty() ? "imported"
-                                              : options.importName;
+            name = options.importName.empty() ? "imported" : options.importName;
         }
-        return Runner::HistoryFile(HistoryDirectory(options, program),
-                                   name);
+        return Runner::HistoryFile(HistoryDirectory(options, program), name);
     }
 
     bool

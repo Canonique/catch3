@@ -8,7 +8,9 @@
 #include <Canonique/BenchmarkResampling.hpp>
 #include <Canonique/Catch3/Benchmark.hpp>
 #include <Progmasoft/Catch3/TestMacros.hpp>
+#include <chrono>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -50,16 +52,15 @@ namespace
         FakeSystem system;
         system.counters.Count(Bench::Counter::kCycles, 40);
         system.counters.Count(Bench::Counter::kInstructions, 80);
-        const auto report = Bench::Bench("work", system)
-                                .epochs(10)
-                                .iterations(4)
-                                .counters(Bench::BenchCounterMode::kAll)
-                                .bytesPerIteration(8)
-                                .maximumLatency(
-                                    std::chrono::nanoseconds(
-                                        static_cast<std::int64_t>(
-                                            latencyLimit)))
-                                .run(Taking(ns));
+        const auto report
+            = Bench::Bench("work", system)
+                  .epochs(10)
+                  .iterations(4)
+                  .counters(true)
+                  .bytesPerIteration(8)
+                  .expectMaxLatency(
+                      std::chrono::duration<double, std::nano>(latencyLimit))
+                  .run(Taking(ns));
         return { Detail::BenchEntryJson(report) };
     }
 
@@ -77,8 +78,8 @@ TEST_CASE("One process a side is compared as its samples are",
     const Detail::SampleGroups after{ Around(130.0) };
     const auto grouped
         = Detail::CompareGroupedSamples(before, after, Options());
-    const auto plain = Bench::CompareSamples(
-        before.front(), after.front(), Options());
+    const auto plain
+        = Bench::CompareSamples(before.front(), after.front(), Options());
     CHECK(grouped.verdict == plain.verdict);
     CHECK(grouped.verdict == Bench::ComparisonVerdict::kSlower);
     CHECK(grouped.shift.relativeLower == plain.shift.relativeLower);
@@ -98,8 +99,9 @@ TEST_CASE("Processes that disagree keep a difference undecided",
                                       Around(100.0) };
 
     // Pooled samples alone call it slower: they count 36 independent samples.
-    const auto pooled = Bench::CompareSamples(
-        Detail::Flatten(before), Detail::Flatten(after), Options());
+    const auto pooled = Bench::CompareSamples(Detail::Flatten(before),
+                                              Detail::Flatten(after),
+                                              Options());
     REQUIRE(pooled.verdict == Bench::ComparisonVerdict::kSlower);
 
     const auto grouped
@@ -133,8 +135,7 @@ TEST_CASE("Grouped samples that say too little give no verdict",
 {
     // Three samples a side are below the eight a verdict needs.
     const Detail::SampleGroups few{ { 1.0, 2.0 }, { 3.0 } };
-    const auto comparison
-        = Detail::CompareGroupedSamples(few, few, Options());
+    const auto comparison = Detail::CompareGroupedSamples(few, few, Options());
     CHECK(comparison.status == Bench::StatisticStatus::kTooFewSamples);
     CHECK(comparison.verdict == Bench::ComparisonVerdict::kUndecided);
 
@@ -142,7 +143,8 @@ TEST_CASE("Grouped samples that say too little give no verdict",
     CHECK(Detail::CompareGroupedSamples(none, few, Options()).verdict
           == Bench::ComparisonVerdict::kUndecided);
     const Detail::SampleGroups broken{
-        { 1.0 }, { std::numeric_limits<double>::infinity() }
+        { 1.0 },
+        { std::numeric_limits<double>::infinity() }
     };
     CHECK(Detail::CompareGroupedSamples(broken, few, Options()).status
           == Bench::StatisticStatus::kNonFiniteInput);
@@ -166,12 +168,18 @@ TEST_CASE("The interval of a median counts how the processes differ",
 {
     Bench::BootstrapOptions options;
     options.resamples = 2000;
+    // One process of five is slow: a fifth of the samples, which cannot move
+    // the median of them all, but in some resamples most processes are it.
     const Detail::SampleGroups groups{ Around(100.0),
+                                       Around(100.0),
+                                       Around(100.0),
                                        Around(100.0),
                                        Around(200.0) };
     const auto grouped = Detail::GroupedMedianInterval(groups, options);
-    const auto pooled = Bench::BootstrapInterval(
-        Detail::Flatten(groups), Bench::BootstrapStatistic::kMedian, options);
+    const auto pooled
+        = Bench::BootstrapInterval(Detail::Flatten(groups),
+                                   Bench::BootstrapStatistic::kMedian,
+                                   options);
     CHECK(grouped.status == Bench::StatisticStatus::kOk);
     CHECK(grouped.estimate == pooled.estimate);
     CHECK(grouped.upper - grouped.lower > 90.0);
@@ -180,8 +188,10 @@ TEST_CASE("The interval of a median counts how the processes differ",
     // One process is the interval the engine gives its samples.
     const Detail::SampleGroups one{ Around(100.0) };
     const auto single = Detail::GroupedMedianInterval(one, options);
-    const auto plain = Bench::BootstrapInterval(
-        one.front(), Bench::BootstrapStatistic::kMedian, options);
+    const auto plain
+        = Bench::BootstrapInterval(one.front(),
+                                   Bench::BootstrapStatistic::kMedian,
+                                   options);
     CHECK(single.lower == plain.lower);
     CHECK(single.upper == plain.upper);
 
@@ -189,7 +199,8 @@ TEST_CASE("The interval of a median counts how the processes differ",
     CHECK(Detail::GroupedMedianInterval(equal, options).status
           == Bench::StatisticStatus::kZeroVariance);
     const Detail::SampleGroups broken{
-        { 1.0 }, { std::numeric_limits<double>::quiet_NaN() }
+        { 1.0 },
+        { std::numeric_limits<double>::quiet_NaN() }
     };
     CHECK(Detail::GroupedMedianInterval(broken, options).status
           == Bench::StatisticStatus::kNonFiniteInput);
@@ -267,8 +278,8 @@ TEST_CASE("A time one process could not have is counted over all",
           "[canonique][benchmark][processes]")
 {
     // Two processes of three measured nothing: most samples say nothing.
-    const auto pooled = Detail::PoolBenchEntries(
-        { Process(0), Process(0), Process(100) });
+    const auto pooled
+        = Detail::PoolBenchEntries({ Process(0), Process(0), Process(100) });
     const JsonValue &result = FirstResult(pooled.front());
     CHECK(result["timeStatus"].AsString() == "within-overhead");
     CHECK(result["nanosecondsPerIteration"].IsNull());

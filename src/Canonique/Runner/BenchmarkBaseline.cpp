@@ -55,8 +55,8 @@ namespace Canonique::Catch3::Runner
             {
                 return true;
             }
-            const std::string_view device = std::string_view{ upper }.substr(0,
-                                                                            3);
+            const std::string_view device
+                = std::string_view{ upper }.substr(0, 3);
             return upper.size() == 4U && (device == "COM" || device == "LPT")
                    && upper[3] >= '0' && upper[3] <= '9';
         }
@@ -136,7 +136,8 @@ namespace Canonique::Catch3::Runner
                 std::size_t sum = 0;
                 for (const JsonValue &size : split.Items())
                 {
-                    if (!IsCount(size) || size.AsUnsigned() > samples.Items().size())
+                    if (!IsCount(size)
+                        || size.AsUnsigned() > samples.Items().size())
                     {
                         return Damaged("the processes of " + label);
                     }
@@ -210,8 +211,10 @@ namespace Canonique::Catch3::Runner
                 {
                     measured.nanoseconds = time.AsNumber();
                 }
-                if (auto status = ReadSamples(
-                        result, measured.label, measured.processes, all);
+                if (auto status = ReadSamples(result,
+                                              measured.label,
+                                              measured.processes,
+                                              all);
                     !status)
                 {
                     return status;
@@ -391,9 +394,11 @@ namespace Canonique::Catch3::Runner
         }
         for (const auto &[key, target] :
              { std::pair<std::string_view, std::string *>{
-                   "catch3", &measurements.catch3 },
+                   "catch3",
+                   &measurements.catch3 },
                std::pair<std::string_view, std::string *>{
-                   "commit", &measurements.commit } })
+                   "commit",
+                   &measurements.commit } })
         {
             if (IsText(document[key]))
             {
@@ -414,8 +419,7 @@ namespace Canonique::Catch3::Runner
             identities.Entry(entry);
             for (const JsonValue &cell : entry["cells"].Items())
             {
-                if (auto status
-                    = ReadCell(cell, identities, measurements, all);
+                if (auto status = ReadCell(cell, identities, measurements, all);
                     !status)
                 {
                     return status.GetError();
@@ -442,8 +446,9 @@ namespace Canonique::Catch3::Runner
         const auto size = std::filesystem::file_size(file, error);
         if (error || size > kBenchBaselineBytes)
         {
-            return Error{ where + "is larger than 64 MiB, or its size cannot "
-                                  "be read" };
+            return Error{ where
+                          + "is larger than 64 MiB, or its size cannot "
+                            "be read" };
         }
         const auto text = Progmasoft::Catch3::Runner::ReadFile(file);
         if (!text)
@@ -451,11 +456,12 @@ namespace Canonique::Catch3::Runner
             return text.GetError();
         }
         const auto document = Progmasoft::Catch3::Runner::ParseJson(
-            *text, Progmasoft::Catch3::Runner::JsonNumbers::kKeepText);
+            *text,
+            Progmasoft::Catch3::Runner::JsonNumbers::kKeepText);
         if (!document)
         {
-            return Error{ where + "is damaged: "
-                          + document.GetError().Message() };
+            return Error{ where
+                          + "is damaged: " + document.GetError().Message() };
         }
         auto measurements = ReadBenchMeasurements(*document);
         if (!measurements)

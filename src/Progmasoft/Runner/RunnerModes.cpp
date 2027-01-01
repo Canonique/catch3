@@ -78,8 +78,7 @@ namespace Progmasoft::Catch3::Runner::Cli
         std::error_code here;
         const std::string revision
             = options.importRevision.empty()
-                  ? Runner::CurrentCommit(
-                        std::filesystem::current_path(here))
+                  ? Runner::CurrentCommit(std::filesystem::current_path(here))
                   : options.importRevision;
         // Only the person importing knows that two reports tested the
         // same thing: a checkout can have edits, or be another one.
@@ -102,8 +101,7 @@ namespace Progmasoft::Catch3::Runner::Cli
         Runner::Analyze(run, analysis);
 
         Runner::ConsoleReport console{ options, stdout };
-        console.ImportStarting(run.tests.size(),
-                               options.importFiles.size());
+        console.ImportStarting(run.tests.size(), options.importFiles.size());
         for (const auto &test : run.tests)
         {
             console.TestFinished(test);
@@ -129,8 +127,7 @@ namespace Progmasoft::Catch3::Runner::Cli
         // path::string() throws on Windows for names the code page lacks.
         using ::Canonique::Catch3::Detail::PathText;
         const auto result
-            = Approval::ApproveReceivedFiles(directory,
-                                             options.approveDryRun);
+            = Approval::ApproveReceivedFiles(directory, options.approveDryRun);
         for (const auto &entry : result.promoted)
         {
             std::printf("%s: %s -> %s\n",
@@ -157,8 +154,7 @@ namespace Progmasoft::Catch3::Runner::Cli
     }
 
     int
-    Mutate(const Runner::Options &options,
-           const std::filesystem::path &program)
+    Mutate(const Runner::Options &options, const std::filesystem::path &program)
     {
         namespace Mutation = ::Canonique::Catch3::Runner;
         std::optional<Mutation::CoverageImpactMap> coverageMap;
@@ -188,8 +184,7 @@ namespace Progmasoft::Catch3::Runner::Cli
                     searchDir = first.parent_path();
                 }
             }
-            auto read
-                = Runner::ReadChanges(searchDir, options.changesSince);
+            auto read = Runner::ReadChanges(searchDir, options.changesSince);
             if (!read)
             {
                 PrintError(read.GetError().Message());
@@ -204,8 +199,7 @@ namespace Progmasoft::Catch3::Runner::Cli
             mutationOptions.targets.emplace_back(target);
         }
         std::error_code here;
-        mutationOptions.workingDirectory
-            = std::filesystem::current_path(here);
+        mutationOptions.workingDirectory = std::filesystem::current_path(here);
         mutationOptions.buildCommand = options.mutateBuildCommand;
         mutationOptions.testBinary = program;
         mutationOptions.coverageMap = coverageMap ? &*coverageMap : nullptr;

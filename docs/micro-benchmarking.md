@@ -423,6 +423,8 @@ width, which says nothing about the spread of future runs.
 ## Comparing two sides
 
 A baseline and a candidate. Positive differences mean the candidate is slower.
+To compare a run with an earlier one, and to fail when it got slower, see
+[Baselines](benchmark-reports.md#baselines).
 
 | Function | Answers |
 | --- | --- |

@@ -139,8 +139,10 @@ namespace Canonique::Catch3::Detail
             {
                 const std::uint64_t drawnBaseline = Draw(random, x);
                 const std::uint64_t drawnCandidate = Draw(random, y);
-                const double replicate = MedianDifference(
-                    first, second, drawnBaseline * drawnCandidate);
+                const double replicate
+                    = MedianDifference(first,
+                                       second,
+                                       drawnBaseline * drawnCandidate);
                 shifts.push_back(replicate);
                 const double resampled = WeightedMedian(first, drawnBaseline);
                 if (resampled > 0.0)

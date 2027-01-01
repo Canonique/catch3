@@ -87,9 +87,8 @@ namespace Canonique::Catch3::Detail
             const auto offset = std::distance(
                 members.begin(),
                 std::find_if(members.begin(), members.end(), named));
-            members.erase(
-                std::remove_if(members.begin(), members.end(), named),
-                members.end());
+            members.erase(std::remove_if(members.begin(), members.end(), named),
+                          members.end());
             auto &added = fresh.MutableMembers();
             members.insert(
                 members.begin()
@@ -155,10 +154,10 @@ namespace Canonique::Catch3::Detail
             BenchResult pooled;
             pooled.samples = Flatten(groups);
             pooled.iterations = (*parts.front())["iterations"].AsUnsigned();
-            pooled.epochsWithinOverhead = static_cast<std::size_t>(
-                Sum(parts, "epochsWithinOverhead"));
-            pooled.epochsBelowResolution = static_cast<std::size_t>(
-                Sum(parts, "epochsBelowResolution"));
+            pooled.epochsWithinOverhead
+                = static_cast<std::size_t>(Sum(parts, "epochsWithinOverhead"));
+            pooled.epochsBelowResolution
+                = static_cast<std::size_t>(Sum(parts, "epochsBelowResolution"));
             pooled.summary = SummarizeSamples(pooled.samples);
             pooled.interval
                 = GroupedMedianInterval(groups, settings.Bootstrap());
@@ -215,8 +214,7 @@ namespace Canonique::Catch3::Detail
             std::optional<double> rate;
             if (!time.nanosecondsPerIteration)
             {
-                fresh.Set("throughputReason",
-                          BenchTimeReason(time.timeStatus));
+                fresh.Set("throughputReason", BenchTimeReason(time.timeStatus));
             }
             else if (!threaded)
             {
@@ -252,9 +250,8 @@ namespace Canonique::Catch3::Detail
                             = (*part)["iterationsPerSecond"].AsNumber();
                         if ((*part)[key].IsNumber() && own > 0.0)
                         {
-                            fresh.Set(
-                                key,
-                                *rate * ((*part)[key].AsNumber() / own));
+                            fresh.Set(key,
+                                      *rate * ((*part)[key].AsNumber() / own));
                             break;
                         }
                     }
@@ -355,8 +352,7 @@ namespace Canonique::Catch3::Detail
                 const JsonValue &counter = *counters[process];
                 total += counter["perIteration"].AsNumber()
                          * static_cast<double>(
-                             (*parts[process])["totalIterations"]
-                                 .AsUnsigned());
+                             (*parts[process])["totalIterations"].AsUnsigned());
                 fraction = std::min(fraction,
                                     counter["countedFraction"].AsNumber(1.0));
                 kernel = kernel || counter["includesKernel"].AsBoolean();
@@ -521,10 +517,12 @@ namespace Canonique::Catch3::Detail
                      const std::vector<Parts> &results,
                      const EntrySettings &settings)
         {
-            const auto baseline = std::find_if(
-                pooled.begin(), pooled.end(), [](const JsonValue &result) {
-                    return result["baseline"].AsBoolean();
-                });
+            const auto baseline
+                = std::find_if(pooled.begin(),
+                               pooled.end(),
+                               [](const JsonValue &result) {
+                                   return result["baseline"].AsBoolean();
+                               });
             if (baseline == pooled.end())
             {
                 return;
@@ -556,8 +554,10 @@ namespace Canonique::Catch3::Detail
                 }
                 else
                 {
-                    holder.comparison = CompareGroupedSamples(
-                        first, Groups(results[index]), options);
+                    holder.comparison
+                        = CompareGroupedSamples(first,
+                                                Groups(results[index]),
+                                                options);
                 }
                 JsonValue fresh = JsonValue::Object();
                 SetBenchComparisonMembers(fresh, holder);
@@ -569,7 +569,7 @@ namespace Canonique::Catch3::Detail
 
         /// The items of the member `key` of every part, those that are the
         /// same thing together: in the order first seen.
-        template <typename Key>
+        template<typename Key>
         std::vector<Parts>
         Aligned(const Parts &parts, std::string_view key, const Key &identity)
         {
@@ -582,8 +582,9 @@ namespace Canonique::Catch3::Detail
                 for (const JsonValue &item : (*part)[key].Items())
                 {
                     const std::string name = identity(item);
-                    const auto place = found.emplace(
-                        std::make_pair(name, seen[name]++), groups.size());
+                    const auto place
+                        = found.emplace(std::make_pair(name, seen[name]++),
+                                        groups.size());
                     if (place.second)
                     {
                         groups.emplace_back();
@@ -608,10 +609,10 @@ namespace Canonique::Catch3::Detail
             JsonValue cell = *parts.front();
             cell.Set("epochs", Sum(parts, "epochs"));
             const bool threaded = cell["threads"].IsNumber();
-            const std::vector<Parts> results = Aligned(
-                parts, "results", [](const JsonValue &result) {
-                    return result["name"].AsString();
-                });
+            const std::vector<Parts> results
+                = Aligned(parts, "results", [](const JsonValue &result) {
+                      return result["name"].AsString();
+                  });
             std::vector<JsonValue> pooled;
             pooled.reserve(results.size());
             for (const Parts &result : results)
@@ -712,7 +713,8 @@ namespace Canonique::Catch3::Detail
             std::vector<JsonValue> cells;
             for (const Parts &cell :
                  Aligned(parts, "cells", [](const JsonValue &item) {
-                     return CellFamily(item) + '\n' + item["threads"].ToString();
+                     return CellFamily(item) + '\n'
+                            + item["threads"].ToString();
                  }))
             {
                 cells.push_back(PoolCell(cell, settings));

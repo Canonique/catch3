@@ -196,6 +196,10 @@ namespace Progmasoft::Catch3
         std::vector<std::string> analysis;
         /// A command line that runs the failure again the way it happened.
         std::string replayCommand;
+        /// The benchmark results of this test that are slower than in the
+        /// baseline and so fail the run, one line each. The outcome stays
+        /// that of the test's assertions; the reports say both.
+        std::vector<std::string> benchmarkRegressions;
         std::vector<Attempt> attempts;
         std::int64_t predictedDurationMicroseconds = 0;
         double predictedFailureProbability = 0.0;

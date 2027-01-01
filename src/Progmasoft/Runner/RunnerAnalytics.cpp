@@ -164,9 +164,7 @@ namespace Progmasoft::Catch3::Runner::Cli
         {
             if (row->flakyEvents > 0)
             {
-                std::printf("  %3zu  %s\n",
-                            row->flakyEvents,
-                            row->key.c_str());
+                std::printf("  %3zu  %s\n", row->flakyEvents, row->key.c_str());
             }
         }
         std::printf("\nin quarantine:\n");
@@ -196,8 +194,7 @@ namespace Progmasoft::Catch3::Runner::Cli
                         FormatMicroseconds(row->median).c_str(),
                         row->key.c_str());
         }
-        std::printf(
-            "\ngetting slower (last 5 runs against the 15 before):\n");
+        std::printf("\ngetting slower (last 5 runs against the 15 before):\n");
         for (const Row *row : slower)
         {
             if (row->olderMedian > 0

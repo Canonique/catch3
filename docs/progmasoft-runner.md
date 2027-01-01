@@ -110,6 +110,10 @@ names. `--no-history` neither reads nor writes it. Runs that finish at the
 same time all reach the file: it is updated under a lock, read again, and
 replaced in one rename.
 
+It also keeps the times of the [benchmarks](benchmark-reports.md#history) of
+each run, and `--bench-baseline=save:NAME` writes its files into the same
+directory.
+
 The history drives several features:
 
 * **Adaptive time limits.** See [time limits](#time-limits).
@@ -412,7 +416,9 @@ replay line runs the failure again as it happened.
   only failures. `--slowest=N` lists the slowest tests.
 * `--junit=FILE` writes JUnit XML. Retries are `<rerunFailure>` elements,
   and a flaky test is a success with `<flakyFailure>` elements, which
-  Jenkins, GitLab and most CI dashboards understand.
+  Jenkins, GitLab and most CI dashboards understand. A benchmark that is
+  [slower than its baseline](benchmark-reports.md#the-regression-gate) is a
+  failure of type `benchmark-regression`.
 * `--json=FILE` writes everything the runner knows: every attempt, its
   assertions, sections and benchmarks, the captured output, the analysis.
 * `--trace=FILE` writes a trace for `chrome://tracing` or
@@ -582,7 +588,7 @@ as on the command line, with the key named in the message:
 | `true` turns the switch on | `incremental`, `filenames-as-tags`, `in-process`, `isolate`, `success`, `no-throw`, `allow-no-tests`, `skip-benchmarks`, `benchmark-no-analysis`, `bench`, `bench-alloc`, `bench-strict`, `bench-no-assert` |
 | `false` turns it off | `adaptive-timeout`, `bisect` |
 | a string | `select`, `changes-since`, `order`, `quarantine`, `color`, `mutate-build`, `bench-interleave`, `bench-counters`, `bench-format` |
-| a whole number | `jobs`, `repeat`, `fail-fast`, `slowest`, `benchmark-samples`, `benchmark-resamples`, `benchmark-warmup-time`, `mutate-limit`, `bench-pin-cpu` |
+| a whole number | `jobs`, `repeat`, `fail-fast`, `slowest`, `benchmark-samples`, `benchmark-resamples`, `benchmark-warmup-time`, `mutate-limit`, `bench-pin-cpu`, `bench-processes` |
 | a whole number or a string | `retries` (`"auto"`, `"off"`), `seed` (`"random"`) |
 | a number | `timeout` (seconds), `benchmark-confidence-interval`, `mutate-timeout`, `bench-precision`, `bench-min-time`, `bench-max-time`, `bench-warmup`, `bench-threshold`, `bench-confidence` |
 | a path, relative to the file | `coverage-map`, `junit`, `json`, `trace`, `shard-durations`, `mutate-json`; `history`, or `false` for none |
@@ -622,12 +628,12 @@ fewer processes.
 | Code | Meaning |
 | --- | --- |
 | 0 | every test passed or failed as allowed by `[!mayfail]` or `[!shouldfail]`; flaky tests and failures in quarantine do not fail the run |
-| 1 | the command line was wrong, the tests could not be registered, or workers could not start |
+| 1 | the command line was wrong, the tests could not be registered, workers could not start, or a report or a benchmark baseline could not be read or written |
 | 2 | no test ran (`--allow-no-tests` accepts this) |
 | 3 | a test spec matched nothing and `--warn=unmatched-specs` was given |
 | 4 | every test that ran was skipped |
 | 5 | a test spec is invalid |
-| 42 | a test failed, crashed, timed out or was blocked |
+| 42 | a test failed, crashed, timed out or was blocked, or a benchmark is [slower than its baseline](benchmark-reports.md#the-regression-gate) |
 
 
 ## Coming from Catch2's runner

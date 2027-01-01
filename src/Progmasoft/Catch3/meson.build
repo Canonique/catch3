@@ -313,6 +313,8 @@ runner_sources = files(
   '../Runner/RunnerModes.cpp',
   '../Runner/RunnerSupport.cpp',
   '../Runner/Scheduler.cpp',
+  '../Runner/SchedulerVerdicts.cpp',
+  '../Runner/SchedulerWorkers.cpp',
   '../Runner/TemporaryDirectory.cpp',
 )
 

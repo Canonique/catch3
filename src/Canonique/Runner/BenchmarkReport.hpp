@@ -43,6 +43,14 @@ namespace Canonique::Catch3::Runner
     BenchMarkdown(const Progmasoft::Catch3::Runner::JsonValue &document,
                   BenchCounterMode counters);
 
+    /// What a report of failures says of one result that is slower than in
+    /// the baseline `source`. `against` is its "baselineRun".
+    [[nodiscard]] std::string
+    BenchRegressionLine(std::string_view label,
+                        std::string_view source,
+                        double nanoseconds,
+                        const Progmasoft::Catch3::Runner::JsonValue &against);
+
     /// One line for each result, with the same columns for every run
     /// (RFC 4180).
     [[nodiscard]] std::string

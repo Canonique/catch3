@@ -1,6 +1,10 @@
 // Copyright (c) 2026 Progmasoft.
+// Copyright (c) 2027 Canonique.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #include "ResultsJson.hpp"
+
+#include <algorithm>
+#include <cstddef>
 
 namespace Progmasoft::Catch3::Runner
 {
@@ -273,6 +277,11 @@ namespace Progmasoft::Catch3::Runner
             value.Set("analysis", Strings(test.analysis));
         }
         SetText(value, "replayCommand", test.replayCommand);
+        if (!test.benchmarkRegressions.empty())
+        {
+            value.Set("benchmarkRegressions",
+                      Strings(test.benchmarkRegressions));
+        }
         value.Set("predictedDurationMicroseconds",
                   test.predictedDurationMicroseconds);
         value.Set("predictedFailureProbability",
@@ -320,6 +329,8 @@ namespace Progmasoft::Catch3::Runner
         test.signature = value["signature"].AsString();
         test.analysis = StringsFrom(value["analysis"]);
         test.replayCommand = value["replayCommand"].AsString();
+        test.benchmarkRegressions =
+            StringsFrom(value["benchmarkRegressions"]);
         test.predictedDurationMicroseconds =
             value["predictedDurationMicroseconds"].AsInteger();
         test.predictedFailureProbability =
@@ -363,6 +374,15 @@ namespace Progmasoft::Catch3::Runner
         totals.Set("assertionsPassed", summary.assertionsPassed);
         totals.Set("assertionsFailed", summary.assertionsFailed);
         totals.Set("testMicroseconds", summary.testMicroseconds);
+        const auto regressed = std::count_if(
+            run.tests.begin(), run.tests.end(), [](const TestResult &test) {
+                return !test.benchmarkRegressions.empty();
+            });
+        if (regressed > 0)
+        {
+            totals.Set("benchmarkRegressions",
+                       static_cast<std::size_t>(regressed));
+        }
         value.Set("summary", std::move(totals));
         value.Set("unmatchedSpecs", Strings(run.unmatchedSpecs));
         value.Set("notes", Strings(run.notes));

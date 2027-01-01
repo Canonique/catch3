@@ -123,8 +123,11 @@ namespace Canonique::Catch3::Detail
 #elif defined(__APPLE__)
             char model[256] = {};
             std::size_t size = sizeof(model) - 1U;
-            if (sysctlbyname(
-                    "machdep.cpu.brand_string", model, &size, nullptr, 0)
+            if (sysctlbyname("machdep.cpu.brand_string",
+                             model,
+                             &size,
+                             nullptr,
+                             0)
                 != 0)
             {
                 return {};
@@ -159,6 +162,8 @@ namespace Canonique::Catch3::Detail
         platform.Set("system", SystemName());
         platform.Set("architecture", ArchitectureName());
         const std::string processor = ProcessorName();
+        // Always empty only where no way to read the name is known.
+        // cppcheck-suppress knownConditionTrueFalse
         if (!processor.empty())
         {
             platform.Set("processor", Runner::ValidUtf8(processor));

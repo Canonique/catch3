@@ -470,7 +470,9 @@ namespace Progmasoft::Catch3
 
             // Before anything runs: a baseline that cannot be read stops here.
             auto gate = Canonique::Catch3::Runner::PrepareBenchGate(
-                options, HistoryDirectory(options, program), programName);
+                options,
+                HistoryDirectory(options, program),
+                programName);
             if (!gate)
             {
                 PrintError(gate.GetError().Message());
@@ -667,6 +669,7 @@ namespace Progmasoft::Catch3
             }
             console.Benchmarks().Use(std::move(*gate), commit);
             console.RunEnded(run);
+            console.Benchmarks().Mark(run);
 
             // Include planning notes (such as selection and prioritization
             // summaries) in machine-readable reports without printing them a
@@ -703,8 +706,10 @@ namespace Progmasoft::Catch3
             {
                 return Catch::UnmatchedTestSpecExitCode;
             }
-            return ExitCodeOf(
-                options, run, reportMissing, console.Benchmarks().Regressed());
+            return ExitCodeOf(options,
+                              run,
+                              reportMissing,
+                              console.Benchmarks().Regressed());
         }
     } // namespace
 

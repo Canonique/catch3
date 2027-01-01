@@ -402,9 +402,8 @@ namespace Canonique::Catch3::Runner
         void
         AddBaselineRemarks(Table &table, const JsonValue &run)
         {
-            std::string text
-                = "compared with the baseline '" + run["source"].AsString()
-                  + "'";
+            std::string text = "compared with the baseline '"
+                               + run["source"].AsString() + "'";
             if (Has(run, "commit"))
             {
                 text += " of commit " + run["commit"].AsString().substr(0, 12);
@@ -512,8 +511,9 @@ namespace Canonique::Catch3::Runner
                     rows,
                     [&](const Row &row) {
                         const JsonValue &against = (*row.result)["baselineRun"];
-                        return VerdictText(
-                            table, against, against["reason"].AsString());
+                        return VerdictText(table,
+                                           against,
+                                           against["reason"].AsString());
                     },
                     false);
                 AddBaselineRemarks(table, document["baselineRun"]);
@@ -609,6 +609,22 @@ namespace Canonique::Catch3::Runner
         }
 
     } // namespace
+
+    std::string
+    BenchRegressionLine(std::string_view label,
+                        std::string_view source,
+                        double nanoseconds,
+                        const JsonValue &against)
+    {
+        const auto share = [&against](std::string_view key) {
+            return SignedPercent(against[key].AsNumber());
+        };
+        return std::string{ label } + ": " + Duration(nanoseconds) + " against "
+               + Duration(against["nanosecondsPerIteration"].AsNumber())
+               + " in the baseline '" + std::string{ source } + "' ("
+               + share("relativeChange") + ", interval "
+               + share("relativeLower") + " to " + share("relativeUpper") + ")";
+    }
 
     std::string
     BenchTable(const JsonValue &document, BenchCounterMode counters)

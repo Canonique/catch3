@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -135,6 +136,11 @@ namespace Canonique::Catch3::Runner
             return regressed_;
         }
 
+        /// Say in the results of `run` which of their benchmarks are slower,
+        /// for the reports that are written after this one.
+        void
+        Mark(Progmasoft::Catch3::RunResult &run) const;
+
         /// The results, in short, for the history.
         [[nodiscard]] const std::vector<
             Progmasoft::Catch3::Runner::BenchTimeRecord> &
@@ -164,6 +170,8 @@ namespace Canonique::Catch3::Runner
         BenchGate gate_;
         std::string commit_;
         bool regressed_ = false;
+        /// The lines of the slower results, by test.
+        std::map<std::string, std::vector<std::string>> slower_;
         std::vector<Progmasoft::Catch3::Runner::BenchTimeRecord> history_;
     };
 } // namespace Canonique::Catch3::Runner

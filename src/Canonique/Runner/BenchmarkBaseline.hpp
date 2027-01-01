@@ -118,7 +118,8 @@ namespace Canonique::Catch3::Runner
     /// The results of a catch3-bench document, or why it cannot be compared
     /// with.
     [[nodiscard]] Progmasoft::Catch3::Runner::Expected<BenchMeasurements>
-    ReadBenchMeasurements(const Progmasoft::Catch3::Runner::JsonValue &document);
+    ReadBenchMeasurements(
+        const Progmasoft::Catch3::Runner::JsonValue &document);
 
     /// ReadBenchMeasurements of the report in `file`.
     [[nodiscard]] Progmasoft::Catch3::Runner::Expected<BenchMeasurements>
@@ -135,6 +136,8 @@ namespace Canonique::Catch3::Runner
         std::size_t compared = 0;
         /// Slower, and in a test that may fail the run.
         std::vector<std::string> regressions;
+        /// A line for each of those, by the test it is in.
+        std::map<std::string, std::vector<std::string>> regressedTests;
         /// Slower, but in a quarantined test.
         std::vector<std::string> quarantined;
         std::vector<std::string> onlyCurrent;

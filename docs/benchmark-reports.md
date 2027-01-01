@@ -2,12 +2,18 @@
 
 A test binary takes options for the [`Bench` and
 `BenchGroup`](micro-benchmarking.md#top) benchmarks in it, and writes what they
-found as a table, as JSON, as Markdown or as CSV.
+found as a table, as JSON, as Markdown or as CSV. It can measure each
+benchmark in several processes, compare a run with an earlier one and fail when
+a benchmark got slower.
 
 **Contents**<br>
 [Options](#options)<br>
 [Which setting wins](#which-setting-wins)<br>
 [What the switches do](#what-the-switches-do)<br>
+[Several processes](#several-processes)<br>
+[Baselines](#baselines)<br>
+[The regression gate](#the-regression-gate)<br>
+[History](#history)<br>
 [Formats](#formats)<br>
 [The JSON format](#the-json-format)<br>
 [The Markdown table](#the-markdown-table)<br>
@@ -15,7 +21,7 @@ found as a table, as JSON, as Markdown or as CSV.
 
 ## Options
 
-Each option is also a key of
+Each option except `--bench-baseline` is also a key of
 [`catch3.json`](progmasoft-runner.md#project-configuration), spelled without
 the dashes.
 
@@ -36,12 +42,15 @@ the dashes.
 | `--bench-threshold=PCT` | above 0, at most 100 | 3 |
 | `--bench-confidence=X` | above 0, below 1 | 0.95 |
 | `--bench-format=FORMAT` | `console`, `json`, `markdown`, `csv` | `console` |
+| `--bench-processes=N` | 1 to 64 | 1 |
+| `--bench-baseline=WHAT` | `save:NAME`, `compare:NAME` or a file | no comparison |
 
 Numbers are digits with at most one point: no sign, no exponent. A `--bench`
 option given twice is an error, and so is `--bench` with
 `--skip-benchmarks`. In `catch3.json` a switch takes `true`, a number is a JSON
 number, `bench-pin-cpu` is a whole number and `bench-interleave`,
-`bench-counters` and `bench-format` are strings.
+`bench-counters` and `bench-format` are strings. `bench-processes` is a whole
+number.
 
 These options do not change the [`BENCHMARK` macros](benchmarks.md#top), which
 have their own `--benchmark-*` options. Only `--bench`, which chooses tests,
@@ -114,11 +123,154 @@ governor, no pinning and an unoptimized build all warn.
 `--bench-no-assert` fails no test for a
 [budget](micro-benchmarking.md#budgets). The reports still say which were kept.
 
+## Several processes
+
+Where a program's code and data lie in memory changes how fast it runs, and it
+changes from one process to the next. One process measures one such layout,
+however long it measures. `--bench-processes=N` runs each test with benchmarks
+in N fresh processes, one after the other, and puts their samples together. Use
+5 or more to let chance even out. Each process calibrates and measures as a
+single run does, so the run takes about N times as long.
+
+A test tagged `[!benchmark]` runs N times. The runner learns that another test
+has benchmarks only when it has run, so such a test runs once more: once to
+find out, and then the N processes that are counted.
+
+| When | What happens |
+| --- | --- |
+| a process fails, crashes, times out or skips | no further process is started |
+| a process fails | the test fails; it is not retried and is not flaky |
+| `--in-process`, `--break` or `--repeat` is also typed | an error |
+| `catch3.json` says `bench-processes`, and one of those three is typed | one process |
+
+A retry would keep only the processes that happened to pass, and their numbers
+would not be those of the benchmark.
+
+The pooled results are computed like this:
+
+| Number | How |
+| --- | --- |
+| time, summary, throughput | over all samples of all processes |
+| throughput with `threads()` | the median of the processes |
+| interval of the median | a bootstrap that draws processes first, then samples of each |
+| comparison in a group or with a baseline | the same two steps for the interval of the shift |
+| `drifting` | true when any process drifted |
+| allocations, counters | the mean over the processes, weighted by what each measured |
+| instructions per cycle, per-thread summaries | the median of the processes |
+| budgets | the worst of the processes |
+| `iterations` and `stopReason` | those of the first process; each process calibrates for itself |
+
+The interval is wide when the processes disagree, even if each of them was
+steady. A comparison is `slower` only when the Mann-Whitney test finds a
+difference between the pooled samples and the whole interval, which counts how
+the processes differ, is above the threshold.
+
+The reports say how many processes there were. The table and the Markdown have
+a column `Process medians` with the lowest and the highest median and the
+number of processes, as `101 ns - 104 ns (5)`.
+
+## Baselines
+
+A baseline is the results of an earlier run, to compare a run with.
+
+```sh
+tests --bench --bench-processes=5 --bench-baseline=save:main
+# change the code, build again
+tests --bench --bench-processes=5 --bench-baseline=compare:main
+```
+
+| Value | What it does |
+| --- | --- |
+| `save:NAME` | keeps the results of this run as NAME |
+| `compare:NAME` | compares this run with the results kept as NAME |
+| a file | compares this run with a report in that file |
+
+The file of `compare` or of a path is read before any test runs. One that is
+missing, damaged, too large or written by a newer Catch3 stops the run with a
+message.
+
+`save:NAME` writes `<binary>.NAME.baseline.json` into the history directory:
+`.catch3` beside the binary, or what `--history` or `CATCH3_HISTORY` names.
+`--no-history` does not stop it, since you asked for the file. A NAME is up to
+64 letters, digits, `-`, `_` and `.`, with no `.` at either end, no `..` and
+no device name of Windows such as `NUL`. Saving replaces the file in one step.
+
+The file holds what this run measured and nothing else. Nothing is saved when a
+test failed, when a report could not be read, when no benchmark has a result,
+or in a run of one shard of several.
+
+A file of `--bench-format=json` is a baseline too:
+
+```sh
+tests --bench --bench-format=json > before.json
+tests --bench --bench-baseline=before.json
+```
+
+A report needs the samples of each result to be compared with. A report without
+`sampleNanoseconds`, as an earlier build wrote it, is an error that says so. A
+file is read as untrusted input. It may be 64 MiB, with 10000 results, 100000
+samples for a result and 2000000 in all, and every number in it has to be
+finite.
+
+Results are matched by test, benchmark, type, arguments, threads and
+candidate. A result that only one side has is named and does not fail.
+
+The single-file distribution has no benchmark engine. There
+`--bench-baseline` and `--bench-processes` above 1 are errors.
+
+## The regression gate
+
+With a baseline, every result gets the verdict of
+[the engine's comparison](micro-benchmarking.md#the-verdict): `faster`,
+`slower`, `equivalent` or `undecided`. `--bench-threshold` is the smallest
+difference that counts and `--bench-confidence` the confidence of the interval.
+Both are those of the current run.
+
+Only `slower` fails the run. The exit code is then 42, as for a failed test.
+The tests themselves keep their outcomes: their assertions held. A `slower`
+result in a [quarantined](progmasoft-runner.md#history-quarantine-and-analytics)
+test is named but fails nothing, unless `--quarantine=report`.
+
+| Exit code | When |
+| --- | --- |
+| 42 | a benchmark is slower, or a test failed |
+| 1 | the baseline could not be read, or could not be saved |
+
+The other reports of the runner say why the run failed:
+
+| Report | What it has |
+| --- | --- |
+| `--junit=FILE` | a `<failure type="benchmark-regression">` in the test case, with a line for each slower result, counted in `failures` |
+| `--json=FILE` | `benchmarkRegressions`: the lines in the test, and the number of such tests in `summary` |
+
+Neither changes without a baseline. `--trace` is a timeline and says nothing of
+the gate.
+
+Numbers of two different machines do not compare. The reports warn when the
+processor, the number of hardware threads, the system, the architecture, the
+compiler, the build type or the version of Catch3 differs, and when one side
+or both were measured in one process. A warning fails nothing.
+
+A gate is only as good as the machine. Measure both sides on the same quiet
+machine, with `--bench-processes=5` or more: with one process, the same program
+can come out as slower than itself. A shared CI runner can differ from one run to
+the next by more than the threshold.
+
+## History
+
+Each run that measures adds the time of up to 256 results to its record in the
+[history](progmasoft-runner.md#history-quarantine-and-analytics): the name, the
+median in nanoseconds, the number of samples and of processes. The record has
+the commit when the sources are in a Git repository. The history keeps the
+last 100 runs. `--no-history` adds nothing. The history is for your own tools;
+the gate compares with baselines only.
+
 ## Formats
 
 The report covers the runs of `Bench` and `BenchGroup`. Of a test that ran more
-than once, by a retry or `--repeat`, the last attempt counts. The results of
-`BENCHMARK` blocks are in the runner's `--json=FILE` report, not here.
+than once, by a retry or `--repeat`, the last attempt counts; with
+`--bench-processes`, every process does. The results of `BENCHMARK` blocks are
+in the runner's `--json=FILE` report, not here.
 
 With `console`, a table follows the run whenever a benchmark ran. With `-q`
 it does so only if `--bench` was given, on the command line or in
@@ -186,7 +338,23 @@ The document:
 | `version` | 1 |
 | `catch3` | the version of Catch3 |
 | `binary` | the name of the test binary |
+| `commit` | the commit of the sources; absent when there is none |
+| `processes` | what `--bench-processes` asked for, 1 without it |
+| `platform` | `system`, `architecture`, `processor`, `threads`, `compiler`, `build` |
+| `baselineRun` | with a baseline: see below |
 | `benchmarks` | one object for each run of a `Bench` or `BenchGroup` |
+
+`baselineRun` of the document:
+
+| Member | |
+| --- | --- |
+| `source` | the NAME or the file |
+| `commit` | the commit of the baseline, when it has one |
+| `compared` | how many results were compared |
+| `regressions` | the names of the slower results that fail the run |
+| `quarantined` | those in quarantine; absent when there are none |
+| `onlyCurrent`, `onlyBaseline` | the results that one side alone has |
+| `warnings` | why the numbers may not compare |
 
 A benchmark:
 
@@ -199,6 +367,7 @@ A benchmark:
 | `threshold` | the smallest difference that counts, 0.03 for 3% |
 | `clock` | `resolutionNanoseconds`, `measurementOverheadNanoseconds`, `iterationOverheadNanoseconds` |
 | `environment` | the audit: `check`, `verdict` (`ok`, `warning`, `unknown`) and `detail` |
+| `processes` | the number of processes that were pooled; absent for one run |
 | `cells` | one for each type, set of parameters and number of threads |
 
 A cell:
@@ -220,6 +389,9 @@ A result:
 | `iterations` | of one epoch on one thread |
 | `totalIterations` | of all epochs and threads |
 | `samples` | the number of measured epochs |
+| `sampleNanoseconds` | the time per iteration of each sample, process by process |
+| `processes`, `processSamples`, `processMedians` | when pooled: how many processes, and of each its number of samples and its median |
+| `baselineRun` | with a baseline: `verdict`, `reason`, `nanosecondsPerIteration` of the baseline, `relativeChange`, `relativeLower`, `relativeUpper`, `shiftNanoseconds`, `pValue`, `cliffsDelta`, `effectSize`, `processes` of the baseline |
 | `timeStatus` | `ok`, `within-overhead` or `below-resolution` |
 | `timeReason` | why there is no time, when the status is not `ok` |
 | `epochsWithinOverhead`, `epochsBelowResolution` | how many epochs were |
@@ -256,8 +428,11 @@ nothing](micro-benchmarking.md#when-a-result-says-nothing) are left out:
 
 A benchmark is named by its test case, its name and the candidate, each only
 when it differs. Columns appear when a result has something to show: the case
-(type, parameters, threads), bytes and items per second, the comparison,
-allocations, counters, scaling and budgets. `--bench-counters=auto` shows the
+(type, parameters, threads), the medians of the processes, bytes and items per
+second, the comparison in a group (`vs baseline`), the comparison with a saved
+run (`vs saved run`), allocations, counters, scaling and budgets. Below the
+table are the baseline that was compared with, the results that only it has,
+and its warnings. `--bench-counters=auto` shows the
 counters that counted something, `all` shows all eight with the reason of each
 missing one. Times and rates are rounded to about three digits; the warnings of
 the audit follow the table.
@@ -277,8 +452,15 @@ bytes_allocated_per_iteration, peak_live_bytes, allocations_reason,
 cpu_time_ns, cycles, instructions, branches, branch_misses, cache_misses,
 page_faults, context_switches, counters_reason, instructions_per_cycle,
 scaling_efficiency, scaling_reason, verdict, relative_change, relative_lower,
-relative_upper, p_value, effect_size, comparison_reason, budgets
+relative_upper, p_value, effect_size, comparison_reason, budgets,
+processes, process_median_min_ns, process_median_max_ns, saved_verdict,
+saved_ns_per_iteration, saved_relative_change, saved_relative_lower,
+saved_relative_upper, saved_p_value, saved_effect_size, saved_reason
 ```
+
+`verdict` to `comparison_reason` compare the candidates of a group. The
+`saved_` columns compare with a baseline and are empty without one. Results
+that only the baseline has are not lines of CSV; standard error names them.
 
 Numbers have every digit they have in JSON. `arguments` are separated by `;`,
 and `budgets` is `failed` when any failed, otherwise `unknown` when any is,

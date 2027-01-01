@@ -283,105 +283,105 @@ namespace Canonique::Catch3
 
     namespace Detail
     {
-// A bisection over the doubles finds the middle difference.
-    [[nodiscard]] double
-    MedianDifference(const WeightedSide &baseline,
-                     const WeightedSide &candidate,
-                     std::uint64_t pairs) noexcept
-    {
-        const std::uint64_t rank = pairs / 2U + pairs % 2U;
-        std::int64_t low
-            = OrderKey(candidate.values->front() - baseline.values->back());
-        std::int64_t high
-            = OrderKey(candidate.values->back() - baseline.values->front());
-        while (low < high)
+        // A bisection over the doubles finds the middle difference.
+        [[nodiscard]] double
+        MedianDifference(const WeightedSide &baseline,
+                         const WeightedSide &candidate,
+                         std::uint64_t pairs) noexcept
         {
-            const std::int64_t middle
-                = low
-                  + static_cast<std::int64_t>(
-                      (static_cast<std::uint64_t>(high)
-                       - static_cast<std::uint64_t>(low))
-                      / 2U);
-            if (CountDifferences(baseline, candidate, FromOrderKey(middle))
-                >= rank)
+            const std::uint64_t rank = pairs / 2U + pairs % 2U;
+            std::int64_t low
+                = OrderKey(candidate.values->front() - baseline.values->back());
+            std::int64_t high
+                = OrderKey(candidate.values->back() - baseline.values->front());
+            while (low < high)
             {
-                high = middle;
+                const std::int64_t middle
+                    = low
+                      + static_cast<std::int64_t>(
+                          (static_cast<std::uint64_t>(high)
+                           - static_cast<std::uint64_t>(low))
+                          / 2U);
+                if (CountDifferences(baseline, candidate, FromOrderKey(middle))
+                    >= rank)
+                {
+                    high = middle;
+                }
+                else
+                {
+                    low = middle + 1;
+                }
             }
-            else
+            const double first = FromOrderKey(low);
+            if (pairs % 2U != 0U
+                || CountDifferences(baseline, candidate, first) > rank)
             {
-                low = middle + 1;
+                return first;
             }
+            const double second = NextDifference(baseline, candidate, first);
+            // Scaled differences are below 2, so the sum cannot overflow, and
+            // swapping the sides gives exactly the negated result.
+            return 0.5 * (first + second);
         }
-        const double first = FromOrderKey(low);
-        if (pairs % 2U != 0U
-            || CountDifferences(baseline, candidate, first) > rank)
-        {
-            return first;
-        }
-        const double second = NextDifference(baseline, candidate, first);
-        // Scaled differences are below 2, so the sum cannot overflow, and
-        // swapping the sides gives exactly the negated result.
-        return 0.5 * (first + second);
-    }
 
-    [[nodiscard]] double
-    WeightedMedian(const WeightedSide &side, std::uint64_t total) noexcept
-    {
-        const auto at = [&side](std::uint64_t position) {
-            std::uint64_t seen = 0;
-            std::size_t index = 0;
-            while (index + 1U < side.values->size()
-                   && seen + (*side.weights)[index] <= position)
+        [[nodiscard]] double
+        WeightedMedian(const WeightedSide &side, std::uint64_t total) noexcept
+        {
+            const auto at = [&side](std::uint64_t position) {
+                std::uint64_t seen = 0;
+                std::size_t index = 0;
+                while (index + 1U < side.values->size()
+                       && seen + (*side.weights)[index] <= position)
+                {
+                    seen += (*side.weights)[index];
+                    ++index;
+                }
+                return (*side.values)[index];
+            };
+            const double upper = at(total / 2U);
+            const double lower = total % 2U != 0U ? upper : at(total / 2U - 1U);
+            return lower + 0.5 * (upper - lower);
+        }
+
+        [[nodiscard]] std::pair<double, double>
+        PercentileInterval(std::vector<double> &estimates, double tail)
+        {
+            std::sort(estimates.begin(), estimates.end());
+            return { SortedQuantile(estimates, tail),
+                     SortedQuantile(estimates, 1.0 - tail) };
+        }
+
+        [[nodiscard]] bool
+        IsValid(const BootstrapOptions &options) noexcept
+        {
+            return options.confidence > 0.0 && options.confidence < 1.0
+                   && options.resamples >= 100U;
+        }
+
+        [[nodiscard]] ComparisonVerdict
+        Judge(const SampleComparison &comparison,
+              const ComparisonOptions &options) noexcept
+        {
+            const double lower = comparison.shift.relativeLower;
+            const double upper = comparison.shift.relativeUpper;
+            const double effect = options.smallestEffect;
+            // Comparisons with NaN are false, which leaves it undecided.
+            const bool different = comparison.mannWhitney.pValue
+                                   < 1.0 - options.bootstrap.confidence;
+            if (different && lower > effect)
             {
-                seen += (*side.weights)[index];
-                ++index;
+                return ComparisonVerdict::kSlower;
             }
-            return (*side.values)[index];
-        };
-        const double upper = at(total / 2U);
-        const double lower = total % 2U != 0U ? upper : at(total / 2U - 1U);
-        return lower + 0.5 * (upper - lower);
-    }
-
-    [[nodiscard]] std::pair<double, double>
-    PercentileInterval(std::vector<double> &estimates, double tail)
-    {
-        std::sort(estimates.begin(), estimates.end());
-        return { SortedQuantile(estimates, tail),
-                 SortedQuantile(estimates, 1.0 - tail) };
-    }
-
-    [[nodiscard]] bool
-    IsValid(const BootstrapOptions &options) noexcept
-    {
-        return options.confidence > 0.0 && options.confidence < 1.0
-               && options.resamples >= 100U;
-    }
-
-    [[nodiscard]] ComparisonVerdict
-    Judge(const SampleComparison &comparison,
-          const ComparisonOptions &options) noexcept
-    {
-        const double lower = comparison.shift.relativeLower;
-        const double upper = comparison.shift.relativeUpper;
-        const double effect = options.smallestEffect;
-        // Comparisons with NaN are false, which leaves it undecided.
-        const bool different = comparison.mannWhitney.pValue
-                               < 1.0 - options.bootstrap.confidence;
-        if (different && lower > effect)
-        {
-            return ComparisonVerdict::kSlower;
+            if (different && upper < -effect)
+            {
+                return ComparisonVerdict::kFaster;
+            }
+            if (lower >= -effect && upper <= effect)
+            {
+                return ComparisonVerdict::kEquivalent;
+            }
+            return ComparisonVerdict::kUndecided;
         }
-        if (different && upper < -effect)
-        {
-            return ComparisonVerdict::kFaster;
-        }
-        if (lower >= -effect && upper <= effect)
-        {
-            return ComparisonVerdict::kEquivalent;
-        }
-        return ComparisonVerdict::kUndecided;
-    }
     } // namespace Detail
 
     using Detail::IsValid;

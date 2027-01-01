@@ -337,6 +337,9 @@ set(PROGMASOFT_RUNNER_FILES
   "${CATCH_DIR}/src/Progmasoft/Runner/RunnerModes.cpp"
   "${CATCH_DIR}/src/Progmasoft/Runner/RunnerSupport.cpp"
   "${CATCH_DIR}/src/Progmasoft/Runner/Scheduler.cpp"
+  "${CATCH_DIR}/src/Progmasoft/Runner/SchedulerClass.hpp"
+  "${CATCH_DIR}/src/Progmasoft/Runner/SchedulerVerdicts.cpp"
+  "${CATCH_DIR}/src/Progmasoft/Runner/SchedulerWorkers.cpp"
   "${CATCH_DIR}/src/Progmasoft/Runner/TemporaryDirectory.cpp"
 )
 

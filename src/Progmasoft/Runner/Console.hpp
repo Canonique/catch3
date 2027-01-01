@@ -3,13 +3,12 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #pragma once
 
-#include "Options.hpp"
-
 #include <Progmasoft/Catch3/Results.hpp>
-
 #include <cstddef>
 #include <cstdio>
 #include <string>
+
+#include "Options.hpp"
 
 namespace Progmasoft::Catch3::Runner
 {

@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Progmasoft.
+// Copyright (c) 2027 Canonique.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #include <Progmasoft/Catch3/Results.hpp>
 #include <Progmasoft/Catch3/XmlWriter.hpp>
@@ -189,6 +190,16 @@ namespace Progmasoft::Catch3
             }
         }
 
+        /// Whether a test is reported as skipped.
+        bool
+        IsLeftOut(const TestResult &test) noexcept
+        {
+            return test.outcome == Outcome::kSkipped ||
+                   test.outcome == Outcome::kBlocked ||
+                   test.outcome == Outcome::kNotRun ||
+                   test.outcome == Outcome::kUpToDate;
+        }
+
         void
         AddTestCase(pugi::xml_node suite,
                     const TestResult &test,
@@ -209,6 +220,7 @@ namespace Progmasoft::Catch3
             const Attempt *last =
                 test.attempts.empty() ? nullptr : &test.attempts.back();
             const bool failedRun = IsFailure(test.outcome);
+            const bool regressed = !test.benchmarkRegressions.empty();
             if (failedRun && last != nullptr)
             {
                 const bool error = test.outcome != Outcome::kFailed ||
@@ -229,13 +241,28 @@ namespace Progmasoft::Catch3
                 }
                 AddText(failure, details);
             }
-            else if (test.outcome == Outcome::kSkipped ||
-                     test.outcome == Outcome::kBlocked ||
-                     test.outcome == Outcome::kNotRun ||
-                     test.outcome == Outcome::kUpToDate)
+            else if (!regressed && IsLeftOut(test))
             {
                 AddAttribute(
                     node.append_child("skipped"), "message", SkipReason(test));
+            }
+            // The run fails for this, so a reader of this file alone has to
+            // see it, whatever the test's assertions said.
+            if (regressed)
+            {
+                pugi::xml_node failure = node.append_child("failure");
+                AddAttribute(failure,
+                             "message",
+                             std::to_string(test.benchmarkRegressions.size()) +
+                                 " benchmark result(s) slower than the "
+                                 "baseline");
+                AddAttribute(failure, "type", "benchmark-regression");
+                std::string details;
+                for (const auto &line : test.benchmarkRegressions)
+                {
+                    details += line + "\n";
+                }
+                AddText(failure, details);
             }
             // Every earlier failed attempt, so retries stay visible.
             for (std::size_t index = 0; index + 1 < test.attempts.size();
@@ -248,7 +275,8 @@ namespace Progmasoft::Catch3
                 }
                 AddEarlierAttempt(node,
                                   attempt,
-                                  failedRun ? "rerunFailure" : "flakyFailure");
+                                  failedRun || regressed ? "rerunFailure"
+                                                         : "flakyFailure");
             }
             if (last != nullptr && !last->standardOutput.empty())
             {
@@ -265,16 +293,31 @@ namespace Progmasoft::Catch3
                   const RunResult &run,
                   const RunSummary &summary)
         {
+            // A test whose only failure is a slower benchmark is counted as
+            // a failure, and no longer as skipped.
+            std::size_t slower = 0;
+            std::size_t slowerLeftOut = 0;
+            for (const auto &test : run.tests)
+            {
+                if (!test.benchmarkRegressions.empty() &&
+                    !IsFailure(test.outcome))
+                {
+                    ++slower;
+                    slowerLeftOut += IsLeftOut(test) ? 1 : 0;
+                }
+            }
             AddAttribute(node, "name", run.binary);
             AddAttribute(node, "tests", std::to_string(summary.tests));
-            AddAttribute(node, "failures", std::to_string(summary.failed));
+            AddAttribute(
+                node, "failures", std::to_string(summary.failed + slower));
             AddAttribute(node,
                          "errors",
                          std::to_string(summary.crashed + summary.timedOut));
             AddAttribute(node,
                          "skipped",
                          std::to_string(summary.skipped + summary.blocked +
-                                        summary.notRun + summary.upToDate));
+                                        summary.notRun + summary.upToDate -
+                                        slowerLeftOut));
             AddAttribute(node, "time", JUnitSeconds(run.wallMicroseconds));
         }
     } // namespace

@@ -402,9 +402,11 @@ namespace Progmasoft::Catch3::Runner
                    const std::filesystem::path &right);
 } // namespace Progmasoft::Catch3::Runner
 // Copyright (c) 2026 Progmasoft.
+// Copyright (c) 2027 Canonique.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // Copyright (c) 2026 Progmasoft.
+// Copyright (c) 2027 Canonique.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 
@@ -540,6 +542,9 @@ namespace Progmasoft::Catch3
         /// The runs of Bench and BenchGroup, each a catch3-bench entry in
         /// JSON.
         std::vector<std::string> benchmarkReports;
+        /// Whether this is one of the processes of --bench-processes, whose
+        /// reports are pooled.
+        bool benchmarkProcess = false;
         std::vector<SectionRecord> sections;
         /// What the test wrote to std::cout and std::cerr, captured.
         std::string standardOutput;
@@ -592,6 +597,10 @@ namespace Progmasoft::Catch3
         std::vector<std::string> analysis;
         /// A command line that runs the failure again the way it happened.
         std::string replayCommand;
+        /// The benchmark results of this test that are slower than in the
+        /// baseline and so fail the run, one line each. The outcome stays
+        /// that of the test's assertions; the reports say both.
+        std::vector<std::string> benchmarkRegressions;
         std::vector<Attempt> attempts;
         std::int64_t predictedDurationMicroseconds = 0;
         double predictedFailureProbability = 0.0;
@@ -946,6 +955,17 @@ namespace Progmasoft::Catch3::Runner
         PassStreak() const;
     };
 
+    /// The time of one benchmark result, as the history remembers it.
+    struct BenchTimeRecord final
+    {
+        /// The test, the benchmark and the cell.
+        std::string name;
+        /// Per iteration.
+        double nanoseconds = 0.0;
+        std::size_t samples = 0;
+        std::size_t processes = 1;
+    };
+
     /// One run, as the history remembers it.
     struct RunRecord final
     {
@@ -957,6 +977,8 @@ namespace Progmasoft::Catch3::Runner
         std::size_t tests = 0;
         std::size_t failed = 0;
         std::int64_t wallMicroseconds = 0;
+        /// Only the first of a run with very many are kept.
+        std::vector<BenchTimeRecord> benchmarks;
     };
 
     /// When to put a test into quarantine and let it out.
@@ -1234,6 +1256,153 @@ namespace Canonique::Catch3
 #include <cstdio>
 #include <functional>
 
+// Copyright (c) 2027 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+/// Baselines: kept results of an earlier run, and what a run is against them.
+/// A file of them is a catch3-bench document and is not trusted. Reading one
+/// needs no benchmark engine; comparing does.
+
+#include <set>
+
+
+namespace Canonique::Catch3::Runner
+{
+    /// What --bench-baseline asks for.
+    enum class BenchBaselineAction : std::uint8_t
+    {
+        kNone,
+        /// save:NAME
+        kSave,
+        /// compare:NAME
+        kCompare,
+        /// A file of a report.
+        kFile,
+    };
+
+    /// The value of --bench-baseline, taken apart.
+    struct BenchBaselineRequest final
+    {
+        BenchBaselineAction action = BenchBaselineAction::kNone;
+        /// The NAME, or for kFile the path.
+        std::string value;
+    };
+
+    /// What `text` asks for, or why it asks for nothing that can be done.
+    [[nodiscard]] Progmasoft::Catch3::Runner::Expected<BenchBaselineRequest>
+    ParseBenchBaseline(std::string_view text);
+
+    /// Whether `name` can be part of a file name on every system.
+    [[nodiscard]] bool
+    ValidBenchBaselineName(std::string_view name) noexcept;
+
+    /// The file of the baseline `name` of a test binary below `directory`.
+    [[nodiscard]] std::filesystem::path
+    BenchBaselineFile(const std::filesystem::path &directory,
+                      std::string_view binary,
+                      std::string_view name);
+
+    /// The limits a file of a report has to keep to be read.
+    inline constexpr std::uintmax_t kBenchBaselineBytes = 64U * 1024U * 1024U;
+    inline constexpr std::size_t kBenchBaselineItems = 10000;
+    inline constexpr std::size_t kBenchBaselineArguments = 64;
+    inline constexpr std::size_t kBenchBaselineText = 4096;
+    inline constexpr std::size_t kBenchBaselineSamples = 100000;
+    inline constexpr std::size_t kBenchBaselineAllSamples = 2000000;
+
+    /// One result of a report, as far as a comparison needs it.
+    struct BenchMeasured final
+    {
+        /// The benchmark and the cell, for people.
+        std::string label;
+        /// The samples of each process that measured.
+        std::vector<std::vector<double>> processes;
+        /// Empty when the report does not know the time.
+        std::optional<double> nanoseconds;
+    };
+
+    /// The results of one report.
+    struct BenchMeasurements final
+    {
+        /// The "platform" of the document; null when it says none.
+        Progmasoft::Catch3::Runner::JsonValue platform;
+        std::string catch3;
+        std::string commit;
+        /// By what makes a result the same one in another run.
+        std::map<std::string, BenchMeasured> results;
+    };
+
+    /// What makes the results of two runs the same one: the test, the
+    /// benchmark, the type, the arguments, the threads and the candidate.
+    /// Give every result of a document in order.
+    class BenchIdentities final
+    {
+    public:
+        struct Identity final
+        {
+            std::string key;
+            std::string label;
+        };
+
+        /// The next entry of the document.
+        void
+        Entry(const Progmasoft::Catch3::Runner::JsonValue &entry);
+
+        /// A result of `cell`, which is in the latest entry.
+        [[nodiscard]] Identity
+        Result(const Progmasoft::Catch3::Runner::JsonValue &cell,
+               const Progmasoft::Catch3::Runner::JsonValue &result);
+
+    private:
+        std::map<std::string, std::size_t> entries_;
+        std::map<std::string, std::size_t> results_;
+        std::string entry_;
+        std::string name_;
+        /// The name of the entry alone, which a lone candidate has too.
+        std::string benchmark_;
+    };
+
+    /// The results of a catch3-bench document, or why it cannot be compared
+    /// with.
+    [[nodiscard]] Progmasoft::Catch3::Runner::Expected<BenchMeasurements>
+    ReadBenchMeasurements(
+        const Progmasoft::Catch3::Runner::JsonValue &document);
+
+    /// ReadBenchMeasurements of the report in `file`.
+    [[nodiscard]] Progmasoft::Catch3::Runner::Expected<BenchMeasurements>
+    LoadBenchBaseline(const std::filesystem::path &file);
+
+    /// Write `document` to `file` in one step, if it can be read back.
+    [[nodiscard]] Progmasoft::Catch3::Runner::Status
+    SaveBenchBaseline(const std::filesystem::path &file,
+                      const Progmasoft::Catch3::Runner::JsonValue &document);
+
+    /// What a run is against a baseline, in short.
+    struct BenchComparisonSummary final
+    {
+        std::size_t compared = 0;
+        /// Slower, and in a test that may fail the run.
+        std::vector<std::string> regressions;
+        /// A line for each of those, by the test it is in.
+        std::map<std::string, std::vector<std::string>> regressedTests;
+        /// Slower, but in a quarantined test.
+        std::vector<std::string> quarantined;
+        std::vector<std::string> onlyCurrent;
+        std::vector<std::string> onlyBaseline;
+        /// Why the numbers of the two runs may not compare.
+        std::vector<std::string> warnings;
+    };
+
+    /// Compare every result of `document`, a document of this run, with the
+    /// baseline, and say so in it: a "baselineRun" in each result and one in
+    /// the document. `source` names the baseline; the tests named in
+    /// `quarantined` fail no run.
+    [[nodiscard]] BenchComparisonSummary
+    CompareBenchDocument(Progmasoft::Catch3::Runner::JsonValue &document,
+                         const BenchMeasurements &baseline,
+                         std::string_view source,
+                         const std::set<std::string> &quarantined);
+} // namespace Canonique::Catch3::Runner
 
 namespace Progmasoft::Catch3
 {
@@ -1262,6 +1431,15 @@ namespace Canonique::Catch3::Runner
         std::vector<std::string> forwardedProject;
         /// Whether the arguments being read are those of catch3.json.
         bool readingProject = false;
+        /// --bench-processes: the processes each benchmark runs in. Only the
+        /// runner reads it; a worker is not told.
+        std::size_t processes = 1;
+        /// Whether the command line said so. A catch3.json gives way to it,
+        /// and to --in-process and --repeat.
+        bool processesTyped = false;
+        /// --bench-baseline, which is of one run and so not a key of
+        /// catch3.json.
+        BenchBaselineRequest baseline;
     };
 
     /// What holds only once the command line and catch3.json are both read:
@@ -1269,6 +1447,24 @@ namespace Canonique::Catch3::Runner
     /// lets --bench choose its tests and run them one at a time.
     [[nodiscard]] Progmasoft::Catch3::Runner::Status
     FinishBenchOptions(Progmasoft::Catch3::Runner::Options &options);
+
+    /// What --bench-baseline asked for, made ready before anything runs.
+    struct BenchGate final
+    {
+        BenchBaselineRequest request;
+        /// The file to save to, or that was compared with.
+        std::filesystem::path file;
+        /// The baseline to compare with.
+        std::optional<BenchMeasurements> baseline;
+    };
+
+    /// Read the baseline that is to be compared with, so that one that cannot
+    /// be read stops the run before it measures. Baselines of a NAME are below
+    /// `directory`, each test binary its own.
+    [[nodiscard]] Progmasoft::Catch3::Runner::Expected<BenchGate>
+    PrepareBenchGate(const Progmasoft::Catch3::Runner::Options &options,
+                     const std::filesystem::path &directory,
+                     std::string_view binary);
 
     /// While it lives, the benchmarks of this process follow `options` and
     /// send each report to `send` as a "bench-report" message.
@@ -1305,11 +1501,36 @@ namespace Canonique::Catch3::Runner
         operator=(BenchOutput &&) = delete;
         ~BenchOutput();
 
+        /// What to do with the results besides reporting them, and the commit
+        /// they are of, which may be empty.
+        void
+        Use(BenchGate gate, std::string commit);
+
         /// Write the report of the run: a table to `console`, or the document
         /// to standard output. Of a test that ran more than once, the last
-        /// attempt counts.
+        /// attempt counts, or with --bench-processes every process.
         void
         Report(const Progmasoft::Catch3::RunResult &run, std::FILE *console);
+
+        /// Whether a benchmark is slower than in the baseline.
+        [[nodiscard]] bool
+        Regressed() const noexcept
+        {
+            return regressed_;
+        }
+
+        /// Say in the results of `run` which of their benchmarks are slower,
+        /// for the reports that are written after this one.
+        void
+        Mark(Progmasoft::Catch3::RunResult &run) const;
+
+        /// The results, in short, for the history.
+        [[nodiscard]] const std::vector<
+            Progmasoft::Catch3::Runner::BenchTimeRecord> &
+        History() const noexcept
+        {
+            return history_;
+        }
 
         /// Whether all of the report could be written.
         [[nodiscard]] bool
@@ -1319,10 +1540,22 @@ namespace Canonique::Catch3::Runner
         }
 
     private:
+        void
+        Save(const Progmasoft::Catch3::RunResult &run,
+             const Progmasoft::Catch3::Runner::JsonValue &document,
+             std::size_t broken,
+             std::FILE *console);
+
         const Progmasoft::Catch3::Runner::Options &options_;
         /// The real standard output, while it is reserved; else -1.
         int saved_ = -1;
         bool ok_ = true;
+        BenchGate gate_;
+        std::string commit_;
+        bool regressed_ = false;
+        /// The lines of the slower results, by test.
+        std::map<std::string, std::vector<std::string>> slower_;
+        std::vector<Progmasoft::Catch3::Runner::BenchTimeRecord> history_;
     };
 } // namespace Canonique::Catch3::Runner
 
@@ -1706,8 +1939,8 @@ namespace Progmasoft::Catch3::Runner
     QuoteTestSpec(const std::string &name);
 } // namespace Progmasoft::Catch3::Runner
 // Copyright (c) 2026 Progmasoft.
+// Copyright (c) 2027 Canonique.
 // SPDX-License-Identifier: LGPL-3.0-or-later
-
 
 
 
@@ -1742,6 +1975,13 @@ namespace Progmasoft::Catch3::Runner
         /// Text in a colour, when colours are on.
         [[nodiscard]] std::string
         Paint(std::string_view text, const char *colour) const;
+
+        /// The report of the benchmarks, which RunEnded writes.
+        [[nodiscard]] Canonique::Catch3::Runner::BenchOutput &
+        Benchmarks() noexcept
+        {
+            return benchmarks_;
+        }
 
         /// Whether the report of the benchmarks could be written.
         [[nodiscard]] bool
@@ -2596,6 +2836,100 @@ namespace Progmasoft::Catch3::Runner
     RunResultFromJson(const JsonValue &value);
 } // namespace Progmasoft::Catch3::Runner
 // Copyright (c) 2026 Progmasoft.
+// Copyright (c) 2027 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// What the files of the runner's front end share.
+
+
+
+namespace Progmasoft::Catch3::Runner::Cli
+{
+    void
+    PrintError(const std::string &message);
+
+    [[nodiscard]] std::filesystem::path
+    HistoryDirectory(const Runner::Options &options,
+                     const std::filesystem::path &program);
+
+    /// The file results are remembered in.
+    [[nodiscard]] std::filesystem::path
+    HistoryFileOf(const Runner::Options &options,
+                  const std::filesystem::path &program,
+                  const std::string &programName);
+
+    [[nodiscard]] std::filesystem::path
+    SourceDirectory(const Runner::Catalog &catalog);
+
+    [[nodiscard]] std::int64_t
+    UnixMilliseconds();
+
+    /// Writes the reports that were asked for; false when one is missing.
+    [[nodiscard]] bool
+    WriteReports(const Runner::Options &options, const RunResult &run);
+
+    void
+    SaveHistory(const std::filesystem::path &file,
+                const RunResult &run,
+                const std::string &commit,
+                const std::string &binaryFingerprint,
+                const std::map<std::string, std::string> &fingerprints,
+                std::vector<Runner::BenchTimeRecord> benchmarks = {});
+
+    /// `regressed`: a benchmark is slower than in the baseline, which fails
+    /// the run as a failed test does.
+    [[nodiscard]] int
+    ExitCodeOf(const Runner::Options &options,
+               const RunResult &run,
+               bool reportMissing,
+               bool regressed = false);
+
+    [[nodiscard]] bool
+    LoadCoverageMapIfRequested(
+        const Runner::Options &options,
+        std::optional<Canonique::Catch3::Runner::CoverageImpactMap> &out);
+
+    void
+    ReadChangesOnce(const Runner::Options &options,
+                    const Runner::Catalog &catalog,
+                    std::optional<Runner::Changes> &changes,
+                    std::vector<std::string> &notes);
+
+    int
+    List(const Runner::Options &options,
+         const Runner::Catalog &catalog,
+         const std::vector<std::size_t> &matched,
+         const std::string &programName);
+
+    [[nodiscard]] bool
+    ResolveListSelection(
+        const Runner::Options &options,
+        const Runner::Catalog &catalog,
+        const std::filesystem::path &historyFile,
+        const Canonique::Catch3::Runner::CoverageImpactMap *coverageMap,
+        std::optional<Runner::Changes> &changes,
+        std::vector<std::size_t> &matched,
+        std::vector<std::string> &notes);
+
+    /// What the history says about the tests: `--analytics`.
+    int
+    Analytics(const Runner::Options &options,
+              const Runner::History &history,
+              const std::filesystem::path &file);
+
+    int
+    Import(const Runner::Options &options,
+           const std::filesystem::path &program,
+           const std::string &programName);
+
+    int
+    Approve(const Runner::Options &options);
+
+    int
+    Mutate(const Runner::Options &options,
+           const std::filesystem::path &program);
+} // namespace Progmasoft::Catch3::Runner::Cli
+// Copyright (c) 2026 Progmasoft.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 
@@ -2641,11 +2975,22 @@ namespace Progmasoft::Catch3::Runner
             const SchedulerEvents &events);
 } // namespace Progmasoft::Catch3::Runner
 // Copyright (c) 2026 Progmasoft.
+// Copyright (c) 2027 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// The scheduler of a run. Its members are defined by what they do:
+// Scheduler.cpp queues and dispatches, SchedulerVerdicts.cpp says what
+// follows an attempt, and SchedulerWorkers.cpp talks to the workers.
+
+#include <condition_variable>
+#include <deque>
+
+// Copyright (c) 2026 Progmasoft.
+// Copyright (c) 2027 Canonique.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // The state the scheduler keeps of jobs, workers and tests.
 
-#include <deque>
 #include <thread>
 
 
@@ -2711,6 +3056,10 @@ namespace Progmasoft::Catch3::Runner::Scheduling
         /// Catalog indices to run first, in the same process.
         std::vector<std::size_t> before;
         bool fresh = false;
+        /// One of the processes of --bench-processes. It starts the program
+        /// anew: a fork of the runner would have the runner's address layout
+        /// and heap, which is what these processes are there to vary.
+        bool benchmarkProcess = false;
         std::optional<std::uint32_t> seed;
         /// For a probe: the tests that ran before it.
         std::vector<std::size_t> probeSequence;
@@ -2803,6 +3152,10 @@ namespace Progmasoft::Catch3::Runner::Scheduling
         std::size_t pendingJobs = 0;
         std::size_t retriesUsed = 0;
         std::size_t repeatsLeft = 0;
+        /// Whether the test runs in the processes of --bench-processes, and
+        /// how many of them are still to start.
+        bool benchmarking = false;
+        std::size_t benchProcessesLeft = 0;
         Bisection bisection;
     };
 
@@ -2994,6 +3347,211 @@ namespace Progmasoft::Catch3::Runner::Scheduling
         return false;
     }
 } // namespace Progmasoft::Catch3::Runner::Scheduling
+
+namespace Progmasoft::Catch3::Runner::Scheduling
+{
+    class Scheduler final
+    {
+    public:
+        Scheduler(const Options &options,
+                  const Plan &plan,
+                  const Catalog &catalog,
+                  std::string program,
+                  std::string programName,
+                  const SchedulerEvents &events);
+
+        ScheduleOutcome
+        Run();
+
+    private:
+        // Queue and dispatch.
+        void
+        Enqueue(Job job);
+
+        /// Whether the dependencies of a test have their verdicts:
+        /// returns false while one is still open.
+        bool
+        DependenciesSettled(std::size_t position) const;
+
+        bool
+        ResourcesFree(std::size_t position) const;
+
+        std::size_t
+        RunningCount() const;
+
+        /// The next job that may start now, removed from the queue.
+        std::optional<Job>
+        TakeRunnable();
+
+        /// Settles tests whose dependencies failed, and those left when
+        /// the run stops early.
+        void
+        SettleBlocked();
+
+        void
+        PopulatePrecededBy(const Worker &worker,
+                           std::size_t historyLength,
+                           Attempt &attempt) const;
+
+        bool
+        CanPipeline(const Job &job) const;
+
+        /// Starts the next step of a worker's job.
+        void
+        StartStep(Worker &worker, bool sendCommand = true);
+
+        void
+        SendPipelinedBatch(Worker &worker);
+
+        void
+        Assign(Worker &worker, Job job, bool sendCommand = true);
+
+        void
+        AssignPipelined(Worker &worker, Job job);
+
+        void
+        ReleaseJob(Worker &worker);
+
+        // Results.
+        /// An attempt of the job's target ended.
+        void
+        Complete(Worker &worker, Attempt attempt, std::size_t historyLength);
+
+        /// What follows an attempt: a repeat, a retry, a bisection, or
+        /// the verdict.
+        void
+        Decide(std::size_t position);
+
+        void
+        EnqueueBenchProcess(std::size_t position);
+
+        void
+        StartProbe(std::size_t position, std::vector<std::size_t> sequence);
+
+        void
+        ProbeEnded(const Job &job, bool failed);
+
+        void
+        NotifyRetry(std::size_t position);
+
+        /// Gives a test its verdict.
+        void
+        Finish(std::size_t position);
+
+        // Messages.
+        void
+        HandleLine(Worker &worker, std::string_view line);
+
+        void
+        HandleMessage(Worker &worker, const JsonValue &message);
+
+        /// The current step of a worker's job ended normally.
+        void
+        StepEnded(Worker &worker);
+
+        void
+        Quit(Worker &worker) const;
+
+        void
+        KillWorker(Worker &worker);
+
+        /// A worker's output closed: it ended, on purpose or not.
+        void
+        WorkerEnded(Worker &worker);
+
+        // Worker processes.
+        /// Where the coverage profile of the next attempt of `job` goes,
+        /// without its extension. Only an attempt that runs alone in its
+        /// process gets one: a job that runs other tests first would
+        /// count their lines as its own.
+        std::string
+        CoverageProfileFor(const Job &job) const;
+
+        Worker *
+        SpawnWorker(bool dedicated,
+                    std::optional<std::uint32_t> seed,
+                    std::string coverageProfile = {},
+                    bool startProgram = false);
+
+#if defined(_WIN32)
+        void
+        Push(Event event);
+#endif
+
+        Worker *
+        FindWorker(std::size_t id);
+
+        void
+        Dispatch();
+
+        void
+        StartPending();
+
+        void
+        CheckDeadlines();
+
+        Clock::time_point
+        NextDeadline() const;
+
+        bool
+        Done() const;
+
+        void
+        RunInWorkers();
+
+        void
+        HandleErrors(Worker &worker, std::string_view text);
+
+#if !defined(_WIN32)
+        void
+        PollWorkers();
+#endif
+
+#if defined(_WIN32)
+        void
+        Handle(Event &event);
+#endif
+
+        /// Collects workers whose streams have both closed.
+        void
+        Reap();
+
+        void
+        RunInProcess();
+
+        const Options &options_;
+        const Plan &plan_;
+        const Catalog &catalog_;
+        std::string program_;
+        std::string programName_;
+        const SchedulerEvents &events_;
+        Clock::time_point runStart_;
+        std::filesystem::path temporaryRoot_;
+        std::size_t maximumWorkers_ = 1;
+        std::size_t retryBudget_ = 0;
+        bool hasDependencies_ = false;
+        bool dependencyStateChanged_ = false;
+        bool canForkWorkers_ = false;
+        std::vector<TestState> states_;
+        std::deque<Job> queue_;
+        std::vector<std::unique_ptr<Worker>> workers_;
+        std::vector<std::size_t> pendingStart_;
+        std::set<std::string> heldResources_;
+        bool serialRunning_ = false;
+        std::size_t workersStarted_ = 0;
+        std::size_t startupFailures_ = 0;
+        std::string lastStartupOutput_;
+        bool infrastructureFailed_ = false;
+        bool stopping_ = false;
+        std::size_t failedTests_ = 0;
+        std::vector<std::string> notes_;
+#if defined(_WIN32)
+        std::mutex eventMutex_;
+        std::condition_variable eventReady_;
+        std::deque<Event> eventQueue_;
+#endif
+    };
+} // namespace Progmasoft::Catch3::Runner::Scheduling
 // Copyright (c) 2026 Progmasoft.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
@@ -3168,6 +3726,11 @@ namespace Canonique::Catch3::Runner
     [[nodiscard]] std::string
     ValidUtf8(std::string_view text);
 
+    /// A name on one line: control characters show as escapes, so that a name
+    /// cannot break a table or steer a terminal.
+    [[nodiscard]] std::string
+    Visible(std::string_view text);
+
     /// The catch3-bench document over `entries`, each with its "test".
     [[nodiscard]] Progmasoft::Catch3::Runner::JsonValue
     BenchDocument(std::string_view binary,
@@ -3183,6 +3746,14 @@ namespace Canonique::Catch3::Runner
     BenchMarkdown(const Progmasoft::Catch3::Runner::JsonValue &document,
                   BenchCounterMode counters);
 
+    /// What a report of failures says of one result that is slower than in
+    /// the baseline `source`. `against` is its "baselineRun".
+    [[nodiscard]] std::string
+    BenchRegressionLine(std::string_view label,
+                        std::string_view source,
+                        double nanoseconds,
+                        const Progmasoft::Catch3::Runner::JsonValue &against);
+
     /// One line for each result, with the same columns for every run
     /// (RFC 4180).
     [[nodiscard]] std::string
@@ -3194,6 +3765,7 @@ namespace Canonique::Catch3::Runner
 // What the writers of the tables and of CSV read from a catch3-bench
 // document. Not part of the interface.
 
+#include <algorithm>
 
 
 namespace Canonique::Catch3::Runner
@@ -3229,6 +3801,24 @@ namespace Canonique::Catch3::Runner
     Has(const JsonValue &object, std::string_view key)
     {
         return !object[key].IsNull();
+    }
+
+    /// The first names, and how many more there are.
+    inline std::string
+    Listed(const std::vector<std::string> &names)
+    {
+        constexpr std::size_t kShown = 20;
+        std::string text;
+        for (std::size_t index = 0; index < std::min(names.size(), kShown);
+             ++index)
+        {
+            text += (index == 0 ? "" : "; ") + names[index];
+        }
+        if (names.size() > kShown)
+        {
+            text += "; and " + std::to_string(names.size() - kShown) + " more";
+        }
+        return text;
     }
 
     /// The counter of that name in a result; null when it has none.
@@ -3684,7 +4274,6 @@ namespace Catch {
 
 
 
-#include <algorithm>
 
 namespace Catch {
     namespace Benchmark {
@@ -10995,6 +11584,7 @@ namespace Progmasoft::Catch3
     }
 } // namespace Progmasoft::Catch3
 // Copyright (c) 2026 Progmasoft.
+// Copyright (c) 2027 Canonique.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 #include "catch_amalgamated_third_party.hpp"
@@ -11180,6 +11770,16 @@ namespace Progmasoft::Catch3
             }
         }
 
+        /// Whether a test is reported as skipped.
+        bool
+        IsLeftOut(const TestResult &test) noexcept
+        {
+            return test.outcome == Outcome::kSkipped ||
+                   test.outcome == Outcome::kBlocked ||
+                   test.outcome == Outcome::kNotRun ||
+                   test.outcome == Outcome::kUpToDate;
+        }
+
         void
         AddTestCase(pugi::xml_node suite,
                     const TestResult &test,
@@ -11200,6 +11800,7 @@ namespace Progmasoft::Catch3
             const Attempt *last =
                 test.attempts.empty() ? nullptr : &test.attempts.back();
             const bool failedRun = IsFailure(test.outcome);
+            const bool regressed = !test.benchmarkRegressions.empty();
             if (failedRun && last != nullptr)
             {
                 const bool error = test.outcome != Outcome::kFailed ||
@@ -11220,13 +11821,28 @@ namespace Progmasoft::Catch3
                 }
                 AddText(failure, details);
             }
-            else if (test.outcome == Outcome::kSkipped ||
-                     test.outcome == Outcome::kBlocked ||
-                     test.outcome == Outcome::kNotRun ||
-                     test.outcome == Outcome::kUpToDate)
+            else if (!regressed && IsLeftOut(test))
             {
                 AddAttribute(
                     node.append_child("skipped"), "message", SkipReason(test));
+            }
+            // The run fails for this, so a reader of this file alone has to
+            // see it, whatever the test's assertions said.
+            if (regressed)
+            {
+                pugi::xml_node failure = node.append_child("failure");
+                AddAttribute(failure,
+                             "message",
+                             std::to_string(test.benchmarkRegressions.size()) +
+                                 " benchmark result(s) slower than the "
+                                 "baseline");
+                AddAttribute(failure, "type", "benchmark-regression");
+                std::string details;
+                for (const auto &line : test.benchmarkRegressions)
+                {
+                    details += line + "\n";
+                }
+                AddText(failure, details);
             }
             // Every earlier failed attempt, so retries stay visible.
             for (std::size_t index = 0; index + 1 < test.attempts.size();
@@ -11239,7 +11855,8 @@ namespace Progmasoft::Catch3
                 }
                 AddEarlierAttempt(node,
                                   attempt,
-                                  failedRun ? "rerunFailure" : "flakyFailure");
+                                  failedRun || regressed ? "rerunFailure"
+                                                         : "flakyFailure");
             }
             if (last != nullptr && !last->standardOutput.empty())
             {
@@ -11256,16 +11873,31 @@ namespace Progmasoft::Catch3
                   const RunResult &run,
                   const RunSummary &summary)
         {
+            // A test whose only failure is a slower benchmark is counted as
+            // a failure, and no longer as skipped.
+            std::size_t slower = 0;
+            std::size_t slowerLeftOut = 0;
+            for (const auto &test : run.tests)
+            {
+                if (!test.benchmarkRegressions.empty() &&
+                    !IsFailure(test.outcome))
+                {
+                    ++slower;
+                    slowerLeftOut += IsLeftOut(test) ? 1 : 0;
+                }
+            }
             AddAttribute(node, "name", run.binary);
             AddAttribute(node, "tests", std::to_string(summary.tests));
-            AddAttribute(node, "failures", std::to_string(summary.failed));
+            AddAttribute(
+                node, "failures", std::to_string(summary.failed + slower));
             AddAttribute(node,
                          "errors",
                          std::to_string(summary.crashed + summary.timedOut));
             AddAttribute(node,
                          "skipped",
                          std::to_string(summary.skipped + summary.blocked +
-                                        summary.notRun + summary.upToDate));
+                                        summary.notRun + summary.upToDate -
+                                        slowerLeftOut));
             AddAttribute(node, "time", JUnitSeconds(run.wallMicroseconds));
         }
     } // namespace
@@ -12179,7 +12811,6 @@ namespace Progmasoft::Catch3::Runner
 } // namespace Progmasoft::Catch3::Runner
 // Copyright (c) 2026 Progmasoft.
 // SPDX-License-Identifier: LGPL-3.0-or-later
-#include <set>
 
 
 namespace Progmasoft::Catch3::Runner
@@ -15488,6 +16119,7 @@ namespace Progmasoft::Catch3::Runner
     }
 } // namespace Progmasoft::Catch3::Runner
 // Copyright (c) 2026 Progmasoft.
+// Copyright (c) 2027 Canonique.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 
@@ -15498,6 +16130,7 @@ namespace Progmasoft::Catch3::Runner
         constexpr int kHistoryVersion = 1;
         constexpr std::size_t kRecordsPerTest = 50;
         constexpr std::size_t kRunsKept = 100;
+        constexpr std::size_t kBenchmarksKept = 256;
 
         /// Runs that did not finish on their own say nothing about how long
         /// the test takes.
@@ -15780,6 +16413,10 @@ namespace Progmasoft::Catch3::Runner
                    const QuarantinePolicy &policy)
     {
         record.id = nextRun_++;
+        if (record.benchmarks.size() > kBenchmarksKept)
+        {
+            record.benchmarks.resize(kBenchmarksKept);
+        }
         runs_.push_back(record);
         if (runs_.size() > kRunsKept)
         {
@@ -15879,6 +16516,20 @@ namespace Progmasoft::Catch3::Runner
             item.Set("tests", run.tests);
             item.Set("failed", run.failed);
             item.Set("wall", run.wallMicroseconds);
+            if (!run.benchmarks.empty())
+            {
+                JsonValue benchmarks = JsonValue::Array();
+                for (const auto &benchmark : run.benchmarks)
+                {
+                    JsonValue one = JsonValue::Object();
+                    one.Set("name", benchmark.name);
+                    one.Set("nanoseconds", benchmark.nanoseconds);
+                    one.Set("samples", benchmark.samples);
+                    one.Set("processes", benchmark.processes);
+                    benchmarks.Append(std::move(one));
+                }
+                item.Set("benchmarks", std::move(benchmarks));
+            }
             runs.Append(std::move(item));
         }
         value.Set("runs", std::move(runs));
@@ -15944,7 +16595,22 @@ namespace Progmasoft::Catch3::Runner
             run.tests = static_cast<std::size_t>(item["tests"].AsUnsigned());
             run.failed = static_cast<std::size_t>(item["failed"].AsUnsigned());
             run.wallMicroseconds = item["wall"].AsInteger();
-            history.runs_.push_back(run);
+            for (const auto &one : item["benchmarks"].Items())
+            {
+                if (run.benchmarks.size() >= kBenchmarksKept)
+                {
+                    break;
+                }
+                BenchTimeRecord benchmark;
+                benchmark.name = one["name"].AsString();
+                benchmark.nanoseconds = one["nanoseconds"].AsNumber();
+                benchmark.samples
+                    = static_cast<std::size_t>(one["samples"].AsUnsigned());
+                benchmark.processes
+                    = static_cast<std::size_t>(one["processes"].AsUnsigned());
+                run.benchmarks.push_back(std::move(benchmark));
+            }
+            history.runs_.push_back(std::move(run));
         }
         for (const auto &[key, item] : value["tests"].Members())
         {
@@ -20535,6 +21201,7 @@ namespace Progmasoft::Catch3::Runner
     }
 } // namespace Progmasoft::Catch3::Runner
 // Copyright (c) 2026 Progmasoft.
+// Copyright (c) 2027 Canonique.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 
@@ -20637,6 +21304,7 @@ namespace Progmasoft::Catch3::Runner
                 { "bench-threshold", ValueKind::kNumber },
                 { "bench-confidence", ValueKind::kNumber },
                 { "bench-format", ValueKind::kWord },
+                { "bench-processes", ValueKind::kCount },
                 // History and analysis.
                 { "history", ValueKind::kPathOrFalse },
                 { "property-database", ValueKind::kPath },
@@ -20659,6 +21327,7 @@ namespace Progmasoft::Catch3::Runner
 
         /// Options that describe one run rather than a project.
         constexpr std::string_view kCommandLineOnly[] = {
+            "bench-baseline",
             "section",
             "generator-index",
             "path-filter",
@@ -22640,7 +23309,9 @@ namespace Progmasoft::Catch3::Runner
     }
 } // namespace Progmasoft::Catch3::Runner
 // Copyright (c) 2026 Progmasoft.
+// Copyright (c) 2027 Canonique.
 // SPDX-License-Identifier: LGPL-3.0-or-later
+
 
 namespace Progmasoft::Catch3::Runner
 {
@@ -22913,6 +23584,11 @@ namespace Progmasoft::Catch3::Runner
             value.Set("analysis", Strings(test.analysis));
         }
         SetText(value, "replayCommand", test.replayCommand);
+        if (!test.benchmarkRegressions.empty())
+        {
+            value.Set("benchmarkRegressions",
+                      Strings(test.benchmarkRegressions));
+        }
         value.Set("predictedDurationMicroseconds",
                   test.predictedDurationMicroseconds);
         value.Set("predictedFailureProbability",
@@ -22960,6 +23636,8 @@ namespace Progmasoft::Catch3::Runner
         test.signature = value["signature"].AsString();
         test.analysis = StringsFrom(value["analysis"]);
         test.replayCommand = value["replayCommand"].AsString();
+        test.benchmarkRegressions =
+            StringsFrom(value["benchmarkRegressions"]);
         test.predictedDurationMicroseconds =
             value["predictedDurationMicroseconds"].AsInteger();
         test.predictedFailureProbability =
@@ -23003,6 +23681,15 @@ namespace Progmasoft::Catch3::Runner
         totals.Set("assertionsPassed", summary.assertionsPassed);
         totals.Set("assertionsFailed", summary.assertionsFailed);
         totals.Set("testMicroseconds", summary.testMicroseconds);
+        const auto regressed = std::count_if(
+            run.tests.begin(), run.tests.end(), [](const TestResult &test) {
+                return !test.benchmarkRegressions.empty();
+            });
+        if (regressed > 0)
+        {
+            totals.Set("benchmarkRegressions",
+                       static_cast<std::size_t>(regressed));
+        }
         value.Set("summary", std::move(totals));
         value.Set("unmatchedSpecs", Strings(run.unmatchedSpecs));
         value.Set("notes", Strings(run.notes));
@@ -23049,6 +23736,7 @@ namespace Progmasoft::Catch3::Runner
     }
 } // namespace Progmasoft::Catch3::Runner
 // Copyright (c) 2026 Progmasoft.
+// Copyright (c) 2027 Canonique.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 
@@ -23056,13 +23744,22 @@ namespace Progmasoft::Catch3
 {
     namespace
     {
-        using Runner::JsonValue;
-
-        void
-        PrintError(const std::string &message)
-        {
-            std::fprintf(stderr, "error: %s\n", message.c_str());
-        }
+        using Runner::Cli::Analytics;
+        using Runner::Cli::Approve;
+        using Runner::Cli::ExitCodeOf;
+        using Runner::Cli::HistoryDirectory;
+        using Runner::Cli::HistoryFileOf;
+        using Runner::Cli::Import;
+        using Runner::Cli::List;
+        using Runner::Cli::LoadCoverageMapIfRequested;
+        using Runner::Cli::Mutate;
+        using Runner::Cli::PrintError;
+        using Runner::Cli::ReadChangesOnce;
+        using Runner::Cli::ResolveListSelection;
+        using Runner::Cli::SaveHistory;
+        using Runner::Cli::SourceDirectory;
+        using Runner::Cli::UnixMilliseconds;
+        using Runner::Cli::WriteReports;
 
         /// Problems found while the tests registered, such as two tests of
         /// the same name; reported before anything runs.
@@ -23177,818 +23874,6 @@ namespace Progmasoft::Catch3
                 // A sandboxed test has nowhere lasting to keep history.
                 options.historyEnabled = false;
             }
-        }
-
-        std::filesystem::path
-        HistoryDirectory(const Runner::Options &options,
-                         const std::filesystem::path &program)
-        {
-            if (!options.historyDirectory.empty())
-            {
-                return options.historyDirectory;
-            }
-            std::string fromEnvironment
-                = Runner::ReadEnvironment("CATCH3_HISTORY");
-            if (!fromEnvironment.empty())
-            {
-                return fromEnvironment;
-            }
-            return program.parent_path() / ".catch3";
-        }
-
-        JsonValue
-        Strings(const std::vector<std::string> &values)
-        {
-            JsonValue array = JsonValue::Array();
-            for (const auto &value : values)
-            {
-                array.Append(value);
-            }
-            return array;
-        }
-
-        /// The discovery protocol: what `--list=json` prints. Its shape is
-        /// fixed for a given version; IDE adapters and CMake read it.
-        std::string
-        ListJson(const Runner::Catalog &catalog,
-                 const std::vector<std::size_t> &matched,
-                 const std::string &programName)
-        {
-            JsonValue list = JsonValue::Object();
-            list.Set("format", "catch3-tests");
-            list.Set("version", 1);
-            list.Set("binary", programName);
-            list.Set("catch3", kVersion);
-            JsonValue tests = JsonValue::Array();
-            for (const std::size_t index : matched)
-            {
-                const auto &entry = catalog.Tests()[index];
-                JsonValue test = JsonValue::Object();
-                test.Set("id", entry.key);
-                test.Set("name", entry.name);
-                test.Set("className", entry.className);
-                test.Set("file", entry.file);
-                test.Set("line", entry.line);
-                test.Set("tags", Strings(entry.tags));
-                test.Set("hidden", entry.hidden);
-                test.Set("serial", entry.serial);
-                test.Set("isolated", entry.isolated);
-                test.Set("quarantined", entry.quarantined);
-                test.Set("resources", Strings(entry.resources));
-                test.Set("dependsOn", Strings(entry.dependsOn));
-                if (entry.timeout)
-                {
-                    test.Set("timeoutSeconds",
-                             static_cast<double>(entry.timeout->count())
-                                 / 1000.0);
-                }
-                if (entry.retries)
-                {
-                    test.Set("retries", *entry.retries);
-                }
-                tests.Append(std::move(test));
-            }
-            list.Set("tests", std::move(tests));
-            return list.ToPrettyString();
-        }
-
-        int
-        List(const Runner::Options &options,
-             const Runner::Catalog &catalog,
-             const std::vector<std::size_t> &matched,
-             const std::string &programName)
-        {
-            if (options.mode == Runner::Mode::kListTags)
-            {
-                std::map<std::string, std::size_t> counts;
-                for (const std::size_t index : matched)
-                {
-                    for (const auto &tag : catalog.Tests()[index].tags)
-                    {
-                        ++counts[tag];
-                    }
-                }
-                for (const auto &[tag, count] : counts)
-                {
-                    std::printf("%6zu  [%s]\n", count, tag.c_str());
-                }
-                std::printf("%zu tag(s)\n", counts.size());
-                return 0;
-            }
-            switch (options.listFormat)
-            {
-                case Runner::ListFormat::kJson:
-                    std::fputs(ListJson(catalog, matched, programName).c_str(),
-                               stdout);
-                    break;
-                case Runner::ListFormat::kNames:
-                {
-                    std::string out;
-                    out.reserve(matched.size() * 32);
-                    for (const std::size_t index : matched)
-                    {
-                        out.append(catalog.Tests()[index].name);
-                        out.push_back('\n');
-                    }
-                    if (!out.empty())
-                    {
-                        std::fwrite(out.data(), 1, out.size(), stdout);
-                    }
-                    break;
-                }
-                case Runner::ListFormat::kText:
-                    for (const std::size_t index : matched)
-                    {
-                        const auto &entry = catalog.Tests()[index];
-                        std::string tags;
-                        for (const auto &tag : entry.tags)
-                        {
-                            tags += "[" + tag + "]";
-                        }
-                        std::printf("%s\n    %s:%zu\n",
-                                    entry.name.c_str(),
-                                    entry.file.c_str(),
-                                    entry.line);
-                        if (!tags.empty())
-                        {
-                            std::printf("    %s\n", tags.c_str());
-                        }
-                    }
-                    std::printf("%zu matching test(s)\n", matched.size());
-                    break;
-            }
-            return 0;
-        }
-
-        std::string
-        FormatMicroseconds(std::int64_t microseconds)
-        {
-            char buffer[32];
-            std::snprintf(buffer,
-                          sizeof(buffer),
-                          "%.3f s",
-                          static_cast<double>(microseconds) / 1e6);
-            return buffer;
-        }
-
-        /// What the history says about the tests: `--analytics`.
-        int
-        Analytics(const Runner::Options &options,
-                  const Runner::History &history,
-                  const std::filesystem::path &file)
-        {
-            struct Row
-            {
-                std::string key;
-                double failureRate = 0.0;
-                std::size_t runs = 0;
-                std::size_t flakyEvents = 0;
-                std::int64_t median = 0;
-                std::int64_t recentMedian = 0;
-                std::int64_t olderMedian = 0;
-                std::string quarantine;
-            };
-            std::vector<Row> rows;
-            for (const auto &[key, test] : history.Tests())
-            {
-                Row row;
-                row.key = key;
-                std::size_t failures = 0;
-                std::vector<std::int64_t> recent;
-                std::vector<std::int64_t> older;
-                std::size_t position = 0;
-                for (auto record = test.records.rbegin();
-                     record != test.records.rend();
-                     ++record, ++position)
-                {
-                    ++row.runs;
-                    failures += IsFailure(record->outcome) ? 1 : 0;
-                    if (record->outcome == Outcome::kPassed)
-                    {
-                        (position < 5 ? recent : older)
-                            .push_back(record->durationMicroseconds);
-                    }
-                }
-                const auto median = [](std::vector<std::int64_t> values) {
-                    if (values.empty())
-                    {
-                        return std::int64_t{ 0 };
-                    }
-                    std::sort(values.begin(), values.end());
-                    return values[values.size() / 2];
-                };
-                row.failureRate = row.runs == 0
-                                      ? 0.0
-                                      : static_cast<double>(failures)
-                                            / static_cast<double>(row.runs);
-                row.flakyEvents = test.FlakyEvents(20);
-                row.median = test.DurationPercentile(0.5).value_or(0);
-                row.recentMedian = median(recent);
-                row.olderMedian = median(older);
-                if (test.quarantine)
-                {
-                    row.quarantine = test.quarantine->reason;
-                }
-                rows.push_back(std::move(row));
-            }
-            const auto top = [&](auto key, std::size_t count) {
-                std::vector<const Row *> ordered;
-                ordered.reserve(rows.size());
-                for (const auto &row : rows)
-                {
-                    ordered.push_back(&row);
-                }
-                std::stable_sort(ordered.begin(),
-                                 ordered.end(),
-                                 [&](const Row *left, const Row *right) {
-                                     return key(*left) > key(*right);
-                                 });
-                ordered.resize(std::min(count, ordered.size()));
-                return ordered;
-            };
-            const auto flaky = top(
-                [](const Row &row) {
-                    return static_cast<double>(row.flakyEvents);
-                },
-                10);
-            const auto failing = top(
-                [](const Row &row) {
-                    return row.failureRate;
-                },
-                10);
-            const auto slowest = top(
-                [](const Row &row) {
-                    return static_cast<double>(row.median);
-                },
-                10);
-            const auto slower = top(
-                [](const Row &row) {
-                    return row.olderMedian > 0
-                               ? static_cast<double>(row.recentMedian)
-                                     / static_cast<double>(row.olderMedian)
-                               : 0.0;
-                },
-                10);
-
-            if (options.analyticsJson)
-            {
-                JsonValue report = JsonValue::Object();
-                report.Set("format", "catch3-analytics");
-                report.Set("version", 1);
-                report.Set("runs", history.Runs().size());
-                report.Set("tests", rows.size());
-                JsonValue tests = JsonValue::Array();
-                for (const auto &row : rows)
-                {
-                    JsonValue item = JsonValue::Object();
-                    item.Set("id", row.key);
-                    item.Set("runs", row.runs);
-                    item.Set("failureRate", row.failureRate);
-                    item.Set("flakyEvents", row.flakyEvents);
-                    item.Set("medianMicroseconds", row.median);
-                    item.Set("recentMedianMicroseconds", row.recentMedian);
-                    item.Set("olderMedianMicroseconds", row.olderMedian);
-                    if (!row.quarantine.empty())
-                    {
-                        item.Set("quarantine", row.quarantine);
-                    }
-                    tests.Append(std::move(item));
-                }
-                report.Set("tests", std::move(tests));
-                std::fputs(report.ToPrettyString().c_str(), stdout);
-                return 0;
-            }
-            std::printf("history: %s\n%zu run(s), %zu test(s)\n",
-                        file.string().c_str(),
-                        history.Runs().size(),
-                        rows.size());
-            std::printf("\nflaky (last 20 runs):\n");
-            for (const Row *row : flaky)
-            {
-                if (row->flakyEvents > 0)
-                {
-                    std::printf("  %3zu  %s\n",
-                                row->flakyEvents,
-                                row->key.c_str());
-                }
-            }
-            std::printf("\nin quarantine:\n");
-            for (const auto &row : rows)
-            {
-                if (!row.quarantine.empty())
-                {
-                    std::printf("  %s: %s\n",
-                                row.key.c_str(),
-                                row.quarantine.c_str());
-                }
-            }
-            std::printf("\nfailing most often:\n");
-            for (const Row *row : failing)
-            {
-                if (row->failureRate > 0.0)
-                {
-                    std::printf("  %3.0f%%  %s\n",
-                                row->failureRate * 100.0,
-                                row->key.c_str());
-                }
-            }
-            std::printf("\nslowest (median):\n");
-            for (const Row *row : slowest)
-            {
-                std::printf("  %10s  %s\n",
-                            FormatMicroseconds(row->median).c_str(),
-                            row->key.c_str());
-            }
-            std::printf(
-                "\ngetting slower (last 5 runs against the 15 before):\n");
-            for (const Row *row : slower)
-            {
-                if (row->olderMedian > 0
-                    && row->recentMedian > row->olderMedian * 3 / 2)
-                {
-                    std::printf("  %10s -> %-10s  %s\n",
-                                FormatMicroseconds(row->olderMedian).c_str(),
-                                FormatMicroseconds(row->recentMedian).c_str(),
-                                row->key.c_str());
-                }
-            }
-            return 0;
-        }
-
-        std::filesystem::path
-        SourceDirectory(const Runner::Catalog &catalog)
-        {
-            for (const auto &entry : catalog.Tests())
-            {
-                const std::filesystem::path file{ entry.file };
-                if (file.is_absolute())
-                {
-                    return file.parent_path();
-                }
-            }
-            std::error_code error;
-            return std::filesystem::current_path(error);
-        }
-
-        std::int64_t
-        UnixMilliseconds()
-        {
-            return std::chrono::duration_cast<std::chrono::milliseconds>(
-                       std::chrono::system_clock::now().time_since_epoch())
-                .count();
-        }
-
-        /// Writes the reports that were asked for. One that is missing would
-        /// let a build server miss the run, so it fails the run.
-        bool
-        WriteReports(const Runner::Options &options, const RunResult &run)
-        {
-            bool written = true;
-            const auto write = [&](const std::string &path,
-                                   const std::string &contents) {
-                if (auto status = Runner::WriteFileAtomically(path, contents);
-                    !status)
-                {
-                    PrintError(status.GetError().Message());
-                    written = false;
-                }
-            };
-            if (!options.junitPath.empty())
-            {
-                write(options.junitPath, JUnitXmlWriter::ToString(run));
-            }
-            if (!options.jsonPath.empty())
-            {
-                write(options.jsonPath, Runner::ToJson(run).ToPrettyString());
-            }
-            if (!options.tracePath.empty())
-            {
-                write(options.tracePath, Runner::TraceJson(run));
-            }
-            return written;
-        }
-
-        void
-        SaveHistory(const std::filesystem::path &file,
-                    const RunResult &run,
-                    const std::string &commit,
-                    const std::string &binaryFingerprint,
-                    const std::map<std::string, std::string> &fingerprints)
-        {
-            if (run.tests.empty())
-            {
-                return;
-            }
-            Runner::RunRecord record;
-            record.unixMilliseconds = run.startUnixMilliseconds;
-            record.commit = commit;
-            record.binaryFingerprint = binaryFingerprint;
-            record.seed = run.seed;
-            record.tests = run.tests.size();
-            record.wallMicroseconds = run.wallMicroseconds;
-            for (const auto &test : run.tests)
-            {
-                record.failed += test.FailsRun() ? 1 : 0;
-            }
-            auto committed
-                = Runner::History::Commit(file, run, record, fingerprints, {});
-            if (!committed)
-            {
-                std::fprintf(stderr,
-                             "warning: the history was not saved: %s\n",
-                             committed.GetError().Message().c_str());
-            }
-        }
-
-        int
-        ExitCodeOf(const Runner::Options &options,
-                   const RunResult &run,
-                   bool reportMissing)
-        {
-            const bool quarantineCounts
-                = options.quarantine == Runner::QuarantineMode::kReport;
-            bool failed = false;
-            std::size_t ran = 0;
-            std::size_t skipped = 0;
-            for (const auto &test : run.tests)
-            {
-                if (test.outcome != Outcome::kUpToDate)
-                {
-                    ++ran;
-                }
-                skipped += test.outcome == Outcome::kSkipped ? 1 : 0;
-                failed = failed || test.FailsRun()
-                         || (quarantineCounts && test.quarantined
-                             && IsFailure(test.outcome));
-            }
-            if (failed)
-            {
-                return Catch::TestFailureExitCode;
-            }
-            if (reportMissing)
-            {
-                return Catch::UnspecifiedErrorExitCode;
-            }
-            if (run.tests.empty() && !options.allowNoTests)
-            {
-                return Catch::NoTestsRunExitCode;
-            }
-            if (ran > 0 && skipped == ran && !options.allowNoTests)
-            {
-                return Catch::AllTestsSkippedExitCode;
-            }
-            return 0;
-        }
-
-        /// The file results are remembered in.
-        std::filesystem::path
-        HistoryFileOf(const Runner::Options &options,
-                      const std::filesystem::path &program,
-                      const std::string &programName)
-        {
-            std::string name = programName;
-            if (options.mode == Runner::Mode::kImport
-                || (options.mode == Runner::Mode::kAnalytics
-                    && !options.importName.empty()))
-            {
-                name = options.importName.empty() ? "imported"
-                                                  : options.importName;
-            }
-            return Runner::HistoryFile(HistoryDirectory(options, program),
-                                       name);
-        }
-
-        /// Reports of other frameworks: `--import`. What they say goes
-        /// through the analysis, the history and the reports of a run.
-        int
-        Import(const Runner::Options &options,
-               const std::filesystem::path &program,
-               const std::string &programName)
-        {
-            std::vector<TestResult> imported;
-            for (const auto &file : options.importFiles)
-            {
-                auto text = Runner::ReadFile(file);
-                if (!text)
-                {
-                    PrintError(text.GetError().Message());
-                    return Catch::UnspecifiedErrorExitCode;
-                }
-                auto tests = Runner::ParseImport(
-                    *text,
-                    options.importFormat,
-                    std::filesystem::path{ file }.generic_string());
-                if (!tests)
-                {
-                    PrintError(tests.GetError().Context(file).Message());
-                    return Catch::UnspecifiedErrorExitCode;
-                }
-                imported.insert(imported.end(),
-                                std::make_move_iterator(tests->begin()),
-                                std::make_move_iterator(tests->end()));
-            }
-
-            const std::filesystem::path historyFile
-                = HistoryFileOf(options, program, programName);
-            Runner::History history;
-            RunResult run;
-            run.binary
-                = options.importName.empty() ? "imported" : options.importName;
-            if (options.historyEnabled)
-            {
-                auto loaded = Runner::History::Load(historyFile);
-                if (loaded)
-                {
-                    history = std::move(*loaded);
-                }
-                else
-                {
-                    run.notes.push_back("the history could not be read: "
-                                        + loaded.GetError().Message());
-                }
-            }
-
-            run.tests = Runner::MergeImported(std::move(imported));
-            run.candidates = run.tests.size();
-            run.startUnixMilliseconds = UnixMilliseconds();
-            std::error_code here;
-            const std::string revision
-                = options.importRevision.empty()
-                      ? Runner::CurrentCommit(
-                            std::filesystem::current_path(here))
-                      : options.importRevision;
-            // Only the person importing knows that two reports tested the
-            // same thing: a checkout can have edits, or be another one.
-            std::map<std::string, std::string> fingerprints;
-            for (auto &test : run.tests)
-            {
-                run.wallMicroseconds += test.DurationMicroseconds();
-                if (!options.importRevision.empty())
-                {
-                    fingerprints[test.id] = options.importRevision;
-                }
-                const Runner::TestHistory *past = history.Find(test.id);
-                test.quarantined
-                    = options.quarantine != Runner::QuarantineMode::kOff
-                      && past != nullptr && past->quarantine.has_value();
-            }
-
-            Runner::AnalysisInputs analysis;
-            analysis.history = options.historyEnabled ? &history : nullptr;
-            Runner::Analyze(run, analysis);
-
-            Runner::ConsoleReport console{ options, stdout };
-            console.ImportStarting(run.tests.size(),
-                                   options.importFiles.size());
-            for (const auto &test : run.tests)
-            {
-                console.TestFinished(test);
-            }
-            console.RunEnded(run);
-
-            const bool reportMissing = !WriteReports(options, run);
-            if (options.historyEnabled)
-            {
-                SaveHistory(historyFile, run, revision, {}, fingerprints);
-            }
-            return ExitCodeOf(options, run, reportMissing);
-        }
-
-        int
-        Approve(const Runner::Options &options)
-        {
-            const std::filesystem::path directory
-                = options.approveDirectory.empty()
-                      ? std::filesystem::path{ "." }
-                      : std::filesystem::path{ options.approveDirectory };
-            namespace Approval = ::Canonique::Catch3::Runner;
-            // path::string() throws on Windows for names the code page lacks.
-            using ::Canonique::Catch3::Detail::PathText;
-            const auto result
-                = Approval::ApproveReceivedFiles(directory,
-                                                 options.approveDryRun);
-            for (const auto &entry : result.promoted)
-            {
-                std::printf("%s: %s -> %s\n",
-                            result.dryRun ? "would approve" : "approved",
-                            PathText(entry.received).c_str(),
-                            PathText(entry.approved).c_str());
-            }
-            for (const auto &error : result.errors)
-            {
-                PrintError(error.message);
-            }
-            if (result.promoted.empty() && result.Succeeded())
-            {
-                std::printf("0 pending approval file(s) found under '%s'\n",
-                            PathText(directory).c_str());
-            }
-            else if (!result.promoted.empty())
-            {
-                std::printf("%zu approval file(s) %s\n",
-                            result.promoted.size(),
-                            result.dryRun ? "would be promoted" : "promoted");
-            }
-            return result.Succeeded() ? 0 : Catch::UnspecifiedErrorExitCode;
-        }
-
-        bool
-        LoadCoverageMapIfRequested(
-            const Runner::Options &options,
-            std::optional<Canonique::Catch3::Runner::CoverageImpactMap> &out)
-        {
-            if (options.coverageMap.empty())
-            {
-                return true;
-            }
-            auto loaded = Canonique::Catch3::Runner::LoadCoverageImpactMap(
-                options.coverageMap);
-            if (!loaded.Succeeded())
-            {
-                PrintError(loaded.error);
-                return false;
-            }
-            out = std::move(loaded.map);
-            return true;
-        }
-
-        void
-        ReadChangesOnce(const Runner::Options &options,
-                        const Runner::Catalog &catalog,
-                        std::optional<Runner::Changes> &changes,
-                        std::vector<std::string> &notes)
-        {
-            if (changes)
-            {
-                return;
-            }
-            auto read = Runner::ReadChanges(SourceDirectory(catalog),
-                                            options.changesSince);
-            if (read)
-            {
-                changes = std::move(*read);
-            }
-            else if (options.selection == Runner::Selection::kChanged
-                     || options.selection == Runner::Selection::kSmart)
-            {
-                notes.push_back(read.GetError().Message());
-            }
-        }
-
-        bool
-        ResolveListSelection(
-            const Runner::Options &options,
-            const Runner::Catalog &catalog,
-            const std::filesystem::path &historyFile,
-            const Canonique::Catch3::Runner::CoverageImpactMap *coverageMap,
-            std::optional<Runner::Changes> &changes,
-            std::vector<std::size_t> &matched,
-            std::vector<std::string> &notes)
-        {
-            if (options.shard.count <= 1
-                && options.selection == Runner::Selection::kAll)
-            {
-                return true;
-            }
-            // A shard or selection lists the tests it would run, dependencies
-            // included, in registration order.
-            Runner::History listHistory;
-            const bool needsHistory
-                = options.historyEnabled
-                  && (options.selection == Runner::Selection::kFailed
-                      || options.selection == Runner::Selection::kNew
-                      || options.selection == Runner::Selection::kSmart);
-            if (needsHistory)
-            {
-                if (auto loaded = Runner::History::Load(historyFile))
-                {
-                    listHistory = std::move(*loaded);
-                }
-            }
-            if (options.selection == Runner::Selection::kChanged
-                || options.selection == Runner::Selection::kSmart)
-            {
-                ReadChangesOnce(options, catalog, changes, notes);
-            }
-            Runner::PlanInputs inputs;
-            inputs.catalog = &catalog;
-            inputs.matched = matched;
-            inputs.history = needsHistory ? &listHistory : nullptr;
-            inputs.changes = changes ? &*changes : nullptr;
-            inputs.coverageMap = coverageMap;
-            Runner::Options listing = options;
-            listing.order = Runner::Order::kDeclared;
-            auto plan = Runner::MakePlan(listing, inputs);
-            if (!plan)
-            {
-                PrintError(plan.GetError().Message());
-                return false;
-            }
-            // Write Git errors and selection summaries to stderr so stdout
-            // stays machine-readable for --list=names and --list=json while
-            // never hiding a narrowed or failed selection.
-            for (const auto &note : notes)
-            {
-                std::fprintf(stderr, "note: %s\n", note.c_str());
-            }
-            for (const auto &note : plan->notes)
-            {
-                std::fprintf(stderr, "note: %s\n", note.c_str());
-            }
-            matched.clear();
-            for (const auto &test : plan->tests)
-            {
-                matched.push_back(test.entry->index);
-            }
-            std::sort(matched.begin(), matched.end());
-            return true;
-        }
-
-        int
-        Mutate(const Runner::Options &options,
-               const std::filesystem::path &program)
-        {
-            namespace Mutation = ::Canonique::Catch3::Runner;
-            std::optional<Mutation::CoverageImpactMap> coverageMap;
-            if (!LoadCoverageMapIfRequested(options, coverageMap))
-            {
-                return Catch::UnspecifiedErrorExitCode;
-            }
-            std::optional<Runner::Changes> changes;
-            if (options.selection == Runner::Selection::kChanged)
-            {
-                std::error_code cwdError;
-                std::filesystem::path searchDir
-                    = std::filesystem::current_path(cwdError);
-                if (!options.mutateTargets.empty())
-                {
-                    const std::filesystem::path first{
-                        options.mutateTargets.front()
-                    };
-                    std::error_code statusError;
-                    if (std::filesystem::is_directory(first, statusError)
-                        && !statusError)
-                    {
-                        searchDir = first;
-                    }
-                    else if (first.has_parent_path())
-                    {
-                        searchDir = first.parent_path();
-                    }
-                }
-                auto read
-                    = Runner::ReadChanges(searchDir, options.changesSince);
-                if (!read)
-                {
-                    PrintError(read.GetError().Message());
-                    return Catch::UnspecifiedErrorExitCode;
-                }
-                changes = std::move(*read);
-            }
-
-            Mutation::MutationOptions mutationOptions;
-            for (const auto &target : options.mutateTargets)
-            {
-                mutationOptions.targets.emplace_back(target);
-            }
-            std::error_code here;
-            mutationOptions.workingDirectory
-                = std::filesystem::current_path(here);
-            mutationOptions.buildCommand = options.mutateBuildCommand;
-            mutationOptions.testBinary = program;
-            mutationOptions.coverageMap = coverageMap ? &*coverageMap : nullptr;
-            mutationOptions.changedLines
-                = changes ? &changes->lineChanges : nullptr;
-            mutationOptions.limit = options.mutateLimit;
-            mutationOptions.timeout = options.mutateTimeout;
-            mutationOptions.dryRun = options.mutateDryRun;
-
-            const auto report = Mutation::RunMutationTesting(mutationOptions);
-            for (const auto &error : report.errors)
-            {
-                PrintError(error);
-            }
-            std::fputs(Mutation::FormatMutationSummary(report).c_str(), stdout);
-            if (!options.mutateJsonPath.empty())
-            {
-                if (auto status = Runner::WriteFileAtomically(
-                        options.mutateJsonPath,
-                        Mutation::FormatMutationJson(report));
-                    !status)
-                {
-                    PrintError(status.GetError().Message());
-                    return Catch::UnspecifiedErrorExitCode;
-                }
-            }
-            if (!report.Succeeded())
-            {
-                return Catch::UnspecifiedErrorExitCode;
-            }
-            if (!report.dryRun && report.survived > 0)
-            {
-                return Catch::TestFailureExitCode;
-            }
-            return 0;
         }
 
         int
@@ -24284,6 +24169,17 @@ namespace Progmasoft::Catch3
             }
             notes.insert(notes.end(), plan->notes.begin(), plan->notes.end());
 
+            // Before anything runs: a baseline that cannot be read stops here.
+            auto gate = Canonique::Catch3::Runner::PrepareBenchGate(
+                options,
+                HistoryDirectory(options, program),
+                programName);
+            if (!gate)
+            {
+                PrintError(gate.GetError().Message());
+                return Catch::UnspecifiedErrorExitCode;
+            }
+
             Runner::ConsoleReport console{ options, stdout };
             const std::size_t workers
                 = options.inProcess
@@ -24454,7 +24350,27 @@ namespace Progmasoft::Catch3
             analysis.program = program.string();
             analysis.changesSince = options.changesSince;
             Runner::Analyze(run, analysis);
+            // A run that measured is filed under its commit, also when
+            // nothing else needed Git.
+            const bool measured = std::any_of(
+                run.tests.begin(),
+                run.tests.end(),
+                [](const TestResult &test) {
+                    return std::any_of(
+                        test.attempts.begin(),
+                        test.attempts.end(),
+                        [](const Attempt &attempt) {
+                            return !attempt.benchmarkReports.empty();
+                        });
+                });
+            std::string commit = changes ? changes->commit : std::string{};
+            if (measured && commit.empty())
+            {
+                commit = Runner::CurrentCommit(SourceDirectory(catalog));
+            }
+            console.Benchmarks().Use(std::move(*gate), commit);
             console.RunEnded(run);
+            console.Benchmarks().Mark(run);
 
             // Include planning notes (such as selection and prioritization
             // summaries) in machine-readable reports without printing them a
@@ -24472,9 +24388,10 @@ namespace Progmasoft::Catch3
             {
                 SaveHistory(historyFile,
                             run,
-                            changes ? changes->commit : std::string{},
+                            commit,
                             binaryFingerprint,
-                            plan->fingerprints);
+                            plan->fingerprints,
+                            console.Benchmarks().History());
             }
             if (!guard.empty())
             {
@@ -24490,7 +24407,10 @@ namespace Progmasoft::Catch3
             {
                 return Catch::UnmatchedTestSpecExitCode;
             }
-            return ExitCodeOf(options, run, reportMissing);
+            return ExitCodeOf(options,
+                              run,
+                              reportMissing,
+                              console.Benchmarks().Regressed());
         }
     } // namespace
 
@@ -24508,1880 +24428,1640 @@ namespace Progmasoft::Catch3
 } // namespace Progmasoft::Catch3
 // Copyright (c) 2026 Progmasoft.
 // SPDX-License-Identifier: LGPL-3.0-or-later
-#include <condition_variable>
+
+// `--analytics`.
+
+
+
+namespace Progmasoft::Catch3::Runner::Cli
+{
+    using Runner::JsonValue;
+
+    namespace
+    {
+        std::string
+        FormatMicroseconds(std::int64_t microseconds)
+        {
+            char buffer[32];
+            std::snprintf(buffer,
+                          sizeof(buffer),
+                          "%.3f s",
+                          static_cast<double>(microseconds) / 1e6);
+            return buffer;
+        }
+    } // namespace
+
+    /// What the history says about the tests: `--analytics`.
+    int
+    Analytics(const Runner::Options &options,
+              const Runner::History &history,
+              const std::filesystem::path &file)
+    {
+        struct Row
+        {
+            std::string key;
+            double failureRate = 0.0;
+            std::size_t runs = 0;
+            std::size_t flakyEvents = 0;
+            std::int64_t median = 0;
+            std::int64_t recentMedian = 0;
+            std::int64_t olderMedian = 0;
+            std::string quarantine;
+        };
+        std::vector<Row> rows;
+        for (const auto &[key, test] : history.Tests())
+        {
+            Row row;
+            row.key = key;
+            std::size_t failures = 0;
+            std::vector<std::int64_t> recent;
+            std::vector<std::int64_t> older;
+            std::size_t position = 0;
+            for (auto record = test.records.rbegin();
+                 record != test.records.rend();
+                 ++record, ++position)
+            {
+                ++row.runs;
+                failures += IsFailure(record->outcome) ? 1 : 0;
+                if (record->outcome == Outcome::kPassed)
+                {
+                    (position < 5 ? recent : older)
+                        .push_back(record->durationMicroseconds);
+                }
+            }
+            const auto median = [](std::vector<std::int64_t> values) {
+                if (values.empty())
+                {
+                    return std::int64_t{ 0 };
+                }
+                std::sort(values.begin(), values.end());
+                return values[values.size() / 2];
+            };
+            row.failureRate = row.runs == 0
+                                  ? 0.0
+                                  : static_cast<double>(failures)
+                                        / static_cast<double>(row.runs);
+            row.flakyEvents = test.FlakyEvents(20);
+            row.median = test.DurationPercentile(0.5).value_or(0);
+            row.recentMedian = median(recent);
+            row.olderMedian = median(older);
+            if (test.quarantine)
+            {
+                row.quarantine = test.quarantine->reason;
+            }
+            rows.push_back(std::move(row));
+        }
+        const auto top = [&](auto key, std::size_t count) {
+            std::vector<const Row *> ordered;
+            ordered.reserve(rows.size());
+            for (const auto &row : rows)
+            {
+                ordered.push_back(&row);
+            }
+            std::stable_sort(ordered.begin(),
+                             ordered.end(),
+                             [&](const Row *left, const Row *right) {
+                                 return key(*left) > key(*right);
+                             });
+            ordered.resize(std::min(count, ordered.size()));
+            return ordered;
+        };
+        const auto flaky = top(
+            [](const Row &row) {
+                return static_cast<double>(row.flakyEvents);
+            },
+            10);
+        const auto failing = top(
+            [](const Row &row) {
+                return row.failureRate;
+            },
+            10);
+        const auto slowest = top(
+            [](const Row &row) {
+                return static_cast<double>(row.median);
+            },
+            10);
+        const auto slower = top(
+            [](const Row &row) {
+                return row.olderMedian > 0
+                           ? static_cast<double>(row.recentMedian)
+                                 / static_cast<double>(row.olderMedian)
+                           : 0.0;
+            },
+            10);
+
+        if (options.analyticsJson)
+        {
+            JsonValue report = JsonValue::Object();
+            report.Set("format", "catch3-analytics");
+            report.Set("version", 1);
+            report.Set("runs", history.Runs().size());
+            report.Set("tests", rows.size());
+            JsonValue tests = JsonValue::Array();
+            for (const auto &row : rows)
+            {
+                JsonValue item = JsonValue::Object();
+                item.Set("id", row.key);
+                item.Set("runs", row.runs);
+                item.Set("failureRate", row.failureRate);
+                item.Set("flakyEvents", row.flakyEvents);
+                item.Set("medianMicroseconds", row.median);
+                item.Set("recentMedianMicroseconds", row.recentMedian);
+                item.Set("olderMedianMicroseconds", row.olderMedian);
+                if (!row.quarantine.empty())
+                {
+                    item.Set("quarantine", row.quarantine);
+                }
+                tests.Append(std::move(item));
+            }
+            report.Set("tests", std::move(tests));
+            std::fputs(report.ToPrettyString().c_str(), stdout);
+            return 0;
+        }
+        std::printf("history: %s\n%zu run(s), %zu test(s)\n",
+                    file.string().c_str(),
+                    history.Runs().size(),
+                    rows.size());
+        std::printf("\nflaky (last 20 runs):\n");
+        for (const Row *row : flaky)
+        {
+            if (row->flakyEvents > 0)
+            {
+                std::printf("  %3zu  %s\n", row->flakyEvents, row->key.c_str());
+            }
+        }
+        std::printf("\nin quarantine:\n");
+        for (const auto &row : rows)
+        {
+            if (!row.quarantine.empty())
+            {
+                std::printf("  %s: %s\n",
+                            row.key.c_str(),
+                            row.quarantine.c_str());
+            }
+        }
+        std::printf("\nfailing most often:\n");
+        for (const Row *row : failing)
+        {
+            if (row->failureRate > 0.0)
+            {
+                std::printf("  %3.0f%%  %s\n",
+                            row->failureRate * 100.0,
+                            row->key.c_str());
+            }
+        }
+        std::printf("\nslowest (median):\n");
+        for (const Row *row : slowest)
+        {
+            std::printf("  %10s  %s\n",
+                        FormatMicroseconds(row->median).c_str(),
+                        row->key.c_str());
+        }
+        std::printf("\ngetting slower (last 5 runs against the 15 before):\n");
+        for (const Row *row : slower)
+        {
+            if (row->olderMedian > 0
+                && row->recentMedian > row->olderMedian * 3 / 2)
+            {
+                std::printf("  %10s -> %-10s  %s\n",
+                            FormatMicroseconds(row->olderMedian).c_str(),
+                            FormatMicroseconds(row->recentMedian).c_str(),
+                            row->key.c_str());
+            }
+        }
+        return 0;
+    }
+} // namespace Progmasoft::Catch3::Runner::Cli
+// Copyright (c) 2026 Progmasoft.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// `--list` and `--list-tags`.
+
+
+
+namespace Progmasoft::Catch3::Runner::Cli
+{
+    using Runner::JsonValue;
+
+    namespace
+    {
+        JsonValue
+        Strings(const std::vector<std::string> &values)
+        {
+            JsonValue array = JsonValue::Array();
+            for (const auto &value : values)
+            {
+                array.Append(value);
+            }
+            return array;
+        }
+
+        /// The discovery protocol: what `--list=json` prints. Its shape is
+        /// fixed for a given version; IDE adapters and CMake read it.
+        std::string
+        ListJson(const Runner::Catalog &catalog,
+                 const std::vector<std::size_t> &matched,
+                 const std::string &programName)
+        {
+            JsonValue list = JsonValue::Object();
+            list.Set("format", "catch3-tests");
+            list.Set("version", 1);
+            list.Set("binary", programName);
+            list.Set("catch3", kVersion);
+            JsonValue tests = JsonValue::Array();
+            for (const std::size_t index : matched)
+            {
+                const auto &entry = catalog.Tests()[index];
+                JsonValue test = JsonValue::Object();
+                test.Set("id", entry.key);
+                test.Set("name", entry.name);
+                test.Set("className", entry.className);
+                test.Set("file", entry.file);
+                test.Set("line", entry.line);
+                test.Set("tags", Strings(entry.tags));
+                test.Set("hidden", entry.hidden);
+                test.Set("serial", entry.serial);
+                test.Set("isolated", entry.isolated);
+                test.Set("quarantined", entry.quarantined);
+                test.Set("resources", Strings(entry.resources));
+                test.Set("dependsOn", Strings(entry.dependsOn));
+                if (entry.timeout)
+                {
+                    test.Set("timeoutSeconds",
+                             static_cast<double>(entry.timeout->count())
+                                 / 1000.0);
+                }
+                if (entry.retries)
+                {
+                    test.Set("retries", *entry.retries);
+                }
+                tests.Append(std::move(test));
+            }
+            list.Set("tests", std::move(tests));
+            return list.ToPrettyString();
+        }
+    } // namespace
+
+    int
+    List(const Runner::Options &options,
+         const Runner::Catalog &catalog,
+         const std::vector<std::size_t> &matched,
+         const std::string &programName)
+    {
+        if (options.mode == Runner::Mode::kListTags)
+        {
+            std::map<std::string, std::size_t> counts;
+            for (const std::size_t index : matched)
+            {
+                for (const auto &tag : catalog.Tests()[index].tags)
+                {
+                    ++counts[tag];
+                }
+            }
+            for (const auto &[tag, count] : counts)
+            {
+                std::printf("%6zu  [%s]\n", count, tag.c_str());
+            }
+            std::printf("%zu tag(s)\n", counts.size());
+            return 0;
+        }
+        switch (options.listFormat)
+        {
+            case Runner::ListFormat::kJson:
+                std::fputs(ListJson(catalog, matched, programName).c_str(),
+                           stdout);
+                break;
+            case Runner::ListFormat::kNames:
+            {
+                std::string out;
+                out.reserve(matched.size() * 32);
+                for (const std::size_t index : matched)
+                {
+                    out.append(catalog.Tests()[index].name);
+                    out.push_back('\n');
+                }
+                if (!out.empty())
+                {
+                    std::fwrite(out.data(), 1, out.size(), stdout);
+                }
+                break;
+            }
+            case Runner::ListFormat::kText:
+                for (const std::size_t index : matched)
+                {
+                    const auto &entry = catalog.Tests()[index];
+                    std::string tags;
+                    for (const auto &tag : entry.tags)
+                    {
+                        tags += "[" + tag + "]";
+                    }
+                    std::printf("%s\n    %s:%zu\n",
+                                entry.name.c_str(),
+                                entry.file.c_str(),
+                                entry.line);
+                    if (!tags.empty())
+                    {
+                        std::printf("    %s\n", tags.c_str());
+                    }
+                }
+                std::printf("%zu matching test(s)\n", matched.size());
+                break;
+        }
+        return 0;
+    }
+
+    bool
+    ResolveListSelection(
+        const Runner::Options &options,
+        const Runner::Catalog &catalog,
+        const std::filesystem::path &historyFile,
+        const Canonique::Catch3::Runner::CoverageImpactMap *coverageMap,
+        std::optional<Runner::Changes> &changes,
+        std::vector<std::size_t> &matched,
+        std::vector<std::string> &notes)
+    {
+        if (options.shard.count <= 1
+            && options.selection == Runner::Selection::kAll)
+        {
+            return true;
+        }
+        // A shard or selection lists the tests it would run, dependencies
+        // included, in registration order.
+        Runner::History listHistory;
+        const bool needsHistory
+            = options.historyEnabled
+              && (options.selection == Runner::Selection::kFailed
+                  || options.selection == Runner::Selection::kNew
+                  || options.selection == Runner::Selection::kSmart);
+        if (needsHistory)
+        {
+            if (auto loaded = Runner::History::Load(historyFile))
+            {
+                listHistory = std::move(*loaded);
+            }
+        }
+        if (options.selection == Runner::Selection::kChanged
+            || options.selection == Runner::Selection::kSmart)
+        {
+            ReadChangesOnce(options, catalog, changes, notes);
+        }
+        Runner::PlanInputs inputs;
+        inputs.catalog = &catalog;
+        inputs.matched = matched;
+        inputs.history = needsHistory ? &listHistory : nullptr;
+        inputs.changes = changes ? &*changes : nullptr;
+        inputs.coverageMap = coverageMap;
+        Runner::Options listing = options;
+        listing.order = Runner::Order::kDeclared;
+        auto plan = Runner::MakePlan(listing, inputs);
+        if (!plan)
+        {
+            PrintError(plan.GetError().Message());
+            return false;
+        }
+        // Write Git errors and selection summaries to stderr so stdout
+        // stays machine-readable for --list=names and --list=json while
+        // never hiding a narrowed or failed selection.
+        for (const auto &note : notes)
+        {
+            std::fprintf(stderr, "note: %s\n", note.c_str());
+        }
+        for (const auto &note : plan->notes)
+        {
+            std::fprintf(stderr, "note: %s\n", note.c_str());
+        }
+        matched.clear();
+        for (const auto &test : plan->tests)
+        {
+            matched.push_back(test.entry->index);
+        }
+        std::sort(matched.begin(), matched.end());
+        return true;
+    }
+} // namespace Progmasoft::Catch3::Runner::Cli
+// Copyright (c) 2026 Progmasoft.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// The modes that run no test of this binary: `--import`, `--approve` and
+// `--mutate`.
+
+
+
+namespace Progmasoft::Catch3::Runner::Cli
+{
+    /// Reports of other frameworks: `--import`. What they say goes
+    /// through the analysis, the history and the reports of a run.
+    int
+    Import(const Runner::Options &options,
+           const std::filesystem::path &program,
+           const std::string &programName)
+    {
+        std::vector<TestResult> imported;
+        for (const auto &file : options.importFiles)
+        {
+            auto text = Runner::ReadFile(file);
+            if (!text)
+            {
+                PrintError(text.GetError().Message());
+                return Catch::UnspecifiedErrorExitCode;
+            }
+            auto tests = Runner::ParseImport(
+                *text,
+                options.importFormat,
+                std::filesystem::path{ file }.generic_string());
+            if (!tests)
+            {
+                PrintError(tests.GetError().Context(file).Message());
+                return Catch::UnspecifiedErrorExitCode;
+            }
+            imported.insert(imported.end(),
+                            std::make_move_iterator(tests->begin()),
+                            std::make_move_iterator(tests->end()));
+        }
+
+        const std::filesystem::path historyFile
+            = HistoryFileOf(options, program, programName);
+        Runner::History history;
+        RunResult run;
+        run.binary
+            = options.importName.empty() ? "imported" : options.importName;
+        if (options.historyEnabled)
+        {
+            auto loaded = Runner::History::Load(historyFile);
+            if (loaded)
+            {
+                history = std::move(*loaded);
+            }
+            else
+            {
+                run.notes.push_back("the history could not be read: "
+                                    + loaded.GetError().Message());
+            }
+        }
+
+        run.tests = Runner::MergeImported(std::move(imported));
+        run.candidates = run.tests.size();
+        run.startUnixMilliseconds = UnixMilliseconds();
+        std::error_code here;
+        const std::string revision
+            = options.importRevision.empty()
+                  ? Runner::CurrentCommit(std::filesystem::current_path(here))
+                  : options.importRevision;
+        // Only the person importing knows that two reports tested the
+        // same thing: a checkout can have edits, or be another one.
+        std::map<std::string, std::string> fingerprints;
+        for (auto &test : run.tests)
+        {
+            run.wallMicroseconds += test.DurationMicroseconds();
+            if (!options.importRevision.empty())
+            {
+                fingerprints[test.id] = options.importRevision;
+            }
+            const Runner::TestHistory *past = history.Find(test.id);
+            test.quarantined
+                = options.quarantine != Runner::QuarantineMode::kOff
+                  && past != nullptr && past->quarantine.has_value();
+        }
+
+        Runner::AnalysisInputs analysis;
+        analysis.history = options.historyEnabled ? &history : nullptr;
+        Runner::Analyze(run, analysis);
+
+        Runner::ConsoleReport console{ options, stdout };
+        console.ImportStarting(run.tests.size(), options.importFiles.size());
+        for (const auto &test : run.tests)
+        {
+            console.TestFinished(test);
+        }
+        console.RunEnded(run);
+
+        const bool reportMissing = !WriteReports(options, run);
+        if (options.historyEnabled)
+        {
+            SaveHistory(historyFile, run, revision, {}, fingerprints);
+        }
+        return ExitCodeOf(options, run, reportMissing);
+    }
+
+    int
+    Approve(const Runner::Options &options)
+    {
+        const std::filesystem::path directory
+            = options.approveDirectory.empty()
+                  ? std::filesystem::path{ "." }
+                  : std::filesystem::path{ options.approveDirectory };
+        namespace Approval = ::Canonique::Catch3::Runner;
+        // path::string() throws on Windows for names the code page lacks.
+        using ::Canonique::Catch3::Detail::PathText;
+        const auto result
+            = Approval::ApproveReceivedFiles(directory, options.approveDryRun);
+        for (const auto &entry : result.promoted)
+        {
+            std::printf("%s: %s -> %s\n",
+                        result.dryRun ? "would approve" : "approved",
+                        PathText(entry.received).c_str(),
+                        PathText(entry.approved).c_str());
+        }
+        for (const auto &error : result.errors)
+        {
+            PrintError(error.message);
+        }
+        if (result.promoted.empty() && result.Succeeded())
+        {
+            std::printf("0 pending approval file(s) found under '%s'\n",
+                        PathText(directory).c_str());
+        }
+        else if (!result.promoted.empty())
+        {
+            std::printf("%zu approval file(s) %s\n",
+                        result.promoted.size(),
+                        result.dryRun ? "would be promoted" : "promoted");
+        }
+        return result.Succeeded() ? 0 : Catch::UnspecifiedErrorExitCode;
+    }
+
+    int
+    Mutate(const Runner::Options &options, const std::filesystem::path &program)
+    {
+        namespace Mutation = ::Canonique::Catch3::Runner;
+        std::optional<Mutation::CoverageImpactMap> coverageMap;
+        if (!LoadCoverageMapIfRequested(options, coverageMap))
+        {
+            return Catch::UnspecifiedErrorExitCode;
+        }
+        std::optional<Runner::Changes> changes;
+        if (options.selection == Runner::Selection::kChanged)
+        {
+            std::error_code cwdError;
+            std::filesystem::path searchDir
+                = std::filesystem::current_path(cwdError);
+            if (!options.mutateTargets.empty())
+            {
+                const std::filesystem::path first{
+                    options.mutateTargets.front()
+                };
+                std::error_code statusError;
+                if (std::filesystem::is_directory(first, statusError)
+                    && !statusError)
+                {
+                    searchDir = first;
+                }
+                else if (first.has_parent_path())
+                {
+                    searchDir = first.parent_path();
+                }
+            }
+            auto read = Runner::ReadChanges(searchDir, options.changesSince);
+            if (!read)
+            {
+                PrintError(read.GetError().Message());
+                return Catch::UnspecifiedErrorExitCode;
+            }
+            changes = std::move(*read);
+        }
+
+        Mutation::MutationOptions mutationOptions;
+        for (const auto &target : options.mutateTargets)
+        {
+            mutationOptions.targets.emplace_back(target);
+        }
+        std::error_code here;
+        mutationOptions.workingDirectory = std::filesystem::current_path(here);
+        mutationOptions.buildCommand = options.mutateBuildCommand;
+        mutationOptions.testBinary = program;
+        mutationOptions.coverageMap = coverageMap ? &*coverageMap : nullptr;
+        mutationOptions.changedLines
+            = changes ? &changes->lineChanges : nullptr;
+        mutationOptions.limit = options.mutateLimit;
+        mutationOptions.timeout = options.mutateTimeout;
+        mutationOptions.dryRun = options.mutateDryRun;
+
+        const auto report = Mutation::RunMutationTesting(mutationOptions);
+        for (const auto &error : report.errors)
+        {
+            PrintError(error);
+        }
+        std::fputs(Mutation::FormatMutationSummary(report).c_str(), stdout);
+        if (!options.mutateJsonPath.empty())
+        {
+            if (auto status = Runner::WriteFileAtomically(
+                    options.mutateJsonPath,
+                    Mutation::FormatMutationJson(report));
+                !status)
+            {
+                PrintError(status.GetError().Message());
+                return Catch::UnspecifiedErrorExitCode;
+            }
+        }
+        if (!report.Succeeded())
+        {
+            return Catch::UnspecifiedErrorExitCode;
+        }
+        if (!report.dryRun && report.survived > 0)
+        {
+            return Catch::TestFailureExitCode;
+        }
+        return 0;
+    }
+} // namespace Progmasoft::Catch3::Runner::Cli
+// Copyright (c) 2026 Progmasoft.
+// Copyright (c) 2027 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// What the modes of the runner share: where the history is, the reports
+// and the exit status of a run, and what a plan reads first.
+
+
+
+namespace Progmasoft::Catch3::Runner::Cli
+{
+    void
+    PrintError(const std::string &message)
+    {
+        std::fprintf(stderr, "error: %s\n", message.c_str());
+    }
+
+    std::filesystem::path
+    HistoryDirectory(const Runner::Options &options,
+                     const std::filesystem::path &program)
+    {
+        if (!options.historyDirectory.empty())
+        {
+            return options.historyDirectory;
+        }
+        std::string fromEnvironment = Runner::ReadEnvironment("CATCH3_HISTORY");
+        if (!fromEnvironment.empty())
+        {
+            return fromEnvironment;
+        }
+        return program.parent_path() / ".catch3";
+    }
+
+    std::filesystem::path
+    SourceDirectory(const Runner::Catalog &catalog)
+    {
+        for (const auto &entry : catalog.Tests())
+        {
+            const std::filesystem::path file{ entry.file };
+            if (file.is_absolute())
+            {
+                return file.parent_path();
+            }
+        }
+        std::error_code error;
+        return std::filesystem::current_path(error);
+    }
+
+    std::int64_t
+    UnixMilliseconds()
+    {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(
+                   std::chrono::system_clock::now().time_since_epoch())
+            .count();
+    }
+
+    /// Writes the reports that were asked for. One that is missing would
+    /// let a build server miss the run, so it fails the run.
+    bool
+    WriteReports(const Runner::Options &options, const RunResult &run)
+    {
+        bool written = true;
+        const auto write
+            = [&](const std::string &path, const std::string &contents) {
+                  if (auto status = Runner::WriteFileAtomically(path, contents);
+                      !status)
+                  {
+                      PrintError(status.GetError().Message());
+                      written = false;
+                  }
+              };
+        if (!options.junitPath.empty())
+        {
+            write(options.junitPath, JUnitXmlWriter::ToString(run));
+        }
+        if (!options.jsonPath.empty())
+        {
+            write(options.jsonPath, Runner::ToJson(run).ToPrettyString());
+        }
+        if (!options.tracePath.empty())
+        {
+            write(options.tracePath, Runner::TraceJson(run));
+        }
+        return written;
+    }
+
+    void
+    SaveHistory(const std::filesystem::path &file,
+                const RunResult &run,
+                const std::string &commit,
+                const std::string &binaryFingerprint,
+                const std::map<std::string, std::string> &fingerprints,
+                std::vector<Runner::BenchTimeRecord> benchmarks)
+    {
+        if (run.tests.empty())
+        {
+            return;
+        }
+        Runner::RunRecord record;
+        record.unixMilliseconds = run.startUnixMilliseconds;
+        record.commit = commit;
+        record.binaryFingerprint = binaryFingerprint;
+        record.seed = run.seed;
+        record.tests = run.tests.size();
+        record.wallMicroseconds = run.wallMicroseconds;
+        for (const auto &test : run.tests)
+        {
+            record.failed += test.FailsRun() ? 1 : 0;
+        }
+        record.benchmarks = std::move(benchmarks);
+        auto committed
+            = Runner::History::Commit(file, run, record, fingerprints, {});
+        if (!committed)
+        {
+            std::fprintf(stderr,
+                         "warning: the history was not saved: %s\n",
+                         committed.GetError().Message().c_str());
+        }
+    }
+
+    int
+    ExitCodeOf(const Runner::Options &options,
+               const RunResult &run,
+               bool reportMissing,
+               bool regressed)
+    {
+        const bool quarantineCounts
+            = options.quarantine == Runner::QuarantineMode::kReport;
+        bool failed = regressed;
+        std::size_t ran = 0;
+        std::size_t skipped = 0;
+        for (const auto &test : run.tests)
+        {
+            if (test.outcome != Outcome::kUpToDate)
+            {
+                ++ran;
+            }
+            skipped += test.outcome == Outcome::kSkipped ? 1 : 0;
+            failed = failed || test.FailsRun()
+                     || (quarantineCounts && test.quarantined
+                         && IsFailure(test.outcome));
+        }
+        if (failed)
+        {
+            return Catch::TestFailureExitCode;
+        }
+        if (reportMissing)
+        {
+            return Catch::UnspecifiedErrorExitCode;
+        }
+        if (run.tests.empty() && !options.allowNoTests)
+        {
+            return Catch::NoTestsRunExitCode;
+        }
+        if (ran > 0 && skipped == ran && !options.allowNoTests)
+        {
+            return Catch::AllTestsSkippedExitCode;
+        }
+        return 0;
+    }
+
+    /// The file results are remembered in.
+    std::filesystem::path
+    HistoryFileOf(const Runner::Options &options,
+                  const std::filesystem::path &program,
+                  const std::string &programName)
+    {
+        std::string name = programName;
+        if (options.mode == Runner::Mode::kImport
+            || (options.mode == Runner::Mode::kAnalytics
+                && !options.importName.empty()))
+        {
+            name = options.importName.empty() ? "imported" : options.importName;
+        }
+        return Runner::HistoryFile(HistoryDirectory(options, program), name);
+    }
+
+    bool
+    LoadCoverageMapIfRequested(
+        const Runner::Options &options,
+        std::optional<Canonique::Catch3::Runner::CoverageImpactMap> &out)
+    {
+        if (options.coverageMap.empty())
+        {
+            return true;
+        }
+        auto loaded = Canonique::Catch3::Runner::LoadCoverageImpactMap(
+            options.coverageMap);
+        if (!loaded.Succeeded())
+        {
+            PrintError(loaded.error);
+            return false;
+        }
+        out = std::move(loaded.map);
+        return true;
+    }
+
+    void
+    ReadChangesOnce(const Runner::Options &options,
+                    const Runner::Catalog &catalog,
+                    std::optional<Runner::Changes> &changes,
+                    std::vector<std::string> &notes)
+    {
+        if (changes)
+        {
+            return;
+        }
+        auto read = Runner::ReadChanges(SourceDirectory(catalog),
+                                        options.changesSince);
+        if (read)
+        {
+            changes = std::move(*read);
+        }
+        else if (options.selection == Runner::Selection::kChanged
+                 || options.selection == Runner::Selection::kSmart)
+        {
+            notes.push_back(read.GetError().Message());
+        }
+    }
+} // namespace Progmasoft::Catch3::Runner::Cli
+// Copyright (c) 2026 Progmasoft.
+// Copyright (c) 2027 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
 
 #if !defined(_WIN32)
-#    include <poll.h>
 #    include <unistd.h>
 #endif
 
 
-namespace Progmasoft::Catch3::Runner
+namespace Progmasoft::Catch3::Runner::Scheduling
 {
-    namespace
+    using std::chrono::milliseconds;
+
+    Scheduler::Scheduler(const Options &options,
+                         const Plan &plan,
+                         const Catalog &catalog,
+                         std::string program,
+                         std::string programName,
+                         const SchedulerEvents &events)
+        : options_{ options }
+        , plan_{ plan }
+        , catalog_{ catalog }
+        , program_{ std::move(program) }
+        , programName_{ std::move(programName) }
+        , events_{ events }
+        , runStart_{ Clock::now() }
     {
-        using Scheduling::AppendBounded;
-        using Scheduling::ApplyRunningMessage;
-        using Scheduling::Bisection;
-        using Scheduling::BuildRunCommand;
-        using Scheduling::Clock;
-        using Scheduling::Event;
-        using Scheduling::Job;
-        using Scheduling::kMaximumProbes;
-        using Scheduling::kMaximumProcessOutput;
-        using Scheduling::kMaximumRecordedAssertions;
-        using Scheduling::kStartupFailuresToGiveUp;
-        using Scheduling::kStartupTimeout;
-        using Scheduling::Microseconds;
-        using Scheduling::Passing;
-        using Scheduling::Running;
-        using Scheduling::Satisfies;
-        using Scheduling::TestState;
-        using Scheduling::Worker;
-        using std::chrono::milliseconds;
-
-        class Scheduler final
+        std::error_code error;
+        // It needs the error code declared first.
+        // cppcheck-suppress useInitializationList
+        temporaryRoot_ = std::filesystem::temp_directory_path(error)
+                         / ("catch3-" + UniqueName());
+        const unsigned hardware = HardwareThreads();
+        maximumWorkers_ = options.jobs == 0 ? hardware : options.jobs;
+        maximumWorkers_ = std::max<std::size_t>(
+            1,
+            std::min(maximumWorkers_, plan.tests.size()));
+        retryBudget_ = std::max<std::size_t>(5, plan.tests.size() / 10);
+        canForkWorkers_
+            = options.coverageDirectory.empty() && IsSingleThreadedProcess();
+        states_.resize(plan.tests.size());
+        for (std::size_t position = 0; position < plan.tests.size(); ++position)
         {
-        public:
-            Scheduler(const Options &options,
-                      const Plan &plan,
-                      const Catalog &catalog,
-                      std::string program,
-                      std::string programName,
-                      const SchedulerEvents &events)
-                : options_{ options }
-                , plan_{ plan }
-                , catalog_{ catalog }
-                , program_{ std::move(program) }
-                , programName_{ std::move(programName) }
-                , events_{ events }
-                , runStart_{ Clock::now() }
+            const PlannedTest &planned = plan.tests[position];
+            const TestEntry &entry = *planned.entry;
+            TestResult &result = states_[position].result;
+            result.id = entry.key;
+            result.name = entry.name;
+            result.className = entry.className;
+            result.file = entry.file;
+            result.line = entry.line;
+            result.tags = entry.tags;
+            result.selectionReason = planned.selectionReason;
+            result.quarantined = planned.quarantined;
+            result.predictedDurationMicroseconds
+                = planned.predictedMicroseconds;
+            result.predictedFailureProbability = planned.failureProbability;
+            if (planned.quarantined)
             {
-                std::error_code error;
-                // It needs the error code declared first.
-                // cppcheck-suppress useInitializationList
-                temporaryRoot_ = std::filesystem::temp_directory_path(error)
-                                 / ("catch3-" + UniqueName());
-                const unsigned hardware = HardwareThreads();
-                maximumWorkers_ = options.jobs == 0 ? hardware : options.jobs;
-                maximumWorkers_ = std::max<std::size_t>(
-                    1,
-                    std::min(maximumWorkers_, plan.tests.size()));
-                retryBudget_ = std::max<std::size_t>(5, plan.tests.size() / 10);
-                canForkWorkers_ = options.coverageDirectory.empty()
-                                  && IsSingleThreadedProcess();
-                states_.resize(plan.tests.size());
-                for (std::size_t position = 0; position < plan.tests.size();
-                     ++position)
-                {
-                    const PlannedTest &planned = plan.tests[position];
-                    const TestEntry &entry = *planned.entry;
-                    TestResult &result = states_[position].result;
-                    result.id = entry.key;
-                    result.name = entry.name;
-                    result.className = entry.className;
-                    result.file = entry.file;
-                    result.line = entry.line;
-                    result.tags = entry.tags;
-                    result.selectionReason = planned.selectionReason;
-                    result.quarantined = planned.quarantined;
-                    result.predictedDurationMicroseconds
-                        = planned.predictedMicroseconds;
-                    result.predictedFailureProbability
-                        = planned.failureProbability;
-                    if (planned.quarantined)
-                    {
-                        result.analysis.push_back("in quarantine: "
-                                                  + planned.quarantineReason);
-                    }
-                    if (!planned.dependencies.empty())
-                    {
-                        hasDependencies_ = true;
-                    }
-                    states_[position].repeatsLeft
-                        = options.repeat > 0 ? options.repeat - 1 : 0;
-                }
+                result.analysis.push_back("in quarantine: "
+                                          + planned.quarantineReason);
             }
-
-            ScheduleOutcome
-            Run()
+            if (!planned.dependencies.empty())
             {
-                for (std::size_t position = 0; position < plan_.tests.size();
-                     ++position)
-                {
-                    Job job;
-                    job.test = position;
-                    const PlannedTest &planned = plan_.tests[position];
-                    if (planned.replaySequence)
-                    {
-                        job.before = *planned.replaySequence;
-                        job.fresh = true;
-                        job.seed = planned.replaySeed;
-                    }
-                    Enqueue(std::move(job));
-                }
-                if (options_.inProcess)
-                {
-                    RunInProcess();
-                }
-                else
-                {
-                    RunInWorkers();
-                }
-                ScheduleOutcome outcome;
-                outcome.tests.reserve(states_.size());
-                for (auto &state : states_)
-                {
-                    if (!state.finished)
-                    {
-                        state.result.outcome = Outcome::kNotRun;
-                        if (infrastructureFailed_)
-                        {
-                            state.result.category
-                                = FailureCategory::kInfrastructure;
-                        }
-                    }
-                    outcome.tests.push_back(std::move(state.result));
-                }
-                outcome.workers = workersStarted_;
-                outcome.notes = std::move(notes_);
-                outcome.infrastructureFailed = infrastructureFailed_;
-                std::error_code error;
-                // Only an empty root goes; kept directories hold failures.
-                std::filesystem::remove(temporaryRoot_, error);
-                return outcome;
+                hasDependencies_ = true;
             }
+            states_[position].repeatsLeft
+                = options.repeat > 0 ? options.repeat - 1 : 0;
+        }
+    }
 
-        private:
-            // Queue and dispatch.
-
-            void
-            Enqueue(Job job)
+    ScheduleOutcome
+    Scheduler::Run()
+    {
+        for (std::size_t position = 0; position < plan_.tests.size();
+             ++position)
+        {
+            Job job;
+            job.test = position;
+            const PlannedTest &planned = plan_.tests[position];
+            if (planned.replaySequence)
             {
-                ++states_[job.test].pendingJobs;
-                states_[job.test].queued = true;
-                if (job.kind == Job::Kind::kProbe || !job.before.empty()
-                    || states_[job.test].result.attempts.size() > 0)
-                {
-                    // Retries and probes go ahead of first attempts: they
-                    // finish a verdict that is already overdue.
-                    queue_.push_front(std::move(job));
-                }
-                else
-                {
-                    queue_.push_back(std::move(job));
-                }
-            }
-
-            /// Whether the dependencies of a test have their verdicts:
-            /// returns false while one is still open.
-            bool
-            DependenciesSettled(std::size_t position) const
-            {
-                for (const std::size_t dependency :
-                     plan_.tests[position].dependencies)
-                {
-                    if (!states_[dependency].finished)
-                    {
-                        return false;
-                    }
-                }
-                return true;
-            }
-
-            bool
-            ResourcesFree(std::size_t position) const
-            {
-                for (const auto &resource :
-                     plan_.tests[position].entry->resources)
-                {
-                    if (heldResources_.count(resource) > 0)
-                    {
-                        return false;
-                    }
-                }
-                return true;
-            }
-
-            std::size_t
-            RunningCount() const
-            {
-                std::size_t count = 0;
-                for (const auto &worker : workers_)
-                {
-                    count += worker->job.has_value() ? 1 : 0;
-                }
-                return count;
-            }
-
-            /// The next job that may start now, removed from the queue.
-            std::optional<Job>
-            TakeRunnable()
-            {
-                for (auto job = queue_.begin(); job != queue_.end(); ++job)
-                {
-                    const std::size_t position = job->test;
-                    if (job->kind == Job::Kind::kAttempt
-                        && !DependenciesSettled(position))
-                    {
-                        continue;
-                    }
-                    const bool serial = plan_.tests[position].entry->serial;
-                    if (serial && RunningCount() > 0)
-                    {
-                        // Nothing else starts until the serial test has run.
-                        return std::nullopt;
-                    }
-                    if (serialRunning_)
-                    {
-                        return std::nullopt;
-                    }
-                    if (!ResourcesFree(position))
-                    {
-                        continue;
-                    }
-                    Job taken = std::move(*job);
-                    queue_.erase(job);
-                    return taken;
-                }
-                return std::nullopt;
-            }
-
-            /// Settles tests whose dependencies failed, and those left when
-            /// the run stops early.
-            void
-            SettleBlocked()
-            {
-                if (!hasDependencies_ || !dependencyStateChanged_)
-                {
-                    return;
-                }
-                dependencyStateChanged_ = false;
-                bool changed = true;
-                while (changed)
-                {
-                    changed = false;
-                    for (auto job = queue_.begin(); job != queue_.end();)
-                    {
-                        const std::size_t position = job->test;
-                        std::string reason;
-                        if (job->kind == Job::Kind::kAttempt)
-                        {
-                            for (const std::size_t dependency :
-                                 plan_.tests[position].dependencies)
-                            {
-                                const auto &state = states_[dependency];
-                                if (state.finished
-                                    && !Satisfies(state.result.outcome))
-                                {
-                                    reason
-                                        = "depends on '" + state.result.name
-                                          + "', which "
-                                          + (state.result.outcome
-                                                     == Outcome::kBlocked
-                                                 ? std::string{ "was blocked" }
-                                                 : std::string{ OutcomeName(
-                                                       state.result.outcome) });
-                                    break;
-                                }
-                            }
-                        }
-                        if (reason.empty())
-                        {
-                            ++job;
-                            continue;
-                        }
-                        auto &state = states_[position];
-                        job = queue_.erase(job);
-                        --state.pendingJobs;
-                        if (state.pendingJobs == 0 && !state.finished
-                            && state.result.attempts.empty())
-                        {
-                            state.result.outcome = Outcome::kBlocked;
-                            state.result.category
-                                = FailureCategory::kDependency;
-                            state.result.analysis.insert(
-                                state.result.analysis.begin(),
-                                reason);
-                            Finish(position);
-                            changed = true;
-                        }
-                    }
-                }
-            }
-
-            void
-            PopulatePrecededBy(const Worker &worker,
-                               std::size_t historyLength,
-                               Attempt &attempt) const
-            {
-                attempt.precededBy.reserve(historyLength);
-                for (std::size_t index = 0; index < historyLength; ++index)
-                {
-                    attempt.precededBy.push_back(
-                        catalog_.Tests()[worker.history[index]].key);
-                }
-            }
-
-            bool
-            CanPipeline(const Job &job) const
-            {
-                if (options_.inProcess || options_.isolate
-                    || !options_.coverageDirectory.empty()
-                    || options_.failFast > 0 || job.kind != Job::Kind::kAttempt
-                    || job.fresh || !job.before.empty() || job.seed.has_value())
-                {
-                    return false;
-                }
-                const PlannedTest &planned = plan_.tests[job.test];
-                return planned.entry->resources.empty()
-                       && !planned.entry->serial && !planned.entry->isolated
-                       && planned.dependencies.empty();
-            }
-
-            /// Starts the next step of a worker's job.
-            void
-            StartStep(Worker &worker, bool sendCommand = true)
-            {
-                const Job &job = *worker.job;
-                const bool target = worker.step >= job.before.size();
-                const std::size_t catalogIndex
-                    = target ? plan_.tests[job.test].entry->index
-                             : job.before[worker.step];
-                Running running;
-                running.catalogIndex = catalogIndex;
-                running.target = target;
-                running.historyLength = worker.history.size();
-                running.start = Clock::now();
-                Attempt &attempt = running.attempt;
-                attempt.worker = worker.id;
-                attempt.freshProcess = worker.history.empty();
-                attempt.seed = worker.seed.value_or(options_.seed);
-                attempt.startMicroseconds
-                    = Microseconds(running.start - runStart_);
-                if (target)
-                {
-                    const PlannedTest &planned = plan_.tests[job.test];
-                    attempt.number
-                        = job.kind == Job::Kind::kAttempt
-                              ? states_[job.test].result.attempts.size() + 1
-                              : 0;
-                    if (planned.timeout.count() > 0 && !options_.inProcess)
-                    {
-                        running.deadline = running.start + planned.timeout;
-                    }
-                    attempt.coverageProfile = worker.coverageProfile;
-                }
-                worker.running = std::move(running);
-                if (options_.inProcess || !sendCommand)
-                {
-                    return;
-                }
-                const bool recordSections
-                    = !options_.jsonPath.empty() || !options_.tracePath.empty();
-                if (!worker.process->Input().Write(
-                        BuildRunCommand(catalogIndex,
-                                        worker.running->attempt.number,
-                                        worker.tempDir,
-                                        target,
-                                        recordSections)))
-                {
-                    // The worker died; its closed output reports it.
-                }
-            }
-
-            void
-            SendPipelinedBatch(Worker &worker)
-            {
-                const bool recordSections
-                    = !options_.jsonPath.empty() || !options_.tracePath.empty();
-                std::string batch
-                    = BuildRunCommand(worker.running->catalogIndex,
-                                      worker.running->attempt.number,
-                                      worker.tempDir,
-                                      worker.running->target,
-                                      recordSections);
-                const std::size_t maxExtra = std::min<std::size_t>(
-                    63,
-                    queue_.size() / (maximumWorkers_ * 2));
-                while (worker.pipeline.size() < maxExtra && !queue_.empty()
-                       && CanPipeline(queue_.front()))
-                {
-                    Job next = std::move(queue_.front());
-                    queue_.pop_front();
-                    const std::size_t nextCatalogIndex
-                        = plan_.tests[next.test].entry->index;
-                    const std::size_t nextAttempt
-                        = states_[next.test].result.attempts.size() + 1;
-                    batch += BuildRunCommand(nextCatalogIndex,
-                                             nextAttempt,
-                                             worker.tempDir,
-                                             true,
-                                             recordSections);
-                    worker.pipeline.push_back(std::move(next));
-                }
-                if (!worker.process->Input().Write(batch))
-                {
-                    // The worker died; its closed output reports it.
-                }
-            }
-
-            void
-            Assign(Worker &worker, Job job, bool sendCommand = true)
-            {
-                const PlannedTest &planned = plan_.tests[job.test];
-                for (const auto &resource : planned.entry->resources)
-                {
-                    heldResources_.insert(resource);
-                }
-                if (planned.entry->serial)
-                {
-                    serialRunning_ = true;
-                }
-                worker.job = std::move(job);
-                worker.step = 0;
-                StartStep(worker, sendCommand);
-            }
-
-            void
-            AssignPipelined(Worker &worker, Job job)
-            {
-                Assign(worker, std::move(job), false);
-                SendPipelinedBatch(worker);
-            }
-
-            void
-            ReleaseJob(Worker &worker)
-            {
-                if (!worker.job)
-                {
-                    return;
-                }
-                const PlannedTest &planned = plan_.tests[worker.job->test];
-                for (const auto &resource : planned.entry->resources)
-                {
-                    heldResources_.erase(resource);
-                }
-                if (planned.entry->serial)
-                {
-                    serialRunning_ = false;
-                }
-                worker.job.reset();
-                worker.running.reset();
-            }
-
-            // Results.
-
-            /// An attempt of the job's target ended.
-            void
-            Complete(Worker &worker, Attempt attempt, std::size_t historyLength)
-            {
-                Job job = std::move(*worker.job);
-                ReleaseJob(worker);
-                auto &state = states_[job.test];
-                --state.pendingJobs;
-                if (IsFailure(attempt.outcome))
-                {
-                    PopulatePrecededBy(worker, historyLength, attempt);
-                }
-                if (job.kind == Job::Kind::kProbe)
-                {
-                    ProbeEnded(job, IsFailure(attempt.outcome));
-                    return;
-                }
-                state.result.attempts.push_back(std::move(attempt));
-                Decide(job.test);
-            }
-
-            /// What follows an attempt: a repeat, a retry, a bisection, or
-            /// the verdict.
-            void
-            Decide(std::size_t position)
-            {
-                auto &state = states_[position];
-                const auto &attempts = state.result.attempts;
-                const Attempt &last = attempts.back();
-                const PlannedTest &planned = plan_.tests[position];
-                if (stopping_)
-                {
-                    Finish(position);
-                    return;
-                }
-                if (state.repeatsLeft > 0)
-                {
-                    --state.repeatsLeft;
-                    NotifyRetry(position);
-                    Job job;
-                    job.test = position;
-                    Enqueue(std::move(job));
-                    return;
-                }
-                const bool failed = IsFailure(last.outcome);
-                const bool everFailed
-                    = std::any_of(attempts.begin(),
-                                  attempts.end(),
-                                  [](const Attempt &attempt) {
-                                      return IsFailure(attempt.outcome);
-                                  });
-                if (failed && state.retriesUsed < planned.retryLimit
-                    && retryBudget_ > 0)
-                {
-                    bool retry = options_.retryMode == RetryMode::kAlways;
-                    if (options_.retryMode == RetryMode::kAuto)
-                    {
-                        // One retry, alone in a fresh process, tells a
-                        // deterministic failure from a flaky one and from
-                        // one caused by a test before it. Beyond that only
-                        // what is known to be unstable is worth more tries.
-                        const bool unstable
-                            = last.outcome == Outcome::kCrashed
-                              || last.outcome == Outcome::kTimedOut
-                              || planned.quarantined || planned.flakyHistory;
-                        retry = state.retriesUsed == 0 || unstable;
-                    }
-                    if (retry)
-                    {
-                        ++state.retriesUsed;
-                        --retryBudget_;
-                        NotifyRetry(position);
-                        Job job;
-                        job.test = position;
-                        job.fresh = true;
-                        Enqueue(std::move(job));
-                        return;
-                    }
-                }
-                // A pass alone after a failure in company: flaky, or broken
-                // by a test before it. A probe tells which.
-                if (!failed && everFailed && options_.bisectOrder
-                    && state.bisection.stage == Bisection::Stage::kNone)
-                {
-                    const Attempt *sharedFailure = nullptr;
-                    for (const auto &attempt : attempts)
-                    {
-                        if (IsFailure(attempt.outcome)
-                            && !attempt.precededBy.empty()
-                            && attempt.outcome != Outcome::kTimedOut)
-                        {
-                            sharedFailure = &attempt;
-                            break;
-                        }
-                    }
-                    if (sharedFailure != nullptr && last.freshProcess)
-                    {
-                        std::vector<std::size_t> sequence;
-                        for (const auto &key : sharedFailure->precededBy)
-                        {
-                            if (const TestEntry *entry = catalog_.Find(key))
-                            {
-                                sequence.push_back(entry->index);
-                            }
-                        }
-                        if (!sequence.empty())
-                        {
-                            state.bisection.stage
-                                = Bisection::Stage::kConfirming;
-                            state.bisection.candidates = sequence;
-                            StartProbe(position, sequence);
-                            return;
-                        }
-                    }
-                }
-                Finish(position);
-            }
-
-            void
-            StartProbe(std::size_t position, std::vector<std::size_t> sequence)
-            {
-                auto &bisection = states_[position].bisection;
-                ++bisection.probes;
-                bisection.probing = sequence;
-                Job job;
-                job.kind = Job::Kind::kProbe;
-                job.test = position;
-                job.before = sequence;
+                job.before = *planned.replaySequence;
                 job.fresh = true;
-                job.probeSequence = std::move(sequence);
-                Enqueue(std::move(job));
+                job.seed = planned.replaySeed;
             }
-
-            void
-            ProbeEnded(const Job &job, bool failed)
+            else if (options_.bench.processes > 1U && planned.entry->benchmark)
             {
-                const std::size_t position = job.test;
-                auto &bisection = states_[position].bisection;
-                if (bisection.stage == Bisection::Stage::kConfirming)
-                {
-                    if (!failed)
-                    {
-                        // It does not fail again after the same tests: flaky.
-                        bisection.stage = Bisection::Stage::kDone;
-                        Finish(position);
-                        return;
-                    }
-                    bisection.reproduced = true;
-                    bisection.stage = Bisection::Stage::kSearching;
-                }
-                else if (bisection.stage == Bisection::Stage::kSearching)
-                {
-                    if (failed)
-                    {
-                        bisection.candidates = bisection.probing;
-                    }
-                    else
-                    {
-                        std::vector<std::size_t> rest;
-                        for (const std::size_t candidate : bisection.candidates)
-                        {
-                            if (std::find(bisection.probing.begin(),
-                                          bisection.probing.end(),
-                                          candidate)
-                                == bisection.probing.end())
-                            {
-                                rest.push_back(candidate);
-                            }
-                        }
-                        bisection.candidates = std::move(rest);
-                    }
-                }
-                if (bisection.candidates.size() <= 1
-                    || bisection.probes >= kMaximumProbes)
-                {
-                    if (bisection.candidates.size() == 1)
-                    {
-                        bisection.culprit = bisection.candidates.front();
-                    }
-                    bisection.stage = Bisection::Stage::kDone;
-                    Finish(position);
-                    return;
-                }
-                const auto half = bisection.candidates.size() / 2;
-                StartProbe(position,
-                           std::vector<std::size_t>(
-                               bisection.candidates.begin(),
-                               bisection.candidates.begin()
-                                   + static_cast<std::ptrdiff_t>(half)));
+                states_[position].benchmarking = true;
+                states_[position].benchProcessesLeft
+                    = options_.bench.processes - 1U;
+                job.fresh = true;
+                job.benchmarkProcess = true;
             }
-
-            void
-            NotifyRetry(std::size_t position)
+            Enqueue(std::move(job));
+        }
+        if (options_.inProcess)
+        {
+            RunInProcess();
+        }
+        else
+        {
+            RunInWorkers();
+        }
+        ScheduleOutcome outcome;
+        outcome.tests.reserve(states_.size());
+        for (auto &state : states_)
+        {
+            if (!state.finished)
             {
-                const auto &result = states_[position].result;
-                if (events_.retrying && !result.attempts.empty())
-                {
-                    events_.retrying(result, result.attempts.back());
-                }
-            }
-
-            /// Gives a test its verdict.
-            void
-            Finish(std::size_t position)
-            {
-                auto &state = states_[position];
-                if (state.finished)
-                {
-                    return;
-                }
-                state.finished = true;
-                TestResult &result = state.result;
-                const auto &attempts = result.attempts;
-                if (!attempts.empty())
-                {
-                    const Attempt *firstFailure = nullptr;
-                    const Attempt *lastPass = nullptr;
-                    for (const auto &attempt : attempts)
-                    {
-                        if (IsFailure(attempt.outcome)
-                            && firstFailure == nullptr)
-                        {
-                            firstFailure = &attempt;
-                        }
-                        if (Passing(attempt.outcome))
-                        {
-                            lastPass = &attempt;
-                        }
-                    }
-                    const auto &bisection = state.bisection;
-                    if (bisection.reproduced && firstFailure != nullptr)
-                    {
-                        // Broken by state another test leaves behind: a real
-                        // defect that a retry must not hide.
-                        result.outcome = firstFailure->outcome;
-                        result.category = firstFailure->category;
-                        std::string finding
-                            = "fails only after other tests in the same "
-                              "process and passes alone";
-                        if (bisection.culprit)
-                        {
-                            finding
-                                += "; it fails after '"
-                                   + catalog_.Tests()[*bisection.culprit].name
-                                   + "', which leaves state behind";
-                        }
-                        result.analysis.insert(result.analysis.begin(),
-                                               finding);
-                    }
-                    else if (firstFailure != nullptr && lastPass != nullptr)
-                    {
-                        result.flaky = true;
-                        result.outcome = lastPass->outcome;
-                        result.category = FailureCategory::kNone;
-                        result.analysis.insert(
-                            result.analysis.begin(),
-                            "flaky: failed with "
-                                + std::string{ CategoryName(
-                                    firstFailure->category) }
-                                + " and passed on attempt "
-                                + std::to_string(lastPass->number));
-                    }
-                    else
-                    {
-                        result.outcome = attempts.back().outcome;
-                        result.category = attempts.back().category;
-                    }
-                }
-                if (hasDependencies_ && !Satisfies(result.outcome))
-                {
-                    dependencyStateChanged_ = true;
-                }
-                if (result.FailsRun())
-                {
-                    ++failedTests_;
-                    if (options_.failFast > 0
-                        && failedTests_ >= options_.failFast && !stopping_)
-                    {
-                        stopping_ = true;
-                        notes_.push_back("stopped after "
-                                         + std::to_string(failedTests_)
-                                         + " failed test(s) (--fail-fast)");
-                    }
-                }
-                if (events_.testFinished)
-                {
-                    events_.testFinished(result);
-                }
-            }
-
-            // Messages.
-
-            static bool
-            ConsumeLiteral(std::string_view &input,
-                           std::string_view prefix) noexcept
-            {
-                if (input.size() < prefix.size()
-                    || input.substr(0, prefix.size()) != prefix)
-                {
-                    return false;
-                }
-                input.remove_prefix(prefix.size());
-                return true;
-            }
-
-            template<typename Int>
-            static bool
-            ConsumeInt(std::string_view &input, Int &out) noexcept
-            {
-                const char *begin = input.data();
-                const char *end = begin + input.size();
-                const auto [ptr, ec] = std::from_chars(begin, end, out);
-                if (ec != std::errc{} || ptr == begin)
-                {
-                    return false;
-                }
-                input.remove_prefix(static_cast<std::size_t>(ptr - begin));
-                return true;
-            }
-
-            static bool
-            ParseFastPassedEnd(std::string_view line,
-                               std::size_t &passed,
-                               std::size_t &failed,
-                               std::int64_t &duration) noexcept
-            {
-                std::size_t index = 0;
-                std::size_t attempt = 0;
-                if (!ConsumeLiteral(line, R"({"t":"end","index":)")
-                    || !ConsumeInt(line, index)
-                    || !ConsumeLiteral(line, R"(,"attempt":)")
-                    || !ConsumeInt(line, attempt)
-                    || !ConsumeLiteral(line, R"(,"outcome":"passed","passed":)")
-                    || !ConsumeInt(line, passed)
-                    || !ConsumeLiteral(line, R"(,"failed":)")
-                    || !ConsumeInt(line, failed)
-                    || !ConsumeLiteral(line, R"(,"duration":)")
-                    || !ConsumeInt(line, duration) || line != "}")
-                {
-                    return false;
-                }
-                return true;
-            }
-
-            void
-            HandleLine(Worker &worker, std::string_view line)
-            {
-                std::size_t fastPassed = 0;
-                std::size_t fastFailed = 0;
-                std::int64_t fastDuration = 0;
-                if (ParseFastPassedEnd(line,
-                                       fastPassed,
-                                       fastFailed,
-                                       fastDuration))
-                {
-                    if (!worker.running || worker.timeoutProbed)
-                    {
-                        return;
-                    }
-                    Attempt &attempt = worker.running->attempt;
-                    attempt.outcome = worker.running->fatal ? Outcome::kCrashed
-                                                            : Outcome::kPassed;
-                    attempt.category = worker.running->fatal
-                                           ? FailureCategory::kCrash
-                                           : FailureCategory::kNone;
-                    attempt.assertionsPassed = fastPassed;
-                    attempt.assertionsFailed = fastFailed;
-                    attempt.durationMicroseconds = fastDuration;
-                    if (!worker.running->fatal)
-                    {
-                        StepEnded(worker);
-                    }
-                    return;
-                }
-                auto parsed = ParseJson(line);
-                if (!parsed)
-                {
-                    // Not a message: something wrote to the protocol stream.
-                    if (worker.running)
-                    {
-                        std::string output;
-                        output.reserve(line.size() + 1);
-                        output.append(line);
-                        output.push_back('\n');
-                        AppendBounded(worker.running->attempt.processOutput,
-                                      output);
-                    }
-                    return;
-                }
-                HandleMessage(worker, *parsed);
-            }
-
-            void
-            HandleMessage(Worker &worker, const JsonValue &message)
-            {
-                const std::string &kind = message["t"].AsString();
-                if (kind == "hello")
-                {
-                    const std::string &identity
-                        = message["identity"].AsString();
-                    if (!(worker.forked && identity == "forked")
-                        && identity != catalog_.Identity())
-                    {
-                        notes_.push_back(
-                            "a worker saw different tests than the runner; "
-                            "the binary may have changed during the run");
-                        KillWorker(worker);
-                        return;
-                    }
-                    worker.ready = true;
-                    startupFailures_ = 0;
-                    // What the listeners printed when the worker started.
-                    const std::string &output = message["output"].AsString();
-                    if (!output.empty())
-                    {
-                        AppendBounded(worker.startupOutput, output);
-                        std::fwrite(output.data(), 1, output.size(), stderr);
-                        std::fflush(stderr);
-                    }
-                    return;
-                }
-                if (!worker.running)
-                {
-                    return;
-                }
-                if (worker.timeoutProbed && kind == "end")
-                {
-                    // Deadline already expired; keep the attempt timed out
-                    // while collecting any final diagnostics before SIGKILL.
-                    return;
-                }
-                if (ApplyRunningMessage(*worker.running, kind, message))
-                {
-                    StepEnded(worker);
-                }
-            }
-
-            /// The current step of a worker's job ended normally.
-            void
-            StepEnded(Worker &worker)
-            {
-                Running running = std::move(*worker.running);
-                worker.running.reset();
-                worker.timeoutProbed = false;
-                worker.killDeadline = Clock::time_point::max();
-                worker.history.push_back(running.catalogIndex);
-                if (!running.target)
-                {
-                    // A test run only to set up a probe or a replay. If it
-                    // could not run, the job cannot either.
-                    ++worker.step;
-                    StartStep(worker);
-                    return;
-                }
-                Complete(worker,
-                         std::move(running.attempt),
-                         running.historyLength);
-                if (worker.dedicated)
-                {
-                    Quit(worker);
-                    return;
-                }
-                if (!worker.pipeline.empty())
-                {
-                    Job next = std::move(worker.pipeline.front());
-                    worker.pipeline.pop_front();
-                    Assign(worker, std::move(next), false);
-                }
-            }
-
-            void
-            Quit(Worker &worker) const
-            {
-                if (worker.quitting || options_.inProcess)
-                {
-                    return;
-                }
-                worker.quitting = true;
-                static_cast<void>(worker.process->Input().Write(
-                    Message("quit").ToString() + "\n"));
-                worker.process->Input().Close();
-            }
-
-            void
-            KillWorker(Worker &worker)
-            {
-                worker.quitting = true;
-                if (worker.process)
-                {
-                    worker.process->Kill();
-                }
-            }
-
-            /// A worker's output closed: it ended, on purpose or not.
-            void
-            WorkerEnded(Worker &worker)
-            {
-                auto status = worker.process->WaitFor(milliseconds{ 5000 });
-                if (!status)
-                {
-                    worker.process->Kill();
-                    status = worker.process->Wait();
-                }
-                // A worker that never said hello failed to start, unless the
-                // run was already ending.
-                if (!worker.ready && !stopping_ && !infrastructureFailed_)
-                {
-                    ++startupFailures_;
-                    lastStartupOutput_ = worker.startupOutput;
-                    if (startupFailures_ >= kStartupFailuresToGiveUp)
-                    {
-                        infrastructureFailed_ = true;
-                        std::string note = "workers could not start ("
-                                           + status->Describe() + ")";
-                        if (!lastStartupOutput_.empty())
-                        {
-                            note += ": " + lastStartupOutput_;
-                        }
-                        notes_.push_back(note);
-                    }
-                }
-                bool keepWorkerTemp = false;
-                if (worker.running)
-                {
-                    Running running = std::move(*worker.running);
-                    worker.running.reset();
-                    Attempt &attempt = running.attempt;
-                    if (worker.killedForTimeout)
-                    {
-                        attempt.outcome = Outcome::kTimedOut;
-                        attempt.category = FailureCategory::kTimeout;
-                    }
-                    else
-                    {
-                        attempt.outcome = Outcome::kCrashed;
-                        attempt.category = FailureCategory::kCrash;
-                        attempt.exitDescription = status->Describe();
-                        attempt.durationMicroseconds
-                            = Microseconds(Clock::now() - running.start);
-                    }
-                    if (running.target)
-                    {
-                        if (!worker.tempDir.empty()
-                            && !IsDirectoryEmpty(worker.tempDir))
-                        {
-                            attempt.temporaryDirectory = worker.tempDir;
-                            keepWorkerTemp = true;
-                        }
-                        Complete(worker,
-                                 std::move(attempt),
-                                 running.historyLength);
-                    }
-                    else if (worker.job)
-                    {
-                        // A test before the target died: the job has to start
-                        // over in another process.
-                        Job job = std::move(*worker.job);
-                        ReleaseJob(worker);
-                        --states_[job.test].pendingJobs;
-                        if (job.kind == Job::Kind::kProbe)
-                        {
-                            ProbeEnded(job, false);
-                        }
-                        else
-                        {
-                            Enqueue(std::move(job));
-                        }
-                    }
-                }
-                else if (worker.job)
-                {
-                    Job job = std::move(*worker.job);
-                    ReleaseJob(worker);
-                    --states_[job.test].pendingJobs;
-                    if (!infrastructureFailed_)
-                    {
-                        Enqueue(std::move(job));
-                    }
-                }
-                while (!worker.pipeline.empty())
-                {
-                    Job pending = std::move(worker.pipeline.front());
-                    worker.pipeline.pop_front();
-                    --states_[pending.test].pendingJobs;
-                    if (!infrastructureFailed_ && !stopping_)
-                    {
-                        Enqueue(std::move(pending));
-                    }
-                }
-                if (!keepWorkerTemp && !worker.tempDir.empty())
-                {
-#if !defined(_WIN32)
-                    if (::rmdir(worker.tempDir.c_str()) != 0)
-                    {
-                        std::error_code error;
-                        std::filesystem::remove_all(worker.tempDir, error);
-                    }
-#else
-                    std::error_code error;
-                    std::filesystem::remove_all(worker.tempDir, error);
-#endif
-                }
-            }
-
-            // Worker processes.
-
-            /// Where the coverage profile of the next attempt of `job` goes,
-            /// without its extension. Only an attempt that runs alone in its
-            /// process gets one: a job that runs other tests first would
-            /// count their lines as its own.
-            std::string
-            CoverageProfileFor(const Job &job) const
-            {
-                if (options_.coverageDirectory.empty()
-                    || job.kind != Job::Kind::kAttempt || !job.before.empty())
-                {
-                    return {};
-                }
-                const std::size_t catalogIndex
-                    = plan_.tests[job.test].entry->index;
-                const std::size_t attempt
-                    = states_[job.test].result.attempts.size() + 1;
-                return (std::filesystem::path{ options_.coverageDirectory }
-                        / "profiles"
-                        / ("t" + std::to_string(catalogIndex) + "-a"
-                           + std::to_string(attempt)))
-                    .string();
-            }
-
-            Worker *
-            SpawnWorker(bool dedicated,
-                        std::optional<std::uint32_t> seed,
-                        std::string coverageProfile = {})
-            {
+                state.result.outcome = Outcome::kNotRun;
                 if (infrastructureFailed_)
                 {
-                    return nullptr;
+                    state.result.category = FailureCategory::kInfrastructure;
                 }
-                Options workerOptions = options_;
-                if (seed)
+            }
+            outcome.tests.push_back(std::move(state.result));
+        }
+        outcome.workers = workersStarted_;
+        outcome.notes = std::move(notes_);
+        outcome.infrastructureFailed = infrastructureFailed_;
+        std::error_code error;
+        // Only an empty root goes; kept directories hold failures.
+        std::filesystem::remove(temporaryRoot_, error);
+        return outcome;
+    }
+
+    // Queue and dispatch.
+    void
+    Scheduler::Enqueue(Job job)
+    {
+        ++states_[job.test].pendingJobs;
+        states_[job.test].queued = true;
+        if (job.kind == Job::Kind::kProbe || !job.before.empty()
+            || states_[job.test].result.attempts.size() > 0)
+        {
+            // Retries and probes go ahead of first attempts: they
+            // finish a verdict that is already overdue.
+            queue_.push_front(std::move(job));
+        }
+        else
+        {
+            queue_.push_back(std::move(job));
+        }
+    }
+
+    /// Whether the dependencies of a test have their verdicts:
+    /// returns false while one is still open.
+    bool
+    Scheduler::DependenciesSettled(std::size_t position) const
+    {
+        for (const std::size_t dependency : plan_.tests[position].dependencies)
+        {
+            if (!states_[dependency].finished)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool
+    Scheduler::ResourcesFree(std::size_t position) const
+    {
+        for (const auto &resource : plan_.tests[position].entry->resources)
+        {
+            if (heldResources_.count(resource) > 0)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    std::size_t
+    Scheduler::RunningCount() const
+    {
+        std::size_t count = 0;
+        for (const auto &worker : workers_)
+        {
+            count += worker->job.has_value() ? 1 : 0;
+        }
+        return count;
+    }
+
+    /// The next job that may start now, removed from the queue.
+    std::optional<Job>
+    Scheduler::TakeRunnable()
+    {
+        for (auto job = queue_.begin(); job != queue_.end(); ++job)
+        {
+            const std::size_t position = job->test;
+            if (job->kind == Job::Kind::kAttempt
+                && !DependenciesSettled(position))
+            {
+                continue;
+            }
+            const bool serial = plan_.tests[position].entry->serial;
+            if (serial && RunningCount() > 0)
+            {
+                // Nothing else starts until the serial test has run.
+                return std::nullopt;
+            }
+            if (serialRunning_)
+            {
+                return std::nullopt;
+            }
+            if (!ResourcesFree(position))
+            {
+                continue;
+            }
+            Job taken = std::move(*job);
+            queue_.erase(job);
+            return taken;
+        }
+        return std::nullopt;
+    }
+
+    /// Settles tests whose dependencies failed, and those left when
+    /// the run stops early.
+    void
+    Scheduler::SettleBlocked()
+    {
+        if (!hasDependencies_ || !dependencyStateChanged_)
+        {
+            return;
+        }
+        dependencyStateChanged_ = false;
+        bool changed = true;
+        while (changed)
+        {
+            changed = false;
+            for (auto job = queue_.begin(); job != queue_.end();)
+            {
+                const std::size_t position = job->test;
+                std::string reason;
+                if (job->kind == Job::Kind::kAttempt)
                 {
-                    workerOptions.seed = *seed;
-                }
-                ChildOptions child;
-                child.arguments.push_back(program_);
-                for (auto &argument : WorkerArguments(workerOptions))
-                {
-                    child.arguments.push_back(std::move(argument));
-                }
-                const std::size_t id = ++workersStarted_;
-                child.environment.emplace_back("CATCH3_WORKER",
-                                               std::to_string(id));
-                if (!options_.propertyDatabase.empty())
-                {
-                    child.environment.emplace_back("CATCH3_PROPERTY_DATABASE",
-                                                   options_.propertyDatabase);
-                }
-                if (!options_.coverageDirectory.empty())
-                {
-                    // Each runtime reads its own variable: LLVM's profile
-                    // runtime the file it writes at exit, gcov the directory
-                    // its .gcda files go below. A process that is not one
-                    // attempt alone writes beside the profiles, never into
-                    // one of them.
-                    const std::string base
-                        = !coverageProfile.empty()
-                              ? coverageProfile
-                              : (std::filesystem::path{
-                                     options_.coverageDirectory }
-                                 / "profiles"
-                                 / ("other-w" + std::to_string(id)))
-                                    .string();
-                    child.environment.emplace_back("LLVM_PROFILE_FILE",
-                                                   base + ".profraw");
-                    child.environment.emplace_back("GCOV_PREFIX",
-                                                   base + ".gcov");
-                }
-                child.keptEnvironment = options_.passedEnvironment;
-                bool forked = false;
-                Expected<std::unique_ptr<ChildProcess>> process
-                    = Error{ "uninitialized" };
-#if !defined(_WIN32)
-                if (canForkWorkers_ && IsSingleThreadedProcess())
-                {
-                    std::vector<int> closeFds;
-                    closeFds.reserve(workers_.size() * 3);
-                    for (const auto &existing : workers_)
+                    for (const std::size_t dependency :
+                         plan_.tests[position].dependencies)
                     {
-                        if (!existing->process)
+                        const auto &state = states_[dependency];
+                        if (state.finished && !Satisfies(state.result.outcome))
                         {
-                            continue;
-                        }
-                        if (existing->process->Input().IsOpen())
-                        {
-                            closeFds.push_back(static_cast<int>(
-                                existing->process->Input().NativeHandle()));
-                        }
-                        if (existing->process->Output().IsOpen())
-                        {
-                            closeFds.push_back(static_cast<int>(
-                                existing->process->Output().NativeHandle()));
-                        }
-                        if (existing->process->Errors().IsOpen())
-                        {
-                            closeFds.push_back(static_cast<int>(
-                                existing->process->Errors().NativeHandle()));
+                            reason
+                                = "depends on '" + state.result.name
+                                  + "', which "
+                                  + (state.result.outcome == Outcome::kBlocked
+                                         ? std::string{ "was blocked" }
+                                         : std::string{ OutcomeName(
+                                               state.result.outcome) });
+                            break;
                         }
                     }
-                    process = ChildProcess::Fork(child, closeFds, [&] {
-                        return RunForkedWorker(workerOptions,
-                                               catalog_,
-                                               programName_);
-                    });
-                    forked = static_cast<bool>(process);
+                }
+                if (reason.empty())
+                {
+                    ++job;
+                    continue;
+                }
+                auto &state = states_[position];
+                job = queue_.erase(job);
+                --state.pendingJobs;
+                if (state.pendingJobs == 0 && !state.finished
+                    && state.result.attempts.empty())
+                {
+                    state.result.outcome = Outcome::kBlocked;
+                    state.result.category = FailureCategory::kDependency;
+                    state.result.analysis.insert(state.result.analysis.begin(),
+                                                 reason);
+                    Finish(position);
+                    changed = true;
+                }
+            }
+        }
+    }
+
+    bool
+    Scheduler::CanPipeline(const Job &job) const
+    {
+        if (options_.inProcess || options_.isolate
+            || !options_.coverageDirectory.empty() || options_.failFast > 0
+            || job.kind != Job::Kind::kAttempt || job.fresh
+            || !job.before.empty() || job.seed.has_value())
+        {
+            return false;
+        }
+        const PlannedTest &planned = plan_.tests[job.test];
+        return planned.entry->resources.empty() && !planned.entry->serial
+               && !planned.entry->isolated && planned.dependencies.empty();
+    }
+
+    /// Starts the next step of a worker's job.
+    void
+    Scheduler::StartStep(Worker &worker, bool sendCommand)
+    {
+        const Job &job = *worker.job;
+        const bool target = worker.step >= job.before.size();
+        const std::size_t catalogIndex
+            = target ? plan_.tests[job.test].entry->index
+                     : job.before[worker.step];
+        Running running;
+        running.catalogIndex = catalogIndex;
+        running.target = target;
+        running.historyLength = worker.history.size();
+        running.start = Clock::now();
+        Attempt &attempt = running.attempt;
+        attempt.worker = worker.id;
+        attempt.freshProcess = worker.history.empty();
+        attempt.benchmarkProcess = job.benchmarkProcess && target;
+        attempt.seed = worker.seed.value_or(options_.seed);
+        attempt.startMicroseconds = Microseconds(running.start - runStart_);
+        if (target)
+        {
+            const PlannedTest &planned = plan_.tests[job.test];
+            attempt.number = job.kind == Job::Kind::kAttempt
+                                 ? states_[job.test].result.attempts.size() + 1
+                                 : 0;
+            if (planned.timeout.count() > 0 && !options_.inProcess)
+            {
+                running.deadline = running.start + planned.timeout;
+            }
+            attempt.coverageProfile = worker.coverageProfile;
+        }
+        worker.running = std::move(running);
+        if (options_.inProcess || !sendCommand)
+        {
+            return;
+        }
+        const bool recordSections
+            = !options_.jsonPath.empty() || !options_.tracePath.empty();
+        if (!worker.process->Input().Write(
+                BuildRunCommand(catalogIndex,
+                                worker.running->attempt.number,
+                                worker.tempDir,
+                                target,
+                                recordSections)))
+        {
+            // The worker died; its closed output reports it.
+        }
+    }
+
+    void
+    Scheduler::SendPipelinedBatch(Worker &worker)
+    {
+        const bool recordSections
+            = !options_.jsonPath.empty() || !options_.tracePath.empty();
+        std::string batch = BuildRunCommand(worker.running->catalogIndex,
+                                            worker.running->attempt.number,
+                                            worker.tempDir,
+                                            worker.running->target,
+                                            recordSections);
+        const std::size_t maxExtra
+            = std::min<std::size_t>(63, queue_.size() / (maximumWorkers_ * 2));
+        while (worker.pipeline.size() < maxExtra && !queue_.empty()
+               && CanPipeline(queue_.front()))
+        {
+            Job next = std::move(queue_.front());
+            queue_.pop_front();
+            const std::size_t nextCatalogIndex
+                = plan_.tests[next.test].entry->index;
+            const std::size_t nextAttempt
+                = states_[next.test].result.attempts.size() + 1;
+            batch += BuildRunCommand(nextCatalogIndex,
+                                     nextAttempt,
+                                     worker.tempDir,
+                                     true,
+                                     recordSections);
+            worker.pipeline.push_back(std::move(next));
+        }
+        if (!worker.process->Input().Write(batch))
+        {
+            // The worker died; its closed output reports it.
+        }
+    }
+
+    void
+    Scheduler::Assign(Worker &worker, Job job, bool sendCommand)
+    {
+        const PlannedTest &planned = plan_.tests[job.test];
+        for (const auto &resource : planned.entry->resources)
+        {
+            heldResources_.insert(resource);
+        }
+        if (planned.entry->serial)
+        {
+            serialRunning_ = true;
+        }
+        worker.job = std::move(job);
+        worker.step = 0;
+        StartStep(worker, sendCommand);
+    }
+
+    void
+    Scheduler::AssignPipelined(Worker &worker, Job job)
+    {
+        Assign(worker, std::move(job), false);
+        SendPipelinedBatch(worker);
+    }
+
+    void
+    Scheduler::ReleaseJob(Worker &worker)
+    {
+        if (!worker.job)
+        {
+            return;
+        }
+        const PlannedTest &planned = plan_.tests[worker.job->test];
+        for (const auto &resource : planned.entry->resources)
+        {
+            heldResources_.erase(resource);
+        }
+        if (planned.entry->serial)
+        {
+            serialRunning_ = false;
+        }
+        worker.job.reset();
+        worker.running.reset();
+    }
+
+    void
+    Scheduler::Dispatch()
+    {
+        if (stopping_)
+        {
+            return;
+        }
+        while (true)
+        {
+            // An idle, ready, shared worker takes the next job that
+            // may share a process; otherwise a new worker starts if
+            // there is room.
+            std::size_t live = 0;
+            Worker *idle = nullptr;
+            for (auto &worker : workers_)
+            {
+                if (worker->quitting)
+                {
+                    continue;
+                }
+                ++live;
+                if (worker->ready && !worker->job && !worker->dedicated
+                    && idle == nullptr)
+                {
+                    idle = worker.get();
+                }
+            }
+            auto job = TakeRunnable();
+            if (!job)
+            {
+                return;
+            }
+            const PlannedTest &planned = plan_.tests[job->test];
+            // A coverage run gives every attempt a process of its
+            // own: the profile a process writes at exit is then the
+            // coverage of that one test.
+            const bool fresh = job->fresh || options_.isolate
+                               || planned.entry->isolated
+                               || !options_.coverageDirectory.empty();
+            if (!fresh && idle != nullptr)
+            {
+                if (CanPipeline(*job))
+                {
+                    AssignPipelined(*idle, std::move(*job));
                 }
                 else
                 {
-                    process = ChildProcess::Start(child);
+                    Assign(*idle, std::move(*job));
                 }
-#else
-                process = ChildProcess::Start(child);
-#endif
-                if (!process)
-                {
-                    ++startupFailures_;
-                    notes_.push_back(process.GetError().Message());
-                    if (startupFailures_ >= kStartupFailuresToGiveUp)
-                    {
-                        infrastructureFailed_ = true;
-                    }
-                    return nullptr;
-                }
-                auto worker = std::make_unique<Worker>();
-                worker->id = id;
-                worker->forked = forked;
-                worker->dedicated = dedicated;
-                worker->seed = seed;
-                worker->coverageProfile = std::move(coverageProfile);
-                worker->tempDir
-                    = (temporaryRoot_ / ("w" + std::to_string(id))).string();
-                worker->started = Clock::now();
-                worker->process = std::move(*process);
-                Worker *raw = worker.get();
-#if defined(_WIN32)
-                worker->outputReader = std::thread([this, raw] {
-                    LineReader reader{ raw->process->Output() };
-                    while (auto line = reader.Next())
-                    {
-                        Push({ raw->id, Event::Kind::kLine, std::move(*line) });
-                    }
-                    Push({ raw->id, Event::Kind::kOutputClosed, {} });
-                });
-                worker->errorReader = std::thread([this, raw] {
-                    char buffer[4096];
-                    while (true)
-                    {
-                        const auto count
-                            = raw->process->Errors().Read(buffer,
-                                                          sizeof(buffer));
-                        if (count <= 0)
-                        {
-                            break;
-                        }
-                        Push({ raw->id,
-                               Event::Kind::kErrors,
-                               std::string(buffer,
-                                           static_cast<std::size_t>(count)) });
-                    }
-                    Push({ raw->id, Event::Kind::kErrorsClosed, {} });
-                });
-#endif
-                workers_.push_back(std::move(worker));
-                return raw;
+                continue;
             }
-
-#if defined(_WIN32)
-            void
-            Push(Event event)
+            if (live >= maximumWorkers_)
             {
+                if (fresh && idle != nullptr)
                 {
-                    const std::scoped_lock lock{ eventMutex_ };
-                    eventQueue_.push_back(std::move(event));
+                    // Make room: an idle shared worker gives way.
+                    Quit(*idle);
                 }
-                eventReady_.notify_one();
+                queue_.push_front(std::move(*job));
+                return;
             }
-#endif
-
-            Worker *
-            FindWorker(std::size_t id)
+            Worker *worker = SpawnWorker(fresh,
+                                         job->seed,
+                                         CoverageProfileFor(*job),
+                                         job->benchmarkProcess);
+            if (worker == nullptr)
             {
-                for (auto &worker : workers_)
-                {
-                    if (worker->id == id)
-                    {
-                        return worker.get();
-                    }
-                }
-                return nullptr;
+                queue_.push_front(std::move(*job));
+                return;
             }
-
-            void
-            Dispatch()
+            // The job waits until the worker says hello.
+            worker->job = std::move(*job);
+            worker->step = 0;
+            pendingStart_.push_back(worker->id);
+            const PlannedTest &assigned = plan_.tests[worker->job->test];
+            for (const auto &resource : assigned.entry->resources)
             {
-                if (stopping_)
-                {
-                    return;
-                }
-                while (true)
-                {
-                    // An idle, ready, shared worker takes the next job that
-                    // may share a process; otherwise a new worker starts if
-                    // there is room.
-                    std::size_t live = 0;
-                    Worker *idle = nullptr;
-                    for (auto &worker : workers_)
-                    {
-                        if (worker->quitting)
-                        {
-                            continue;
-                        }
-                        ++live;
-                        if (worker->ready && !worker->job && !worker->dedicated
-                            && idle == nullptr)
-                        {
-                            idle = worker.get();
-                        }
-                    }
-                    auto job = TakeRunnable();
-                    if (!job)
-                    {
-                        return;
-                    }
-                    const PlannedTest &planned = plan_.tests[job->test];
-                    // A coverage run gives every attempt a process of its
-                    // own: the profile a process writes at exit is then the
-                    // coverage of that one test.
-                    const bool fresh = job->fresh || options_.isolate
-                                       || planned.entry->isolated
-                                       || !options_.coverageDirectory.empty();
-                    if (!fresh && idle != nullptr)
-                    {
-                        if (CanPipeline(*job))
-                        {
-                            AssignPipelined(*idle, std::move(*job));
-                        }
-                        else
-                        {
-                            Assign(*idle, std::move(*job));
-                        }
-                        continue;
-                    }
-                    if (live >= maximumWorkers_)
-                    {
-                        if (fresh && idle != nullptr)
-                        {
-                            // Make room: an idle shared worker gives way.
-                            Quit(*idle);
-                        }
-                        queue_.push_front(std::move(*job));
-                        return;
-                    }
-                    Worker *worker = SpawnWorker(fresh,
-                                                 job->seed,
-                                                 CoverageProfileFor(*job));
-                    if (worker == nullptr)
-                    {
-                        queue_.push_front(std::move(*job));
-                        return;
-                    }
-                    // The job waits until the worker says hello.
-                    worker->job = std::move(*job);
-                    worker->step = 0;
-                    pendingStart_.push_back(worker->id);
-                    const PlannedTest &assigned
-                        = plan_.tests[worker->job->test];
-                    for (const auto &resource : assigned.entry->resources)
-                    {
-                        heldResources_.insert(resource);
-                    }
-                    if (assigned.entry->serial)
-                    {
-                        serialRunning_ = true;
-                    }
-                }
+                heldResources_.insert(resource);
             }
-
-            void
-            StartPending()
+            if (assigned.entry->serial)
             {
-                for (auto id = pendingStart_.begin();
-                     id != pendingStart_.end();)
-                {
-                    Worker *worker = FindWorker(*id);
-                    if (worker == nullptr || !worker->job)
-                    {
-                        id = pendingStart_.erase(id);
-                        continue;
-                    }
-                    if (worker->ready)
-                    {
-                        if (!worker->dedicated && CanPipeline(*worker->job))
-                        {
-                            StartStep(*worker, false);
-                            SendPipelinedBatch(*worker);
-                        }
-                        else
-                        {
-                            StartStep(*worker);
-                        }
-                        id = pendingStart_.erase(id);
-                        continue;
-                    }
-                    ++id;
-                }
+                serialRunning_ = true;
             }
+        }
+    }
 
-            void
-            CheckDeadlines()
+    void
+    Scheduler::StartPending()
+    {
+        for (auto id = pendingStart_.begin(); id != pendingStart_.end();)
+        {
+            Worker *worker = FindWorker(*id);
+            if (worker == nullptr || !worker->job)
             {
-                const auto now = Clock::now();
-                for (auto &worker : workers_)
-                {
-                    if (worker->running && !worker->killedForTimeout
-                        && now >= worker->running->deadline)
-                    {
-#if !defined(_WIN32)
-                        if (!worker->timeoutProbed)
-                        {
-                            worker->timeoutProbed = true;
-                            worker->killDeadline = now + milliseconds{ 50 };
-                            if (worker->process
-                                && worker->process->Signal(SIGUSR1))
-                            {
-                                continue;
-                            }
-                        }
-                        if (now < worker->killDeadline)
-                        {
-                            continue;
-                        }
-#endif
-                        worker->killedForTimeout = true;
-                        Attempt &attempt = worker->running->attempt;
-                        attempt.durationMicroseconds
-                            = Microseconds(now - worker->running->start);
-                        KillWorker(*worker);
-                    }
-                    else if (!worker->ready && !worker->quitting
-                             && now - worker->started > kStartupTimeout)
-                    {
-                        worker->startupOutput
-                            += "\n(no answer within 60 seconds)";
-                        KillWorker(*worker);
-                    }
-                }
+                id = pendingStart_.erase(id);
+                continue;
             }
-
-            Clock::time_point
-            NextDeadline() const
+            if (worker->ready)
             {
-                auto deadline = Clock::now() + milliseconds{ 500 };
-                for (const auto &worker : workers_)
+                if (!worker->dedicated && CanPipeline(*worker->job))
                 {
-                    if (worker->running)
-                    {
-                        deadline
-                            = std::min(deadline, worker->running->deadline);
-                        if (worker->timeoutProbed)
-                        {
-                            deadline = std::min(deadline, worker->killDeadline);
-                        }
-                    }
-                }
-                return deadline;
-            }
-
-            bool
-            Done() const
-            {
-                if (!workers_.empty())
-                {
-                    return false;
-                }
-                if (infrastructureFailed_ || stopping_)
-                {
-                    return true;
-                }
-                return queue_.empty();
-            }
-
-            void
-            RunInWorkers()
-            {
-                while (true)
-                {
-                    SettleBlocked();
-                    if (stopping_ || infrastructureFailed_)
-                    {
-                        // Queued work will not start; running work finishes.
-                        for (const auto &job : queue_)
-                        {
-                            --states_[job.test].pendingJobs;
-                        }
-                        queue_.clear();
-                        for (auto &worker : workers_)
-                        {
-                            if (!worker->job)
-                            {
-                                Quit(*worker);
-                            }
-                        }
-                    }
-                    Dispatch();
-                    StartPending();
-                    // Idle workers with nothing left to do go home.
-                    if (queue_.empty())
-                    {
-                        for (auto &worker : workers_)
-                        {
-                            if (worker->ready && !worker->job)
-                            {
-                                Quit(*worker);
-                            }
-                        }
-                    }
-                    if (Done())
-                    {
-                        break;
-                    }
-#if defined(_WIN32)
-                    std::deque<Event> events;
-                    {
-                        std::unique_lock lock{ eventMutex_ };
-                        eventReady_.wait_until(lock, NextDeadline(), [&] {
-                            return !eventQueue_.empty();
-                        });
-                        events.swap(eventQueue_);
-                    }
-                    for (auto &event : events)
-                    {
-                        Handle(event);
-                    }
-#else
-                    PollWorkers();
-#endif
-                    CheckDeadlines();
-                    Reap();
-                    if (queue_.empty() && workers_.empty())
-                    {
-                        // Probes and retries may have been queued by the
-                        // last events; the loop picks them up.
-                        SettleBlocked();
-                        if (queue_.empty())
-                        {
-                            break;
-                        }
-                    }
-                }
-            }
-
-            void
-            HandleErrors(Worker &worker, std::string_view text)
-            {
-                if (worker.running)
-                {
-                    AppendBounded(worker.running->attempt.processOutput, text);
+                    StartStep(*worker, false);
+                    SendPipelinedBatch(*worker);
                 }
                 else
                 {
-                    // Output of no test: listeners and global set-up of the
-                    // worker. It is passed on, not lost.
-                    AppendBounded(worker.startupOutput, text);
-                    std::fwrite(text.data(), 1, text.size(), stderr);
-                    std::fflush(stderr);
+                    StartStep(*worker);
                 }
+                id = pendingStart_.erase(id);
+                continue;
             }
+            ++id;
+        }
+    }
 
-#if !defined(_WIN32)
-            void
-            PollWorkers()
+    void
+    Scheduler::CheckDeadlines()
+    {
+        const auto now = Clock::now();
+        for (auto &worker : workers_)
+        {
+            if (worker->running && !worker->killedForTimeout
+                && now >= worker->running->deadline)
             {
-                std::vector<struct pollfd> fds;
-                std::vector<std::pair<std::size_t, bool>> targets;
-                fds.reserve(workers_.size() * 2);
-                targets.reserve(workers_.size() * 2);
-                for (const auto &worker : workers_)
+#if !defined(_WIN32)
+                if (!worker->timeoutProbed)
                 {
-                    if (!worker->process)
+                    worker->timeoutProbed = true;
+                    worker->killDeadline = now + milliseconds{ 50 };
+                    if (worker->process && worker->process->Signal(SIGUSR1))
                     {
                         continue;
                     }
-                    if (!worker->outputClosed
-                        && worker->process->Output().IsOpen())
-                    {
-                        fds.push_back(
-                            { static_cast<int>(
-                                  worker->process->Output().NativeHandle()),
-                              POLLIN,
-                              0 });
-                        targets.emplace_back(worker->id, true);
-                    }
-                    if (!worker->errorsClosed
-                        && worker->process->Errors().IsOpen())
-                    {
-                        fds.push_back(
-                            { static_cast<int>(
-                                  worker->process->Errors().NativeHandle()),
-                              POLLIN,
-                              0 });
-                        targets.emplace_back(worker->id, false);
-                    }
                 }
-                if (fds.empty())
+                if (now < worker->killDeadline)
                 {
-                    return;
+                    continue;
                 }
-                const auto now = Clock::now();
-                const auto deadline = NextDeadline();
-                const int timeoutMs
-                    = deadline > now
-                          ? static_cast<int>(
-                                std::chrono::duration_cast<milliseconds>(
-                                    deadline - now)
-                                    .count())
-                          : 0;
-                const int ready = ::poll(fds.data(), fds.size(), timeoutMs);
-                if (ready <= 0)
-                {
-                    return;
-                }
-                char buffer[16384];
-                // Drain stderr before stdout so output written immediately
-                // before an `end` message stays attributed to that test.
-                for (const bool readOutput : { false, true })
-                {
-                    for (std::size_t i = 0; i < fds.size(); ++i)
-                    {
-                        const auto readyMask = static_cast<unsigned>(POLLIN)
-                                               | static_cast<unsigned>(POLLHUP)
-                                               | static_cast<unsigned>(POLLERR);
-                        if (targets[i].second != readOutput
-                            || (static_cast<unsigned>(fds[i].revents)
-                                & readyMask)
-                                   == 0U)
-                        {
-                            continue;
-                        }
-                        Worker *worker = FindWorker(targets[i].first);
-                        if (worker == nullptr || !worker->process)
-                        {
-                            continue;
-                        }
-                        if (readOutput)
-                        {
-                            const auto count = worker->process->Output().Read(
-                                buffer,
-                                sizeof(buffer));
-                            if (count <= 0)
-                            {
-                                if (!worker->outputBuffer.empty())
-                                {
-                                    if (worker->outputBuffer.back() == '\r')
-                                    {
-                                        worker->outputBuffer.pop_back();
-                                    }
-                                    std::string trailing
-                                        = std::move(worker->outputBuffer);
-                                    worker->outputBuffer.clear();
-                                    HandleLine(*worker, trailing);
-                                }
-                                worker->process->Output().Close();
-                                worker->outputClosed = true;
-                                continue;
-                            }
-                            worker->outputBuffer.append(
-                                buffer,
-                                static_cast<std::size_t>(count));
-                            std::size_t start = 0;
-                            while (true)
-                            {
-                                const auto nl
-                                    = worker->outputBuffer.find('\n', start);
-                                if (nl == std::string::npos)
-                                {
-                                    break;
-                                }
-                                std::size_t end = nl;
-                                if (end > start
-                                    && worker->outputBuffer[end - 1] == '\r')
-                                {
-                                    --end;
-                                }
-                                HandleLine(
-                                    *worker,
-                                    std::string_view{
-                                        worker->outputBuffer.data() + start,
-                                        end - start });
-                                start = nl + 1;
-                            }
-                            if (start > 0)
-                            {
-                                worker->outputBuffer.erase(0, start);
-                            }
-                        }
-                        else
-                        {
-                            const auto count = worker->process->Errors().Read(
-                                buffer,
-                                sizeof(buffer));
-                            if (count <= 0)
-                            {
-                                worker->process->Errors().Close();
-                                worker->errorsClosed = true;
-                                continue;
-                            }
-                            HandleErrors(*worker,
-                                         std::string_view(
-                                             buffer,
-                                             static_cast<std::size_t>(count)));
-                        }
-                    }
-                }
-            }
-#else
-            void
-            Handle(Event &event)
-            {
-                Worker *worker = FindWorker(event.worker);
-                if (worker == nullptr)
-                {
-                    return;
-                }
-                switch (event.kind)
-                {
-                    case Event::Kind::kLine:
-                        HandleLine(*worker, event.text);
-                        break;
-                    case Event::Kind::kErrors:
-                        HandleErrors(*worker, event.text);
-                        break;
-                    case Event::Kind::kOutputClosed:
-                        worker->outputClosed = true;
-                        break;
-                    case Event::Kind::kErrorsClosed:
-                        worker->errorsClosed = true;
-                        break;
-                }
-            }
 #endif
+                worker->killedForTimeout = true;
+                Attempt &attempt = worker->running->attempt;
+                attempt.durationMicroseconds
+                    = Microseconds(now - worker->running->start);
+                KillWorker(*worker);
+            }
+            else if (!worker->ready && !worker->quitting
+                     && now - worker->started > kStartupTimeout)
+            {
+                worker->startupOutput += "\n(no answer within 60 seconds)";
+                KillWorker(*worker);
+            }
+        }
+    }
 
-            /// Collects workers whose streams have both closed.
-            void
-            Reap()
+    Clock::time_point
+    Scheduler::NextDeadline() const
+    {
+        auto deadline = Clock::now() + milliseconds{ 500 };
+        for (const auto &worker : workers_)
+        {
+            if (worker->running)
             {
-                for (auto worker = workers_.begin(); worker != workers_.end();)
+                deadline = std::min(deadline, worker->running->deadline);
+                if (worker->timeoutProbed)
                 {
-                    if (!(*worker)->outputClosed || !(*worker)->errorsClosed)
-                    {
-                        ++worker;
-                        continue;
-                    }
-#if defined(_WIN32)
-                    (*worker)->outputReader.join();
-                    (*worker)->errorReader.join();
-#endif
-                    WorkerEnded(**worker);
-                    worker = workers_.erase(worker);
+                    deadline = std::min(deadline, worker->killDeadline);
                 }
             }
+        }
+        return deadline;
+    }
 
-            void
-            RunInProcess()
+    bool
+    Scheduler::Done() const
+    {
+        if (!workers_.empty())
+        {
+            return false;
+        }
+        if (infrastructureFailed_ || stopping_)
+        {
+            return true;
+        }
+        return queue_.empty();
+    }
+
+    void
+    Scheduler::RunInWorkers()
+    {
+        while (true)
+        {
+            SettleBlocked();
+            if (stopping_ || infrastructureFailed_)
             {
-                Worker local;
-                local.id = 0;
-                local.ready = true;
-                local.tempDir = (temporaryRoot_ / "w0").string();
-                workersStarted_ = 1;
-                {
-                    TestExecutor executor{
-                        options_,
-                        catalog_,
-                        programName_,
-                        [&](const JsonValue &message) {
-                            HandleMessage(local, message);
-                        },
-                        [&](TestEndEvent &&end) {
-                            if (!local.running)
-                            {
-                                return;
-                            }
-                            Attempt &attempt = local.running->attempt;
-                            attempt.outcome = local.running->fatal
-                                                  ? Outcome::kCrashed
-                                                  : end.outcome;
-                            attempt.category = local.running->fatal
-                                                   ? FailureCategory::kCrash
-                                                   : end.category;
-                            attempt.assertionsPassed = end.assertionsPassed;
-                            attempt.assertionsFailed = end.assertionsFailed;
-                            attempt.durationMicroseconds
-                                = end.durationMicroseconds;
-                            attempt.standardOutput
-                                = std::move(end.standardOutput);
-                            attempt.standardError
-                                = std::move(end.standardError);
-                            if (!end.keptTemp.empty())
-                            {
-                                attempt.temporaryDirectory
-                                    = std::move(end.keptTemp);
-                            }
-                            if (!local.running->fatal)
-                            {
-                                StepEnded(local);
-                            }
-                        }
-                    };
-                    while (true)
-                    {
-                        SettleBlocked();
-                        if (stopping_)
-                        {
-                            break;
-                        }
-                        auto job = TakeRunnable();
-                        if (!job)
-                        {
-                            break;
-                        }
-                        Assign(local, std::move(*job));
-                        while (local.running)
-                        {
-                            const auto index = local.running->catalogIndex;
-                            const auto number = local.running->attempt.number;
-                            const bool keepTemp = local.running->target;
-                            const bool recordSections
-                                = !options_.jsonPath.empty()
-                                  || !options_.tracePath.empty();
-                            executor.Run(index,
-                                         number,
-                                         local.tempDir,
-                                         keepTemp,
-                                         recordSections);
-                            // Run() ends the step through `local`, which
-                            // Cppcheck does not follow.
-                            // cppcheck-suppress-begin knownConditionTrueFalse
-                            if (local.running
-                                && local.running->catalogIndex == index
-                                && local.running->attempt.number == number)
-                            // cppcheck-suppress-end knownConditionTrueFalse
-                            {
-                                // The test reported no end: count it as failed
-                                // rather than wait for it forever.
-                                local.running->attempt.outcome
-                                    = Outcome::kFailed;
-                                StepEnded(local);
-                            }
-                        }
-                    }
-                }
-#if !defined(_WIN32)
-                if (::rmdir(local.tempDir.c_str()) != 0)
-                {
-                    std::error_code error;
-                    std::filesystem::remove_all(local.tempDir, error);
-                }
-#else
-                std::error_code error;
-                std::filesystem::remove_all(local.tempDir, error);
-#endif
+                // Queued work will not start; running work finishes.
                 for (const auto &job : queue_)
                 {
                     --states_[job.test].pendingJobs;
                 }
                 queue_.clear();
+                for (auto &worker : workers_)
+                {
+                    if (!worker->job)
+                    {
+                        Quit(*worker);
+                    }
+                }
             }
-
-            const Options &options_;
-            const Plan &plan_;
-            const Catalog &catalog_;
-            std::string program_;
-            std::string programName_;
-            const SchedulerEvents &events_;
-            Clock::time_point runStart_;
-            std::filesystem::path temporaryRoot_;
-            std::size_t maximumWorkers_ = 1;
-            std::size_t retryBudget_ = 0;
-            bool hasDependencies_ = false;
-            bool dependencyStateChanged_ = false;
-            bool canForkWorkers_ = false;
-            std::vector<TestState> states_;
-            std::deque<Job> queue_;
-            std::vector<std::unique_ptr<Worker>> workers_;
-            std::vector<std::size_t> pendingStart_;
-            std::set<std::string> heldResources_;
-            bool serialRunning_ = false;
-            std::size_t workersStarted_ = 0;
-            std::size_t startupFailures_ = 0;
-            std::string lastStartupOutput_;
-            bool infrastructureFailed_ = false;
-            bool stopping_ = false;
-            std::size_t failedTests_ = 0;
-            std::vector<std::string> notes_;
+            Dispatch();
+            StartPending();
+            // Idle workers with nothing left to do go home.
+            if (queue_.empty())
+            {
+                for (auto &worker : workers_)
+                {
+                    if (worker->ready && !worker->job)
+                    {
+                        Quit(*worker);
+                    }
+                }
+            }
+            if (Done())
+            {
+                break;
+            }
 #if defined(_WIN32)
-            std::mutex eventMutex_;
-            std::condition_variable eventReady_;
-            std::deque<Event> eventQueue_;
+            std::deque<Event> events;
+            {
+                std::unique_lock lock{ eventMutex_ };
+                eventReady_.wait_until(lock, NextDeadline(), [&] {
+                    return !eventQueue_.empty();
+                });
+                events.swap(eventQueue_);
+            }
+            for (auto &event : events)
+            {
+                Handle(event);
+            }
+#else
+            PollWorkers();
 #endif
-        };
-    } // namespace
+            CheckDeadlines();
+            Reap();
+            if (queue_.empty() && workers_.empty())
+            {
+                // Probes and retries may have been queued by the
+                // last events; the loop picks them up.
+                SettleBlocked();
+                if (queue_.empty())
+                {
+                    break;
+                }
+            }
+        }
+    }
+
+    void
+    Scheduler::RunInProcess()
+    {
+        Worker local;
+        local.id = 0;
+        local.ready = true;
+        local.tempDir = (temporaryRoot_ / "w0").string();
+        workersStarted_ = 1;
+        {
+            TestExecutor executor{
+                options_,
+                catalog_,
+                programName_,
+                [&](const JsonValue &message) {
+                    HandleMessage(local, message);
+                },
+                [&](TestEndEvent &&end) {
+                    if (!local.running)
+                    {
+                        return;
+                    }
+                    Attempt &attempt = local.running->attempt;
+                    attempt.outcome = local.running->fatal ? Outcome::kCrashed
+                                                           : end.outcome;
+                    attempt.category = local.running->fatal
+                                           ? FailureCategory::kCrash
+                                           : end.category;
+                    attempt.assertionsPassed = end.assertionsPassed;
+                    attempt.assertionsFailed = end.assertionsFailed;
+                    attempt.durationMicroseconds = end.durationMicroseconds;
+                    attempt.standardOutput = std::move(end.standardOutput);
+                    attempt.standardError = std::move(end.standardError);
+                    if (!end.keptTemp.empty())
+                    {
+                        attempt.temporaryDirectory = std::move(end.keptTemp);
+                    }
+                    if (!local.running->fatal)
+                    {
+                        StepEnded(local);
+                    }
+                }
+            };
+            while (true)
+            {
+                SettleBlocked();
+                if (stopping_)
+                {
+                    break;
+                }
+                auto job = TakeRunnable();
+                if (!job)
+                {
+                    break;
+                }
+                Assign(local, std::move(*job));
+                while (local.running)
+                {
+                    const auto index = local.running->catalogIndex;
+                    const auto number = local.running->attempt.number;
+                    const bool keepTemp = local.running->target;
+                    const bool recordSections = !options_.jsonPath.empty()
+                                                || !options_.tracePath.empty();
+                    executor.Run(index,
+                                 number,
+                                 local.tempDir,
+                                 keepTemp,
+                                 recordSections);
+                    // Run() ends the step through `local`, which
+                    // Cppcheck does not follow.
+                    // cppcheck-suppress-begin knownConditionTrueFalse
+                    if (local.running && local.running->catalogIndex == index
+                        && local.running->attempt.number == number)
+                    // cppcheck-suppress-end knownConditionTrueFalse
+                    {
+                        // The test reported no end: count it as failed
+                        // rather than wait for it forever.
+                        local.running->attempt.outcome = Outcome::kFailed;
+                        StepEnded(local);
+                    }
+                }
+            }
+        }
+#if !defined(_WIN32)
+        if (::rmdir(local.tempDir.c_str()) != 0)
+        {
+            std::error_code error;
+            std::filesystem::remove_all(local.tempDir, error);
+        }
+#else
+        std::error_code error;
+        std::filesystem::remove_all(local.tempDir, error);
+#endif
+        for (const auto &job : queue_)
+        {
+            --states_[job.test].pendingJobs;
+        }
+        queue_.clear();
+    }
+} // namespace Progmasoft::Catch3::Runner::Scheduling
+
+namespace Progmasoft::Catch3::Runner
+{
 
     ScheduleOutcome
     RunPlan(const Options &options,
@@ -26391,11 +26071,1071 @@ namespace Progmasoft::Catch3::Runner
             const std::string &programName,
             const SchedulerEvents &events)
     {
-        Scheduler scheduler{ options, plan,        catalog,
-                             program, programName, events };
+        Scheduling::Scheduler scheduler{ options, plan,        catalog,
+                                         program, programName, events };
         return scheduler.Run();
     }
 } // namespace Progmasoft::Catch3::Runner
+// Copyright (c) 2026 Progmasoft.
+// Copyright (c) 2027 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+
+namespace Progmasoft::Catch3::Runner::Scheduling
+{
+    void
+    Scheduler::PopulatePrecededBy(const Worker &worker,
+                                  std::size_t historyLength,
+                                  Attempt &attempt) const
+    {
+        attempt.precededBy.reserve(historyLength);
+        for (std::size_t index = 0; index < historyLength; ++index)
+        {
+            attempt.precededBy.push_back(
+                catalog_.Tests()[worker.history[index]].key);
+        }
+    }
+
+    // Results.
+    /// An attempt of the job's target ended.
+    void
+    Scheduler::Complete(Worker &worker,
+                        Attempt attempt,
+                        std::size_t historyLength)
+    {
+        Job job = std::move(*worker.job);
+        ReleaseJob(worker);
+        auto &state = states_[job.test];
+        --state.pendingJobs;
+        if (IsFailure(attempt.outcome))
+        {
+            PopulatePrecededBy(worker, historyLength, attempt);
+        }
+        if (job.kind == Job::Kind::kProbe)
+        {
+            ProbeEnded(job, IsFailure(attempt.outcome));
+            return;
+        }
+        state.result.attempts.push_back(std::move(attempt));
+        Decide(job.test);
+    }
+
+    /// What follows an attempt: a repeat, a retry, a bisection, or
+    /// the verdict.
+    void
+    Scheduler::Decide(std::size_t position)
+    {
+        auto &state = states_[position];
+        const auto &attempts = state.result.attempts;
+        const Attempt &last = attempts.back();
+        const PlannedTest &planned = plan_.tests[position];
+        if (stopping_)
+        {
+            Finish(position);
+            return;
+        }
+        if (state.benchmarking)
+        {
+            // A process that fails ends it without a retry: numbers
+            // of the processes that happened to pass would not be
+            // those of the benchmark.
+            if (!IsFailure(last.outcome) && last.outcome != Outcome::kSkipped
+                && state.benchProcessesLeft > 0)
+            {
+                --state.benchProcessesLeft;
+                EnqueueBenchProcess(position);
+                return;
+            }
+            Finish(position);
+            return;
+        }
+        if (state.repeatsLeft > 0)
+        {
+            --state.repeatsLeft;
+            NotifyRetry(position);
+            Job job;
+            job.test = position;
+            Enqueue(std::move(job));
+            return;
+        }
+        const bool failed = IsFailure(last.outcome);
+        const bool everFailed
+            = std::any_of(attempts.begin(),
+                          attempts.end(),
+                          [](const Attempt &attempt) {
+                              return IsFailure(attempt.outcome);
+                          });
+        if (failed && state.retriesUsed < planned.retryLimit
+            && retryBudget_ > 0)
+        {
+            bool retry = options_.retryMode == RetryMode::kAlways;
+            if (options_.retryMode == RetryMode::kAuto)
+            {
+                // One retry, alone in a fresh process, tells a
+                // deterministic failure from a flaky one and from
+                // one caused by a test before it. Beyond that only
+                // what is known to be unstable is worth more tries.
+                const bool unstable = last.outcome == Outcome::kCrashed
+                                      || last.outcome == Outcome::kTimedOut
+                                      || planned.quarantined
+                                      || planned.flakyHistory;
+                retry = state.retriesUsed == 0 || unstable;
+            }
+            if (retry)
+            {
+                ++state.retriesUsed;
+                --retryBudget_;
+                NotifyRetry(position);
+                Job job;
+                job.test = position;
+                job.fresh = true;
+                Enqueue(std::move(job));
+                return;
+            }
+        }
+        // A pass alone after a failure in company: flaky, or broken
+        // by a test before it. A probe tells which.
+        if (!failed && everFailed && options_.bisectOrder
+            && state.bisection.stage == Bisection::Stage::kNone)
+        {
+            const Attempt *sharedFailure = nullptr;
+            for (const auto &attempt : attempts)
+            {
+                if (IsFailure(attempt.outcome) && !attempt.precededBy.empty()
+                    && attempt.outcome != Outcome::kTimedOut)
+                {
+                    sharedFailure = &attempt;
+                    break;
+                }
+            }
+            if (sharedFailure != nullptr && last.freshProcess)
+            {
+                std::vector<std::size_t> sequence;
+                for (const auto &key : sharedFailure->precededBy)
+                {
+                    if (const TestEntry *entry = catalog_.Find(key))
+                    {
+                        sequence.push_back(entry->index);
+                    }
+                }
+                if (!sequence.empty())
+                {
+                    state.bisection.stage = Bisection::Stage::kConfirming;
+                    state.bisection.candidates = sequence;
+                    StartProbe(position, sequence);
+                    return;
+                }
+            }
+        }
+        // Only now is it known that a test without the tag has
+        // benchmarks. All of its processes are still to come.
+        if (options_.bench.processes > 1U && last.outcome == Outcome::kPassed
+            && !last.benchmarkReports.empty()
+            && state.bisection.stage == Bisection::Stage::kNone)
+        {
+            state.benchmarking = true;
+            state.benchProcessesLeft = options_.bench.processes - 1U;
+            EnqueueBenchProcess(position);
+            return;
+        }
+        Finish(position);
+    }
+
+    void
+    Scheduler::EnqueueBenchProcess(std::size_t position)
+    {
+        Job job;
+        job.test = position;
+        job.fresh = true;
+        job.benchmarkProcess = true;
+        Enqueue(std::move(job));
+    }
+
+    void
+    Scheduler::StartProbe(std::size_t position,
+                          std::vector<std::size_t> sequence)
+    {
+        auto &bisection = states_[position].bisection;
+        ++bisection.probes;
+        bisection.probing = sequence;
+        Job job;
+        job.kind = Job::Kind::kProbe;
+        job.test = position;
+        job.before = sequence;
+        job.fresh = true;
+        job.probeSequence = std::move(sequence);
+        Enqueue(std::move(job));
+    }
+
+    void
+    Scheduler::ProbeEnded(const Job &job, bool failed)
+    {
+        const std::size_t position = job.test;
+        auto &bisection = states_[position].bisection;
+        if (bisection.stage == Bisection::Stage::kConfirming)
+        {
+            if (!failed)
+            {
+                // It does not fail again after the same tests: flaky.
+                bisection.stage = Bisection::Stage::kDone;
+                Finish(position);
+                return;
+            }
+            bisection.reproduced = true;
+            bisection.stage = Bisection::Stage::kSearching;
+        }
+        else if (bisection.stage == Bisection::Stage::kSearching)
+        {
+            if (failed)
+            {
+                bisection.candidates = bisection.probing;
+            }
+            else
+            {
+                std::vector<std::size_t> rest;
+                for (const std::size_t candidate : bisection.candidates)
+                {
+                    if (std::find(bisection.probing.begin(),
+                                  bisection.probing.end(),
+                                  candidate)
+                        == bisection.probing.end())
+                    {
+                        rest.push_back(candidate);
+                    }
+                }
+                bisection.candidates = std::move(rest);
+            }
+        }
+        if (bisection.candidates.size() <= 1
+            || bisection.probes >= kMaximumProbes)
+        {
+            if (bisection.candidates.size() == 1)
+            {
+                bisection.culprit = bisection.candidates.front();
+            }
+            bisection.stage = Bisection::Stage::kDone;
+            Finish(position);
+            return;
+        }
+        const auto half = bisection.candidates.size() / 2;
+        StartProbe(
+            position,
+            std::vector<std::size_t>(bisection.candidates.begin(),
+                                     bisection.candidates.begin()
+                                         + static_cast<std::ptrdiff_t>(half)));
+    }
+
+    void
+    Scheduler::NotifyRetry(std::size_t position)
+    {
+        const auto &result = states_[position].result;
+        if (events_.retrying && !result.attempts.empty())
+        {
+            events_.retrying(result, result.attempts.back());
+        }
+    }
+
+    /// Gives a test its verdict.
+    void
+    Scheduler::Finish(std::size_t position)
+    {
+        auto &state = states_[position];
+        if (state.finished)
+        {
+            return;
+        }
+        state.finished = true;
+        TestResult &result = state.result;
+        const auto &attempts = result.attempts;
+        if (!attempts.empty())
+        {
+            const Attempt *firstFailure = nullptr;
+            const Attempt *lastPass = nullptr;
+            for (const auto &attempt : attempts)
+            {
+                if (IsFailure(attempt.outcome) && firstFailure == nullptr)
+                {
+                    firstFailure = &attempt;
+                }
+                if (Passing(attempt.outcome))
+                {
+                    lastPass = &attempt;
+                }
+            }
+            const auto &bisection = state.bisection;
+            if (bisection.reproduced && firstFailure != nullptr)
+            {
+                // Broken by state another test leaves behind: a real
+                // defect that a retry must not hide.
+                result.outcome = firstFailure->outcome;
+                result.category = firstFailure->category;
+                std::string finding
+                    = "fails only after other tests in the same "
+                      "process and passes alone";
+                if (bisection.culprit)
+                {
+                    finding += "; it fails after '"
+                               + catalog_.Tests()[*bisection.culprit].name
+                               + "', which leaves state behind";
+                }
+                result.analysis.insert(result.analysis.begin(), finding);
+            }
+            else if (state.benchmarking && IsFailure(attempts.back().outcome))
+            {
+                // Not flaky: every process has to pass.
+                result.outcome = attempts.back().outcome;
+                result.category = attempts.back().category;
+                result.analysis.insert(result.analysis.begin(),
+                                       "a process of --bench-processes failed");
+            }
+            else if (firstFailure != nullptr && lastPass != nullptr)
+            {
+                result.flaky = true;
+                result.outcome = lastPass->outcome;
+                result.category = FailureCategory::kNone;
+                result.analysis.insert(
+                    result.analysis.begin(),
+                    "flaky: failed with "
+                        + std::string{ CategoryName(firstFailure->category) }
+                        + " and passed on attempt "
+                        + std::to_string(lastPass->number));
+            }
+            else
+            {
+                result.outcome = attempts.back().outcome;
+                result.category = attempts.back().category;
+            }
+        }
+        if (hasDependencies_ && !Satisfies(result.outcome))
+        {
+            dependencyStateChanged_ = true;
+        }
+        if (result.FailsRun())
+        {
+            ++failedTests_;
+            if (options_.failFast > 0 && failedTests_ >= options_.failFast
+                && !stopping_)
+            {
+                stopping_ = true;
+                notes_.push_back("stopped after " + std::to_string(failedTests_)
+                                 + " failed test(s) (--fail-fast)");
+            }
+        }
+        if (events_.testFinished)
+        {
+            events_.testFinished(result);
+        }
+    }
+} // namespace Progmasoft::Catch3::Runner::Scheduling
+// Copyright (c) 2026 Progmasoft.
+// Copyright (c) 2027 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+#if !defined(_WIN32)
+#    include <poll.h>
+#    include <unistd.h>
+#endif
+
+
+namespace Progmasoft::Catch3::Runner::Scheduling
+{
+    using std::chrono::milliseconds;
+
+    namespace
+    {
+        bool
+        ConsumeLiteral(std::string_view &input,
+                       std::string_view prefix) noexcept
+        {
+            if (input.size() < prefix.size()
+                || input.substr(0, prefix.size()) != prefix)
+            {
+                return false;
+            }
+            input.remove_prefix(prefix.size());
+            return true;
+        }
+
+        template<typename Int>
+        bool
+        ConsumeInt(std::string_view &input, Int &out) noexcept
+        {
+            const char *begin = input.data();
+            const char *end = begin + input.size();
+            const auto [ptr, ec] = std::from_chars(begin, end, out);
+            if (ec != std::errc{} || ptr == begin)
+            {
+                return false;
+            }
+            input.remove_prefix(static_cast<std::size_t>(ptr - begin));
+            return true;
+        }
+
+        bool
+        ParseFastPassedEnd(std::string_view line,
+                           std::size_t &passed,
+                           std::size_t &failed,
+                           std::int64_t &duration) noexcept
+        {
+            std::size_t index = 0;
+            std::size_t attempt = 0;
+            if (!ConsumeLiteral(line, R"({"t":"end","index":)")
+                || !ConsumeInt(line, index)
+                || !ConsumeLiteral(line, R"(,"attempt":)")
+                || !ConsumeInt(line, attempt)
+                || !ConsumeLiteral(line, R"(,"outcome":"passed","passed":)")
+                || !ConsumeInt(line, passed)
+                || !ConsumeLiteral(line, R"(,"failed":)")
+                || !ConsumeInt(line, failed)
+                || !ConsumeLiteral(line, R"(,"duration":)")
+                || !ConsumeInt(line, duration) || line != "}")
+            {
+                return false;
+            }
+            return true;
+        }
+    } // namespace
+
+    void
+    Scheduler::HandleLine(Worker &worker, std::string_view line)
+    {
+        std::size_t fastPassed = 0;
+        std::size_t fastFailed = 0;
+        std::int64_t fastDuration = 0;
+        if (ParseFastPassedEnd(line, fastPassed, fastFailed, fastDuration))
+        {
+            if (!worker.running || worker.timeoutProbed)
+            {
+                return;
+            }
+            Attempt &attempt = worker.running->attempt;
+            attempt.outcome
+                = worker.running->fatal ? Outcome::kCrashed : Outcome::kPassed;
+            attempt.category = worker.running->fatal ? FailureCategory::kCrash
+                                                     : FailureCategory::kNone;
+            attempt.assertionsPassed = fastPassed;
+            attempt.assertionsFailed = fastFailed;
+            attempt.durationMicroseconds = fastDuration;
+            if (!worker.running->fatal)
+            {
+                StepEnded(worker);
+            }
+            return;
+        }
+        auto parsed = ParseJson(line);
+        if (!parsed)
+        {
+            // Not a message: something wrote to the protocol stream.
+            if (worker.running)
+            {
+                std::string output;
+                output.reserve(line.size() + 1);
+                output.append(line);
+                output.push_back('\n');
+                AppendBounded(worker.running->attempt.processOutput, output);
+            }
+            return;
+        }
+        HandleMessage(worker, *parsed);
+    }
+
+    void
+    Scheduler::HandleMessage(Worker &worker, const JsonValue &message)
+    {
+        const std::string &kind = message["t"].AsString();
+        if (kind == "hello")
+        {
+            const std::string &identity = message["identity"].AsString();
+            if (!(worker.forked && identity == "forked")
+                && identity != catalog_.Identity())
+            {
+                notes_.push_back(
+                    "a worker saw different tests than the runner; "
+                    "the binary may have changed during the run");
+                KillWorker(worker);
+                return;
+            }
+            worker.ready = true;
+            startupFailures_ = 0;
+            // What the listeners printed when the worker started.
+            const std::string &output = message["output"].AsString();
+            if (!output.empty())
+            {
+                AppendBounded(worker.startupOutput, output);
+                std::fwrite(output.data(), 1, output.size(), stderr);
+                std::fflush(stderr);
+            }
+            return;
+        }
+        if (!worker.running)
+        {
+            return;
+        }
+        if (worker.timeoutProbed && kind == "end")
+        {
+            // Deadline already expired; keep the attempt timed out
+            // while collecting any final diagnostics before SIGKILL.
+            return;
+        }
+        if (ApplyRunningMessage(*worker.running, kind, message))
+        {
+            StepEnded(worker);
+        }
+    }
+
+    /// The current step of a worker's job ended normally.
+    void
+    Scheduler::StepEnded(Worker &worker)
+    {
+        Running running = std::move(*worker.running);
+        worker.running.reset();
+        worker.timeoutProbed = false;
+        worker.killDeadline = Clock::time_point::max();
+        worker.history.push_back(running.catalogIndex);
+        if (!running.target)
+        {
+            // A test run only to set up a probe or a replay. If it
+            // could not run, the job cannot either.
+            ++worker.step;
+            StartStep(worker);
+            return;
+        }
+        Complete(worker, std::move(running.attempt), running.historyLength);
+        if (worker.dedicated)
+        {
+            Quit(worker);
+            return;
+        }
+        if (!worker.pipeline.empty())
+        {
+            Job next = std::move(worker.pipeline.front());
+            worker.pipeline.pop_front();
+            Assign(worker, std::move(next), false);
+        }
+    }
+
+    void
+    Scheduler::Quit(Worker &worker) const
+    {
+        if (worker.quitting || options_.inProcess)
+        {
+            return;
+        }
+        worker.quitting = true;
+        static_cast<void>(
+            worker.process->Input().Write(Message("quit").ToString() + "\n"));
+        worker.process->Input().Close();
+    }
+
+    void
+    Scheduler::KillWorker(Worker &worker)
+    {
+        worker.quitting = true;
+        if (worker.process)
+        {
+            worker.process->Kill();
+        }
+    }
+
+    /// A worker's output closed: it ended, on purpose or not.
+    void
+    Scheduler::WorkerEnded(Worker &worker)
+    {
+        auto status = worker.process->WaitFor(milliseconds{ 5000 });
+        if (!status)
+        {
+            worker.process->Kill();
+            status = worker.process->Wait();
+        }
+        // A worker that never said hello failed to start, unless the
+        // run was already ending.
+        if (!worker.ready && !stopping_ && !infrastructureFailed_)
+        {
+            ++startupFailures_;
+            lastStartupOutput_ = worker.startupOutput;
+            if (startupFailures_ >= kStartupFailuresToGiveUp)
+            {
+                infrastructureFailed_ = true;
+                std::string note
+                    = "workers could not start (" + status->Describe() + ")";
+                if (!lastStartupOutput_.empty())
+                {
+                    note += ": " + lastStartupOutput_;
+                }
+                notes_.push_back(note);
+            }
+        }
+        bool keepWorkerTemp = false;
+        if (worker.running)
+        {
+            Running running = std::move(*worker.running);
+            worker.running.reset();
+            Attempt &attempt = running.attempt;
+            if (worker.killedForTimeout)
+            {
+                attempt.outcome = Outcome::kTimedOut;
+                attempt.category = FailureCategory::kTimeout;
+            }
+            else
+            {
+                attempt.outcome = Outcome::kCrashed;
+                attempt.category = FailureCategory::kCrash;
+                attempt.exitDescription = status->Describe();
+                attempt.durationMicroseconds
+                    = Microseconds(Clock::now() - running.start);
+            }
+            if (running.target)
+            {
+                if (!worker.tempDir.empty()
+                    && !IsDirectoryEmpty(worker.tempDir))
+                {
+                    attempt.temporaryDirectory = worker.tempDir;
+                    keepWorkerTemp = true;
+                }
+                Complete(worker, std::move(attempt), running.historyLength);
+            }
+            else if (worker.job)
+            {
+                // A test before the target died: the job has to start
+                // over in another process.
+                Job job = std::move(*worker.job);
+                ReleaseJob(worker);
+                --states_[job.test].pendingJobs;
+                if (job.kind == Job::Kind::kProbe)
+                {
+                    ProbeEnded(job, false);
+                }
+                else
+                {
+                    Enqueue(std::move(job));
+                }
+            }
+        }
+        else if (worker.job)
+        {
+            Job job = std::move(*worker.job);
+            ReleaseJob(worker);
+            --states_[job.test].pendingJobs;
+            if (!infrastructureFailed_)
+            {
+                Enqueue(std::move(job));
+            }
+        }
+        while (!worker.pipeline.empty())
+        {
+            Job pending = std::move(worker.pipeline.front());
+            worker.pipeline.pop_front();
+            --states_[pending.test].pendingJobs;
+            if (!infrastructureFailed_ && !stopping_)
+            {
+                Enqueue(std::move(pending));
+            }
+        }
+        if (!keepWorkerTemp && !worker.tempDir.empty())
+        {
+#if !defined(_WIN32)
+            if (::rmdir(worker.tempDir.c_str()) != 0)
+            {
+                std::error_code error;
+                std::filesystem::remove_all(worker.tempDir, error);
+            }
+#else
+            std::error_code error;
+            std::filesystem::remove_all(worker.tempDir, error);
+#endif
+        }
+    }
+
+    // Worker processes.
+    /// Where the coverage profile of the next attempt of `job` goes,
+    /// without its extension. Only an attempt that runs alone in its
+    /// process gets one: a job that runs other tests first would
+    /// count their lines as its own.
+    std::string
+    Scheduler::CoverageProfileFor(const Job &job) const
+    {
+        if (options_.coverageDirectory.empty()
+            || job.kind != Job::Kind::kAttempt || !job.before.empty())
+        {
+            return {};
+        }
+        const std::size_t catalogIndex = plan_.tests[job.test].entry->index;
+        const std::size_t attempt
+            = states_[job.test].result.attempts.size() + 1;
+        return (std::filesystem::path{ options_.coverageDirectory } / "profiles"
+                / ("t" + std::to_string(catalogIndex) + "-a"
+                   + std::to_string(attempt)))
+            .string();
+    }
+
+    Worker *
+    Scheduler::SpawnWorker(bool dedicated,
+                           std::optional<std::uint32_t> seed,
+                           std::string coverageProfile,
+                           bool startProgram)
+    {
+        if (infrastructureFailed_)
+        {
+            return nullptr;
+        }
+        Options workerOptions = options_;
+        if (seed)
+        {
+            workerOptions.seed = *seed;
+        }
+        ChildOptions child;
+        child.arguments.push_back(program_);
+        for (auto &argument : WorkerArguments(workerOptions))
+        {
+            child.arguments.push_back(std::move(argument));
+        }
+        const std::size_t id = ++workersStarted_;
+        child.environment.emplace_back("CATCH3_WORKER", std::to_string(id));
+        if (!options_.propertyDatabase.empty())
+        {
+            child.environment.emplace_back("CATCH3_PROPERTY_DATABASE",
+                                           options_.propertyDatabase);
+        }
+        if (!options_.coverageDirectory.empty())
+        {
+            // Each runtime reads its own variable: LLVM's profile
+            // runtime the file it writes at exit, gcov the directory
+            // its .gcda files go below. A process that is not one
+            // attempt alone writes beside the profiles, never into
+            // one of them.
+            const std::string base
+                = !coverageProfile.empty()
+                      ? coverageProfile
+                      : (std::filesystem::path{ options_.coverageDirectory }
+                         / "profiles" / ("other-w" + std::to_string(id)))
+                            .string();
+            child.environment.emplace_back("LLVM_PROFILE_FILE",
+                                           base + ".profraw");
+            child.environment.emplace_back("GCOV_PREFIX", base + ".gcov");
+        }
+        child.keptEnvironment = options_.passedEnvironment;
+        bool forked = false;
+        Expected<std::unique_ptr<ChildProcess>> process
+            = Error{ "uninitialized" };
+#if !defined(_WIN32)
+        if (!startProgram && canForkWorkers_ && IsSingleThreadedProcess())
+        {
+            std::vector<int> closeFds;
+            closeFds.reserve(workers_.size() * 3);
+            for (const auto &existing : workers_)
+            {
+                if (!existing->process)
+                {
+                    continue;
+                }
+                if (existing->process->Input().IsOpen())
+                {
+                    closeFds.push_back(static_cast<int>(
+                        existing->process->Input().NativeHandle()));
+                }
+                if (existing->process->Output().IsOpen())
+                {
+                    closeFds.push_back(static_cast<int>(
+                        existing->process->Output().NativeHandle()));
+                }
+                if (existing->process->Errors().IsOpen())
+                {
+                    closeFds.push_back(static_cast<int>(
+                        existing->process->Errors().NativeHandle()));
+                }
+            }
+            process = ChildProcess::Fork(child, closeFds, [&] {
+                return RunForkedWorker(workerOptions, catalog_, programName_);
+            });
+            forked = static_cast<bool>(process);
+        }
+        else
+        {
+            process = ChildProcess::Start(child);
+        }
+#else
+        process = ChildProcess::Start(child);
+#endif
+        if (!process)
+        {
+            ++startupFailures_;
+            notes_.push_back(process.GetError().Message());
+            if (startupFailures_ >= kStartupFailuresToGiveUp)
+            {
+                infrastructureFailed_ = true;
+            }
+            return nullptr;
+        }
+        auto worker = std::make_unique<Worker>();
+        worker->id = id;
+        worker->forked = forked;
+        worker->dedicated = dedicated;
+        worker->seed = seed;
+        worker->coverageProfile = std::move(coverageProfile);
+        worker->tempDir
+            = (temporaryRoot_ / ("w" + std::to_string(id))).string();
+        worker->started = Clock::now();
+        worker->process = std::move(*process);
+        Worker *raw = worker.get();
+#if defined(_WIN32)
+        worker->outputReader = std::thread([this, raw] {
+            LineReader reader{ raw->process->Output() };
+            while (auto line = reader.Next())
+            {
+                Push({ raw->id, Event::Kind::kLine, std::move(*line) });
+            }
+            Push({ raw->id, Event::Kind::kOutputClosed, {} });
+        });
+        worker->errorReader = std::thread([this, raw] {
+            char buffer[4096];
+            while (true)
+            {
+                const auto count
+                    = raw->process->Errors().Read(buffer, sizeof(buffer));
+                if (count <= 0)
+                {
+                    break;
+                }
+                Push({ raw->id,
+                       Event::Kind::kErrors,
+                       std::string(buffer, static_cast<std::size_t>(count)) });
+            }
+            Push({ raw->id, Event::Kind::kErrorsClosed, {} });
+        });
+#endif
+        workers_.push_back(std::move(worker));
+        return raw;
+    }
+
+#if defined(_WIN32)
+    void
+    Scheduler::Push(Event event)
+    {
+        {
+            const std::scoped_lock lock{ eventMutex_ };
+            eventQueue_.push_back(std::move(event));
+        }
+        eventReady_.notify_one();
+    }
+#endif
+
+    Worker *
+    Scheduler::FindWorker(std::size_t id)
+    {
+        for (auto &worker : workers_)
+        {
+            if (worker->id == id)
+            {
+                return worker.get();
+            }
+        }
+        return nullptr;
+    }
+
+    void
+    Scheduler::HandleErrors(Worker &worker, std::string_view text)
+    {
+        if (worker.running)
+        {
+            AppendBounded(worker.running->attempt.processOutput, text);
+        }
+        else
+        {
+            // Output of no test: listeners and global set-up of the
+            // worker. It is passed on, not lost.
+            AppendBounded(worker.startupOutput, text);
+            std::fwrite(text.data(), 1, text.size(), stderr);
+            std::fflush(stderr);
+        }
+    }
+
+#if !defined(_WIN32)
+    void
+    Scheduler::PollWorkers()
+    {
+        std::vector<struct pollfd> fds;
+        std::vector<std::pair<std::size_t, bool>> targets;
+        fds.reserve(workers_.size() * 2);
+        targets.reserve(workers_.size() * 2);
+        for (const auto &worker : workers_)
+        {
+            if (!worker->process)
+            {
+                continue;
+            }
+            if (!worker->outputClosed && worker->process->Output().IsOpen())
+            {
+                fds.push_back({ static_cast<int>(
+                                    worker->process->Output().NativeHandle()),
+                                POLLIN,
+                                0 });
+                targets.emplace_back(worker->id, true);
+            }
+            if (!worker->errorsClosed && worker->process->Errors().IsOpen())
+            {
+                fds.push_back({ static_cast<int>(
+                                    worker->process->Errors().NativeHandle()),
+                                POLLIN,
+                                0 });
+                targets.emplace_back(worker->id, false);
+            }
+        }
+        if (fds.empty())
+        {
+            return;
+        }
+        const auto now = Clock::now();
+        const auto deadline = NextDeadline();
+        const int timeoutMs
+            = deadline > now
+                  ? static_cast<int>(
+                        std::chrono::duration_cast<milliseconds>(deadline - now)
+                            .count())
+                  : 0;
+        const int ready = ::poll(fds.data(), fds.size(), timeoutMs);
+        if (ready <= 0)
+        {
+            return;
+        }
+        char buffer[16384];
+        // Drain stderr before stdout so output written immediately
+        // before an `end` message stays attributed to that test.
+        for (const bool readOutput : { false, true })
+        {
+            for (std::size_t i = 0; i < fds.size(); ++i)
+            {
+                const auto readyMask = static_cast<unsigned>(POLLIN)
+                                       | static_cast<unsigned>(POLLHUP)
+                                       | static_cast<unsigned>(POLLERR);
+                if (targets[i].second != readOutput
+                    || (static_cast<unsigned>(fds[i].revents) & readyMask)
+                           == 0U)
+                {
+                    continue;
+                }
+                Worker *worker = FindWorker(targets[i].first);
+                if (worker == nullptr || !worker->process)
+                {
+                    continue;
+                }
+                if (readOutput)
+                {
+                    const auto count
+                        = worker->process->Output().Read(buffer,
+                                                         sizeof(buffer));
+                    if (count <= 0)
+                    {
+                        if (!worker->outputBuffer.empty())
+                        {
+                            if (worker->outputBuffer.back() == '\r')
+                            {
+                                worker->outputBuffer.pop_back();
+                            }
+                            std::string trailing
+                                = std::move(worker->outputBuffer);
+                            worker->outputBuffer.clear();
+                            HandleLine(*worker, trailing);
+                        }
+                        worker->process->Output().Close();
+                        worker->outputClosed = true;
+                        continue;
+                    }
+                    worker->outputBuffer.append(
+                        buffer,
+                        static_cast<std::size_t>(count));
+                    std::size_t start = 0;
+                    while (true)
+                    {
+                        const auto nl = worker->outputBuffer.find('\n', start);
+                        if (nl == std::string::npos)
+                        {
+                            break;
+                        }
+                        std::size_t end = nl;
+                        if (end > start
+                            && worker->outputBuffer[end - 1] == '\r')
+                        {
+                            --end;
+                        }
+                        HandleLine(*worker,
+                                   std::string_view{ worker->outputBuffer.data()
+                                                         + start,
+                                                     end - start });
+                        start = nl + 1;
+                    }
+                    if (start > 0)
+                    {
+                        worker->outputBuffer.erase(0, start);
+                    }
+                }
+                else
+                {
+                    const auto count
+                        = worker->process->Errors().Read(buffer,
+                                                         sizeof(buffer));
+                    if (count <= 0)
+                    {
+                        worker->process->Errors().Close();
+                        worker->errorsClosed = true;
+                        continue;
+                    }
+                    HandleErrors(
+                        *worker,
+                        std::string_view(buffer,
+                                         static_cast<std::size_t>(count)));
+                }
+            }
+        }
+    }
+#endif
+
+#if defined(_WIN32)
+    void
+    Scheduler::Handle(Event &event)
+    {
+        Worker *worker = FindWorker(event.worker);
+        if (worker == nullptr)
+        {
+            return;
+        }
+        switch (event.kind)
+        {
+            case Event::Kind::kLine:
+                HandleLine(*worker, event.text);
+                break;
+            case Event::Kind::kErrors:
+                HandleErrors(*worker, event.text);
+                break;
+            case Event::Kind::kOutputClosed:
+                worker->outputClosed = true;
+                break;
+            case Event::Kind::kErrorsClosed:
+                worker->errorsClosed = true;
+                break;
+        }
+    }
+#endif
+
+    /// Collects workers whose streams have both closed.
+    void
+    Scheduler::Reap()
+    {
+        for (auto worker = workers_.begin(); worker != workers_.end();)
+        {
+            if (!(*worker)->outputClosed || !(*worker)->errorsClosed)
+            {
+                ++worker;
+                continue;
+            }
+#if defined(_WIN32)
+            (*worker)->outputReader.join();
+            (*worker)->errorReader.join();
+#endif
+            WorkerEnded(**worker);
+            worker = workers_.erase(worker);
+        }
+    }
+} // namespace Progmasoft::Catch3::Runner::Scheduling
 // Copyright (c) 2026 Progmasoft.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
@@ -26956,6 +27696,488 @@ namespace Canonique::Catch3::Runner
 // Copyright (c) 2027 Canonique.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
+// Names and files of baselines, and reading them. Whatever is in a file is
+// checked before it is used: its kinds, its sizes and that its numbers are
+// finite. A file that fails is an error, never an empty comparison that passes.
+
+
+
+namespace Canonique::Catch3::Runner
+{
+    namespace
+    {
+        using Canonique::Catch3::Detail::PathText;
+        using Progmasoft::Catch3::Runner::Error;
+        using Progmasoft::Catch3::Runner::Expected;
+        using Progmasoft::Catch3::Runner::JsonValue;
+        using Progmasoft::Catch3::Runner::Status;
+
+        constexpr std::size_t kLongestName = 64;
+
+        bool
+        IsNameCharacter(char character) noexcept
+        {
+            return (character >= 'a' && character <= 'z')
+                   || (character >= 'A' && character <= 'Z')
+                   || (character >= '0' && character <= '9') || character == '-'
+                   || character == '_' || character == '.';
+        }
+
+        /// A device of Windows, which any extension leaves one.
+        bool
+        IsReservedName(std::string_view name) noexcept
+        {
+            const std::string_view stem = name.substr(0, name.find('.'));
+            std::string upper(stem);
+            for (char &character : upper)
+            {
+                if (character >= 'a' && character <= 'z')
+                {
+                    character = static_cast<char>(character - 'a' + 'A');
+                }
+            }
+            if (upper == "CON" || upper == "PRN" || upper == "AUX"
+                || upper == "NUL")
+            {
+                return true;
+            }
+            const std::string_view device
+                = std::string_view{ upper }.substr(0, 3);
+            return upper.size() == 4U && (device == "COM" || device == "LPT")
+                   && upper[3] >= '0' && upper[3] <= '9';
+        }
+
+        /// A member of an untrusted object that has to be a string.
+        bool
+        IsText(const JsonValue &value) noexcept
+        {
+            return value.IsString()
+                   && value.AsString().size() <= kBenchBaselineText;
+        }
+
+        bool
+        IsCount(const JsonValue &value) noexcept
+        {
+            if (!value.IsNumber())
+            {
+                return false;
+            }
+            const double number = value.AsNumber();
+            return number >= 0.0 && number <= 9.0e15
+                   && !(std::floor(number) < number);
+        }
+
+        bool
+        IsList(const JsonValue &value, std::size_t most) noexcept
+        {
+            return value.IsArray() && value.Items().size() <= most;
+        }
+
+        Error
+        Damaged(const std::string &what)
+        {
+            return Error{ "is damaged: " + what };
+        }
+
+        /// The samples of a result, split by the processes that measured.
+        Status
+        ReadSamples(const JsonValue &result,
+                    const std::string &label,
+                    std::vector<std::vector<double>> &processes,
+                    std::size_t &all)
+        {
+            const JsonValue &samples = result["sampleNanoseconds"];
+            if (samples.IsNull())
+            {
+                return Error{ "has no samples for " + label
+                              + ", which a comparison needs; make it again "
+                                "with --bench-baseline=save:NAME or "
+                                "--bench-format=json" };
+            }
+            if (!IsList(samples, kBenchBaselineSamples))
+            {
+                return Damaged("the samples of " + label
+                               + " are not a list of at most "
+                               + std::to_string(kBenchBaselineSamples));
+            }
+            all += samples.Items().size();
+            if (all > kBenchBaselineAllSamples)
+            {
+                return Damaged("it has more than "
+                               + std::to_string(kBenchBaselineAllSamples)
+                               + " samples");
+            }
+            std::vector<std::size_t> sizes;
+            const JsonValue &split = result["processSamples"];
+            if (split.IsNull())
+            {
+                sizes.push_back(samples.Items().size());
+            }
+            else
+            {
+                if (!IsList(split, kBenchBaselineItems))
+                {
+                    return Damaged("the processes of " + label);
+                }
+                std::size_t sum = 0;
+                for (const JsonValue &size : split.Items())
+                {
+                    if (!IsCount(size)
+                        || size.AsUnsigned() > samples.Items().size())
+                    {
+                        return Damaged("the processes of " + label);
+                    }
+                    sizes.push_back(
+                        static_cast<std::size_t>(size.AsUnsigned()));
+                    sum += sizes.back();
+                }
+                if (sum != samples.Items().size())
+                {
+                    return Damaged("the processes of " + label
+                                   + " do not add up to its samples");
+                }
+            }
+            std::size_t next = 0;
+            for (const std::size_t size : sizes)
+            {
+                std::vector<double> own;
+                own.reserve(size);
+                for (std::size_t index = 0; index < size; ++index)
+                {
+                    const JsonValue &sample = samples.Items()[next++];
+                    if (!sample.IsNumber() || !std::isfinite(sample.AsNumber()))
+                    {
+                        return Damaged("a sample of " + label
+                                       + " is not a finite number");
+                    }
+                    own.push_back(sample.AsNumber());
+                }
+                processes.push_back(std::move(own));
+            }
+            return Status::Ok();
+        }
+
+        Status
+        ReadCell(const JsonValue &cell,
+                 BenchIdentities &identities,
+                 BenchMeasurements &into,
+                 std::size_t &all)
+        {
+            const JsonValue &type = cell["type"];
+            const JsonValue &threads = cell["threads"];
+            if (!cell.IsObject() || (!type.IsNull() && !IsText(type))
+                || (!threads.IsNull() && !IsCount(threads))
+                || !IsList(cell["arguments"], kBenchBaselineArguments)
+                || !IsList(cell["results"], kBenchBaselineItems))
+            {
+                return Damaged("a cell");
+            }
+            for (const JsonValue &argument : cell["arguments"].Items())
+            {
+                if (!argument.IsNumber())
+                {
+                    return Damaged("an argument of a cell");
+                }
+            }
+            for (const JsonValue &result : cell["results"].Items())
+            {
+                const JsonValue &time = result["nanosecondsPerIteration"];
+                if (!result.IsObject() || !IsText(result["name"])
+                    || (!time.IsNull()
+                        && !(time.IsNumber()
+                             && std::isfinite(time.AsNumber()))))
+                {
+                    return Damaged("a result");
+                }
+                BenchIdentities::Identity identity
+                    = identities.Result(cell, result);
+                BenchMeasured measured;
+                measured.label = std::move(identity.label);
+                if (!time.IsNull())
+                {
+                    measured.nanoseconds = time.AsNumber();
+                }
+                if (auto status = ReadSamples(result,
+                                              measured.label,
+                                              measured.processes,
+                                              all);
+                    !status)
+                {
+                    return status;
+                }
+                if (into.results.size() >= kBenchBaselineItems)
+                {
+                    return Damaged("it has more than "
+                                   + std::to_string(kBenchBaselineItems)
+                                   + " results");
+                }
+                into.results.emplace(std::move(identity.key),
+                                     std::move(measured));
+            }
+            return Status::Ok();
+        }
+    } // namespace
+
+    Expected<BenchBaselineRequest>
+    ParseBenchBaseline(std::string_view text)
+    {
+        constexpr std::string_view save = "save:";
+        constexpr std::string_view compare = "compare:";
+        BenchBaselineRequest request;
+        if (text.substr(0, save.size()) == save)
+        {
+            request.action = BenchBaselineAction::kSave;
+            request.value = text.substr(save.size());
+        }
+        else if (text.substr(0, compare.size()) == compare)
+        {
+            request.action = BenchBaselineAction::kCompare;
+            request.value = text.substr(compare.size());
+        }
+        else
+        {
+            if (text.empty())
+            {
+                return Error{ "--bench-baseline takes save:NAME, compare:NAME "
+                              "or a file" };
+            }
+            request.action = BenchBaselineAction::kFile;
+            request.value = text;
+            return request;
+        }
+        if (!ValidBenchBaselineName(request.value))
+        {
+            return Error{ "'" + Visible(request.value)
+                          + "' cannot name a baseline: use up to 64 letters, "
+                            "digits, '-', '_' and '.', with no '.' at either "
+                            "end, no '..' and no device name of Windows" };
+        }
+        return request;
+    }
+
+    bool
+    ValidBenchBaselineName(std::string_view name) noexcept
+    {
+        return !name.empty() && name.size() <= kLongestName
+               && name.front() != '.' && name.back() != '.'
+               && name.find("..") == std::string_view::npos
+               && std::all_of(name.begin(), name.end(), IsNameCharacter)
+               && !IsReservedName(name);
+    }
+
+    std::filesystem::path
+    BenchBaselineFile(const std::filesystem::path &directory,
+                      std::string_view binary,
+                      std::string_view name)
+    {
+        std::string file;
+        for (const char character : binary)
+        {
+            file.push_back(IsNameCharacter(character) ? character : '_');
+        }
+        file += '.';
+        file += name;
+        file += ".baseline.json";
+        return directory / file;
+    }
+
+    void
+    BenchIdentities::Entry(const JsonValue &entry)
+    {
+        const std::string &test = entry["test"].AsString();
+        const std::string &name = entry["name"].AsString();
+        // The lengths keep one name from running into the next.
+        std::string key = std::to_string(test.size()) + ':' + test
+                          + std::to_string(name.size()) + ':' + name;
+        const std::size_t occurrence = entries_[key]++;
+        entry_ = std::move(key) + '#' + std::to_string(occurrence);
+        name_ = name == test ? name : test + " / " + name;
+        benchmark_ = name;
+        results_.clear();
+    }
+
+    BenchIdentities::Identity
+    BenchIdentities::Result(const JsonValue &cell, const JsonValue &result)
+    {
+        const std::string &type = cell["type"].AsString();
+        const std::string &name = result["name"].AsString();
+        std::string arguments;
+        for (const JsonValue &argument : cell["arguments"].Items())
+        {
+            if (!arguments.empty())
+            {
+                arguments += ", ";
+            }
+            arguments += argument.NumberText().empty()
+                             ? std::to_string(argument.AsInteger())
+                             : argument.NumberText();
+        }
+        const std::string threads
+            = cell["threads"].IsNumber()
+                  ? std::to_string(cell["threads"].AsUnsigned())
+                  : std::string{};
+
+        Identity identity;
+        identity.key = entry_ + std::to_string(type.size()) + ':' + type + '('
+                       + arguments + ')' + threads + ':'
+                       + std::to_string(name.size()) + ':' + name;
+        const std::size_t occurrence = results_[identity.key]++;
+        identity.key += '#' + std::to_string(occurrence);
+
+        std::string label = name_;
+        if (name != benchmark_)
+        {
+            label += " / " + name;
+        }
+        if (!type.empty())
+        {
+            label += " [" + type + "]";
+        }
+        if (!arguments.empty())
+        {
+            label += " (" + arguments + ")";
+        }
+        if (!threads.empty())
+        {
+            label += " threads " + threads;
+        }
+        identity.label = Visible(ValidUtf8(label));
+        return identity;
+    }
+
+    Expected<BenchMeasurements>
+    ReadBenchMeasurements(const JsonValue &document)
+    {
+        if (!document.IsObject()
+            || document["format"].AsString() != "catch3-bench")
+        {
+            return Error{ "is not a catch3-bench report" };
+        }
+        const JsonValue &version = document["version"];
+        if (!IsCount(version) || version.AsUnsigned() == 0U)
+        {
+            return Damaged("it has no format version");
+        }
+        if (version.AsUnsigned() > static_cast<unsigned>(kBenchReportVersion))
+        {
+            return Error{ "was written by a newer Catch3: its format version "
+                          "is "
+                          + std::to_string(version.AsUnsigned())
+                          + ", and this one reads "
+                          + std::to_string(kBenchReportVersion) };
+        }
+        const JsonValue &benchmarks = document["benchmarks"];
+        if (!IsList(benchmarks, kBenchBaselineItems))
+        {
+            return Damaged("it has no list of benchmarks");
+        }
+
+        BenchMeasurements measurements;
+        const JsonValue &platform = document["platform"];
+        if (platform.IsObject())
+        {
+            measurements.platform = platform;
+        }
+        for (const auto &[key, target] :
+             { std::pair<std::string_view, std::string *>{
+                   "catch3",
+                   &measurements.catch3 },
+               std::pair<std::string_view, std::string *>{
+                   "commit",
+                   &measurements.commit } })
+        {
+            if (IsText(document[key]))
+            {
+                *target = Visible(ValidUtf8(document[key].AsString()));
+            }
+        }
+
+        BenchIdentities identities;
+        std::size_t all = 0;
+        for (const JsonValue &entry : benchmarks.Items())
+        {
+            if (!entry.IsObject() || !IsText(entry["test"])
+                || !IsText(entry["name"])
+                || !IsList(entry["cells"], kBenchBaselineItems))
+            {
+                return Damaged("a benchmark");
+            }
+            identities.Entry(entry);
+            for (const JsonValue &cell : entry["cells"].Items())
+            {
+                if (auto status = ReadCell(cell, identities, measurements, all);
+                    !status)
+                {
+                    return status.GetError();
+                }
+            }
+        }
+        if (measurements.results.empty())
+        {
+            return Error{ "has no results to compare with" };
+        }
+        return measurements;
+    }
+
+    Expected<BenchMeasurements>
+    LoadBenchBaseline(const std::filesystem::path &file)
+    {
+        const std::string where = "the baseline '" + PathText(file) + "' ";
+        std::error_code error;
+        // Anything else, such as a device, has no end to read to.
+        if (!std::filesystem::is_regular_file(file, error))
+        {
+            return Error{ where + "is not a file that can be read" };
+        }
+        const auto size = std::filesystem::file_size(file, error);
+        if (error || size > kBenchBaselineBytes)
+        {
+            return Error{ where
+                          + "is larger than 64 MiB, or its size cannot "
+                            "be read" };
+        }
+        const auto text = Progmasoft::Catch3::Runner::ReadFile(file);
+        if (!text)
+        {
+            return text.GetError();
+        }
+        const auto document = Progmasoft::Catch3::Runner::ParseJson(
+            *text,
+            Progmasoft::Catch3::Runner::JsonNumbers::kKeepText);
+        if (!document)
+        {
+            return Error{ where
+                          + "is damaged: " + document.GetError().Message() };
+        }
+        auto measurements = ReadBenchMeasurements(*document);
+        if (!measurements)
+        {
+            return Error{ where + measurements.GetError().Message() };
+        }
+        return measurements;
+    }
+
+    Status
+    SaveBenchBaseline(const std::filesystem::path &file,
+                      const JsonValue &document)
+    {
+        const std::string text = document.ToString();
+        // What cannot be read back is not worth keeping.
+        if (text.size() > kBenchBaselineBytes)
+        {
+            return Error{ "the results are larger than the 64 MiB a baseline "
+                          "may be" };
+        }
+        if (auto read = ReadBenchMeasurements(document); !read)
+        {
+            return Error{ "the results " + read.GetError().Message() };
+        }
+        return Progmasoft::Catch3::Runner::WriteFileAtomically(file, text);
+    }
+} // namespace Canonique::Catch3::Runner
+// Copyright (c) 2027 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
 // The CSV form of a catch3-bench document: every digit, in columns that are
 // the same for every run.
 
@@ -27051,6 +28273,30 @@ namespace Canonique::Catch3::Runner
             const JsonValue &result = *row.result;
             const JsonValue &allocations = result["allocations"];
             const JsonValue &comparison = result["comparison"];
+            const JsonValue &against = result["baselineRun"];
+            std::string lowest;
+            std::string highest;
+            double low = 0.0;
+            double high = 0.0;
+            for (const auto &median : result["processMedians"].Items())
+            {
+                const double value = median.AsNumber();
+                if (lowest.empty() || value < low)
+                {
+                    low = value;
+                    lowest = median.ToString();
+                }
+                if (highest.empty() || value > high)
+                {
+                    high = value;
+                    highest = median.ToString();
+                }
+            }
+            std::string processes = Exact(entry, "processes");
+            if (processes.empty())
+            {
+                processes = "1";
+            }
             const auto counted = [&](std::string_view name) {
                 return Exact(Counted(result, name), "perIteration");
             };
@@ -27124,6 +28370,18 @@ namespace Canonique::Catch3::Runner
                 { "effect_size", Exact(comparison, "effectSize") },
                 { "comparison_reason", comparisonReason },
                 { "budgets", BudgetsVerdict(result) },
+                { "processes", processes },
+                { "process_median_min_ns", lowest },
+                { "process_median_max_ns", highest },
+                { "saved_verdict", Exact(against, "verdict") },
+                { "saved_ns_per_iteration",
+                  Exact(against, "nanosecondsPerIteration") },
+                { "saved_relative_change", Exact(against, "relativeChange") },
+                { "saved_relative_lower", Exact(against, "relativeLower") },
+                { "saved_relative_upper", Exact(against, "relativeUpper") },
+                { "saved_p_value", Exact(against, "pValue") },
+                { "saved_effect_size", Exact(against, "effectSize") },
+                { "saved_reason", Exact(against, "reason") },
             };
         }
     } // namespace
@@ -27170,6 +28428,7 @@ namespace Canonique::Catch3::Runner
         /// nanoseconds overflow.
         constexpr double kMaximumSeconds = 3600.0;
         constexpr std::uint64_t kMaximumCpu = 65535;
+        constexpr std::uint64_t kMaximumProcesses = 64;
 
         /// The values of the source being read, for the caller to change.
         BenchValues &
@@ -27427,9 +28686,389 @@ namespace Canonique::Catch3::Runner
                         { "csv", BenchReportFormat::kCsv } },
                       options.bench.format);
               } },
+            { "bench-processes",
+              "N",
+              "run each benchmark in N fresh processes and pool their samples",
+              [](Options &options, const std::string &value) {
+                  const auto processes = ParseUnsigned(value);
+                  if (!processes || *processes == 0U
+                      || *processes > kMaximumProcesses)
+                  {
+                      return Wrong("bench-processes",
+                                   "a number of processes from 1 to 64",
+                                   value);
+                  }
+                  BenchRunOptions &bench = options.bench;
+                  if (!bench.readingProject || !bench.processesTyped)
+                  {
+                      bench.processes = static_cast<std::size_t>(*processes);
+                      bench.processesTyped = !bench.readingProject;
+                  }
+                  return Status::Ok();
+              } },
+            { "bench-baseline",
+              "save:NAME|compare:NAME|FILE",
+              "keep the results, or compare with kept ones and fail when "
+              "slower",
+              [](Options &options, const std::string &value) {
+                  auto request = ParseBenchBaseline(value);
+                  if (!request)
+                  {
+                      return Status{ request.GetError() };
+                  }
+                  options.bench.baseline = std::move(*request);
+                  return Status::Ok();
+              } },
         };
         return *flags;
     }
+} // namespace Canonique::Catch3::Runner
+// Copyright (c) 2027 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// A run against a baseline, result by result. Only a difference the engine's
+// comparison calls "slower" is a regression. The single-file distribution has
+// the runner but not the benchmark engine, so it compares nothing.
+
+
+
+#if !defined(CATCH_AMALGAMATED_HPP_INCLUDED)
+#    include "../BenchmarkEngine.hpp"
+#    include "../BenchmarkResampling.hpp"
+#endif
+
+namespace Canonique::Catch3::Runner
+{
+#if defined(CATCH_AMALGAMATED_HPP_INCLUDED)
+    BenchComparisonSummary
+    CompareBenchDocument(Progmasoft::Catch3::Runner::JsonValue & /*document*/,
+                         const BenchMeasurements & /*baseline*/,
+                         std::string_view /*source*/,
+                         const std::set<std::string> & /*quarantined*/)
+    {
+        return {};
+    }
+#else
+    namespace
+    {
+        using Progmasoft::Catch3::Runner::JsonValue;
+
+        /// The member of an object to change; null when it has none.
+        JsonValue *
+        Mutable(JsonValue &object, std::string_view key)
+        {
+            for (auto &[name, value] : object.MutableMembers())
+            {
+                if (name == key)
+                {
+                    return &value;
+                }
+            }
+            return nullptr;
+        }
+
+        /// The items of an array member to change.
+        std::vector<JsonValue> *
+        Items(JsonValue &object, std::string_view key)
+        {
+            JsonValue *member = Mutable(object, key);
+            return member != nullptr && member->IsArray()
+                       ? &member->MutableItems()
+                       : nullptr;
+        }
+
+        /// The samples of a result of this run, by process.
+        Detail::SampleGroups
+        Groups(const JsonValue &result)
+        {
+            const auto &samples = result["sampleNanoseconds"].Items();
+            std::vector<std::size_t> sizes;
+            for (const JsonValue &size : result["processSamples"].Items())
+            {
+                sizes.push_back(static_cast<std::size_t>(size.AsUnsigned()));
+            }
+            if (sizes.empty())
+            {
+                sizes.push_back(samples.size());
+            }
+            Detail::SampleGroups groups;
+            std::size_t next = 0;
+            for (const std::size_t size : sizes)
+            {
+                std::vector<double> group;
+                for (std::size_t index = 0;
+                     index < size && next < samples.size();
+                     ++index)
+                {
+                    group.push_back(samples[next++].AsNumber());
+                }
+                groups.push_back(std::move(group));
+            }
+            return groups;
+        }
+
+        std::string
+        PlatformValue(const JsonValue &platform, std::string_view key)
+        {
+            const JsonValue &value = platform[key];
+            if (value.IsString())
+            {
+                return Visible(ValidUtf8(value.AsString()));
+            }
+            return value.IsNumber() ? std::to_string(value.AsInteger())
+                                    : std::string{ "unknown" };
+        }
+
+        /// Where the two runs were measured differently.
+        void
+        WarnOfDifferences(const JsonValue &document,
+                          const BenchMeasurements &baseline,
+                          std::vector<std::string> &warnings)
+        {
+            const JsonValue &platform = document["platform"];
+            if (baseline.platform.IsNull())
+            {
+                warnings.emplace_back(
+                    "the baseline does not say on which machine, compiler and "
+                    "build it was measured");
+            }
+            else
+            {
+                constexpr std::
+                    array<std::pair<std::string_view, std::string_view>, 6>
+                        kinds{ {
+                            { "processor", "machine (processor)" },
+                            { "threads", "machine (hardware threads)" },
+                            { "system", "system" },
+                            { "architecture", "architecture" },
+                            { "compiler", "compiler" },
+                            { "build", "build type" },
+                        } };
+                for (const auto &[key, what] : kinds)
+                {
+                    const std::string before
+                        = PlatformValue(baseline.platform, key);
+                    const std::string now = PlatformValue(platform, key);
+                    if (before != now)
+                    {
+                        std::string warning = "another ";
+                        warning.append(what)
+                            .append(": the baseline has ")
+                            .append(before)
+                            .append(", this run ")
+                            .append(now);
+                        warnings.push_back(std::move(warning));
+                    }
+                }
+            }
+            const std::string &catch3 = document["catch3"].AsString();
+            if (baseline.catch3 != catch3)
+            {
+                warnings.push_back(
+                    "another engine version: the baseline has Catch3 "
+                    + (baseline.catch3.empty() ? std::string{ "unknown" }
+                                               : baseline.catch3)
+                    + ", this run " + catch3);
+            }
+        }
+
+        struct Comparison final
+        {
+            const BenchMeasurements &baseline;
+            const std::set<std::string> &quarantined;
+            std::string source;
+            BenchComparisonSummary summary;
+            std::set<std::string> seen;
+            bool oneSided = false;
+            bool single = false;
+
+            /// What `result` is against the baseline, as its "baselineRun".
+            JsonValue
+            Against(const BenchIdentities::Identity &identity,
+                    const JsonValue &entry,
+                    const JsonValue &result)
+            {
+                JsonValue against = JsonValue::Object();
+                const auto found = baseline.results.find(identity.key);
+                if (found == baseline.results.end())
+                {
+                    against.Set("reason", "not in the baseline");
+                    summary.onlyCurrent.push_back(identity.label);
+                    return against;
+                }
+                seen.insert(identity.key);
+                const BenchMeasured &before = found->second;
+                if (!result["nanosecondsPerIteration"].IsNumber())
+                {
+                    against.Set("reason", "the time is unknown");
+                    return against;
+                }
+                if (!before.nanoseconds)
+                {
+                    against.Set("reason",
+                                "the baseline does not know its time");
+                    return against;
+                }
+
+                ComparisonOptions options;
+                options.smallestEffect
+                    = entry["threshold"].AsNumber(options.smallestEffect);
+                options.bootstrap.confidence = entry["confidence"].AsNumber(
+                    options.bootstrap.confidence);
+                options.bootstrap.seed
+                    = Detail::ParseBenchSeed(entry["seed"].AsString());
+                const Detail::SampleGroups now = Groups(result);
+                const SampleComparison compared
+                    = Detail::CompareGroupedSamples(before.processes,
+                                                    now,
+                                                    options);
+                ++summary.compared;
+                oneSided
+                    = oneSided
+                      || (before.processes.size() > 1U) != (now.size() > 1U);
+                single = single
+                         || (before.processes.size() <= 1U && now.size() <= 1U);
+
+                against.Set("verdict", ComparisonVerdictName(compared.verdict));
+                if (compared.status != StatisticStatus::kOk)
+                {
+                    against.Set("reason", StatisticStatusName(compared.status));
+                }
+                against.Set("nanosecondsPerIteration", *before.nanoseconds);
+                const auto number
+                    = [&against](std::string_view key, double value) {
+                          if (std::isfinite(value))
+                          {
+                              against.Set(key, value);
+                          }
+                      };
+                number("relativeChange", compared.shift.relativeShift);
+                number("relativeLower", compared.shift.relativeLower);
+                number("relativeUpper", compared.shift.relativeUpper);
+                number("shiftNanoseconds", compared.shift.shift);
+                number("pValue", compared.mannWhitney.pValue);
+                if (std::isfinite(compared.cliffsDelta.delta))
+                {
+                    against.Set("cliffsDelta", compared.cliffsDelta.delta);
+                    against.Set("effectSize",
+                                EffectSizeName(compared.cliffsDelta.size));
+                }
+                against.Set("processes", before.processes.size());
+                if (compared.verdict == ComparisonVerdict::kSlower)
+                {
+                    const std::string &test = entry["test"].AsString();
+                    if (quarantined.count(test) != 0U)
+                    {
+                        summary.quarantined.push_back(identity.label);
+                    }
+                    else
+                    {
+                        summary.regressions.push_back(identity.label);
+                        summary.regressedTests[test].push_back(
+                            BenchRegressionLine(
+                                identity.label,
+                                source,
+                                result["nanosecondsPerIteration"].AsNumber(),
+                                against));
+                    }
+                }
+                return against;
+            }
+        };
+
+        JsonValue
+        Names(const std::vector<std::string> &names)
+        {
+            JsonValue list = JsonValue::Array();
+            for (const std::string &name : names)
+            {
+                list.Append(name);
+            }
+            return list;
+        }
+    } // namespace
+
+    BenchComparisonSummary
+    CompareBenchDocument(JsonValue &document,
+                         const BenchMeasurements &baseline,
+                         std::string_view source,
+                         const std::set<std::string> &quarantined)
+    {
+        Comparison comparison{ baseline, quarantined, Visible(source), {}, {},
+                               false,    false };
+        if (auto *entries = Items(document, "benchmarks"))
+        {
+            BenchIdentities identities;
+            for (JsonValue &entry : *entries)
+            {
+                identities.Entry(entry);
+                auto *cells = Items(entry, "cells");
+                if (cells == nullptr)
+                {
+                    continue;
+                }
+                for (JsonValue &cell : *cells)
+                {
+                    auto *results = Items(cell, "results");
+                    if (results == nullptr)
+                    {
+                        continue;
+                    }
+                    for (JsonValue &result : *results)
+                    {
+                        JsonValue against = comparison.Against(
+                            identities.Result(cell, result),
+                            entry,
+                            result);
+                        result.Set("baselineRun", std::move(against));
+                    }
+                }
+            }
+        }
+
+        BenchComparisonSummary &summary = comparison.summary;
+        for (const auto &[key, measured] : baseline.results)
+        {
+            if (comparison.seen.count(key) == 0U)
+            {
+                summary.onlyBaseline.push_back(measured.label);
+            }
+        }
+        WarnOfDifferences(document, baseline, summary.warnings);
+        if (comparison.oneSided)
+        {
+            summary.warnings.emplace_back(
+                "one side was measured in one process, so what differs from "
+                "process to process is not counted for it");
+        }
+
+        if (comparison.single)
+        {
+            summary.warnings.emplace_back(
+                "both sides were measured in one process, so chance can look "
+                "like a regression; --bench-processes=5 on both sides counts "
+                "it");
+        }
+
+        JsonValue run = JsonValue::Object();
+        run.Set("source", ValidUtf8(source));
+        if (!baseline.commit.empty())
+        {
+            run.Set("commit", baseline.commit);
+        }
+        run.Set("compared", summary.compared);
+        run.Set("regressions", Names(summary.regressions));
+        if (!summary.quarantined.empty())
+        {
+            run.Set("quarantined", Names(summary.quarantined));
+        }
+        run.Set("onlyCurrent", Names(summary.onlyCurrent));
+        run.Set("onlyBaseline", Names(summary.onlyBaseline));
+        run.Set("warnings", Names(summary.warnings));
+        document.Set("baselineRun", std::move(run));
+        return summary;
+    }
+#endif
 } // namespace Canonique::Catch3::Runner
 // Copyright (c) 2027 Canonique.
 // SPDX-License-Identifier: LGPL-3.0-or-later
@@ -27491,6 +29130,40 @@ namespace Canonique::Catch3::Runner
         }
 
     } // namespace
+
+    std::string
+    Visible(std::string_view text)
+    {
+        constexpr std::string_view digits = "0123456789abcdef";
+        std::string visible;
+        for (const char character : text)
+        {
+            const auto code = static_cast<unsigned char>(character);
+            if (character == '\n')
+            {
+                visible += "\\n";
+            }
+            else if (character == '\r')
+            {
+                visible += "\\r";
+            }
+            else if (character == '\t')
+            {
+                visible += "\\t";
+            }
+            else if (code < 0x20U || code == 0x7FU)
+            {
+                visible += "\\x";
+                visible += digits[code >> 4U];
+                visible += digits[code & 0xFU];
+            }
+            else
+            {
+                visible += character;
+            }
+        }
+        return visible;
+    }
 
     std::string
     ValidUtf8(std::string_view text)
@@ -27643,32 +29316,68 @@ namespace Canonique::Catch3::Runner
                        : BenchCounterMode::kAuto;
         }
 
-        /// The reports of the run. One that cannot be read counts in
-        /// `broken`.
+        /// The entries of one attempt. A report that cannot be read counts
+        /// in `broken`.
+        std::vector<JsonValue>
+        AttemptEntries(const Progmasoft::Catch3::Attempt &attempt,
+                       std::size_t &broken)
+        {
+            std::vector<JsonValue> entries;
+            for (const std::string &text : attempt.benchmarkReports)
+            {
+                auto report = Progmasoft::Catch3::Runner::ParseJson(
+                    text,
+                    Progmasoft::Catch3::Runner::JsonNumbers::kKeepText);
+                if (!report)
+                {
+                    ++broken;
+                    continue;
+                }
+                entries.push_back(std::move(*report));
+            }
+            return entries;
+        }
+
+        /// Those of a test: of its last attempt, or, when it ran in several
+        /// processes, one entry for each benchmark over all of them.
+        std::vector<JsonValue>
+        TestEntries(const Progmasoft::Catch3::TestResult &test,
+                    std::size_t &broken)
+        {
+#if !defined(CATCH_AMALGAMATED_HPP_INCLUDED)
+            std::vector<std::vector<JsonValue>> processes;
+            for (const auto &attempt : test.attempts)
+            {
+                if (attempt.benchmarkProcess)
+                {
+                    auto entries = AttemptEntries(attempt, broken);
+                    if (!entries.empty())
+                    {
+                        processes.push_back(std::move(entries));
+                    }
+                }
+            }
+            if (!processes.empty())
+            {
+                return Detail::PoolBenchEntries(processes);
+            }
+#endif
+            return test.attempts.empty()
+                       ? std::vector<JsonValue>{}
+                       : AttemptEntries(test.attempts.back(), broken);
+        }
+
         std::vector<JsonValue>
         Entries(const Progmasoft::Catch3::RunResult &run, std::size_t &broken)
         {
             std::vector<JsonValue> entries;
             for (const auto &test : run.tests)
             {
-                if (test.attempts.empty())
+                for (const JsonValue &report : TestEntries(test, broken))
                 {
-                    continue;
-                }
-                for (const std::string &text :
-                     test.attempts.back().benchmarkReports)
-                {
-                    auto report = Progmasoft::Catch3::Runner::ParseJson(
-                        text,
-                        Progmasoft::Catch3::Runner::JsonNumbers::kKeepText);
-                    if (!report)
-                    {
-                        ++broken;
-                        continue;
-                    }
                     JsonValue entry = JsonValue::Object();
                     entry.Set("test", ValidUtf8(test.name));
-                    for (const auto &[name, value] : report->Members())
+                    for (const auto &[name, value] : report.Members())
                     {
                         entry.Set(name, value);
                     }
@@ -27677,7 +29386,183 @@ namespace Canonique::Catch3::Runner
             }
             return entries;
         }
+
+        /// The document of a run: its entries and what a later comparison with
+        /// it has to know.
+        JsonValue
+        RunDocument(const Options &options,
+                    std::string_view binary,
+                    const std::string &commit,
+                    std::vector<JsonValue> entries)
+        {
+            JsonValue run = JsonValue::Object();
+            if (!commit.empty())
+            {
+                run.Set("commit", ValidUtf8(commit));
+            }
+            run.Set("processes", options.bench.processes);
+#if !defined(CATCH_AMALGAMATED_HPP_INCLUDED)
+            run.Set("platform", Detail::BenchPlatformJson());
+#endif
+            JsonValue document = BenchDocument(binary, std::move(entries));
+            // "benchmarks" stays last: what describes the run reads first.
+            auto &members = document.MutableMembers();
+            auto &added = run.MutableMembers();
+            members.insert(std::prev(members.end()),
+                           std::make_move_iterator(added.begin()),
+                           std::make_move_iterator(added.end()));
+            return document;
+        }
+
+        /// The tests whose benchmarks may be slower without failing the run.
+        std::set<std::string>
+        Excused(const Options &options,
+                const Progmasoft::Catch3::RunResult &run)
+        {
+            std::set<std::string> tests;
+            if (options.quarantine
+                != Progmasoft::Catch3::Runner::QuarantineMode::kReport)
+            {
+                for (const auto &test : run.tests)
+                {
+                    if (test.quarantined)
+                    {
+                        tests.insert(ValidUtf8(test.name));
+                    }
+                }
+            }
+            return tests;
+        }
+
+        std::vector<Progmasoft::Catch3::Runner::BenchTimeRecord>
+        Records(const JsonValue &document)
+        {
+            std::vector<Progmasoft::Catch3::Runner::BenchTimeRecord> records;
+            BenchIdentities identities;
+            const JsonValue *entry = nullptr;
+            for (const Row &row : Rows(document))
+            {
+                if (row.entry != entry)
+                {
+                    entry = row.entry;
+                    identities.Entry(*entry);
+                }
+                const auto identity = identities.Result(*row.cell, *row.result);
+                const JsonValue &time
+                    = (*row.result)["nanosecondsPerIteration"];
+                if (!time.IsNumber())
+                {
+                    continue;
+                }
+                Progmasoft::Catch3::Runner::BenchTimeRecord record;
+                record.name = identity.label;
+                record.nanoseconds = time.AsNumber();
+                record.samples = static_cast<std::size_t>(
+                    (*row.result)["samples"].AsUnsigned());
+                record.processes = static_cast<std::size_t>(
+                    (*row.entry)["processes"].AsUnsigned(1));
+                records.push_back(std::move(record));
+            }
+            return records;
+        }
+
+        void
+        Say(std::FILE *console, const std::string &line)
+        {
+            const std::string text = "Catch3: " + line + "\n";
+            static_cast<void>(
+                std::fwrite(text.data(), 1, text.size(), console));
+            static_cast<void>(std::fflush(console));
+        }
+
+        /// What of a comparison has to be said beside the report: everything
+        /// when no table shows it, and always what fails the run.
+        void
+        SayComparison(const BenchComparisonSummary &summary,
+                      const std::string &source,
+                      bool tabled,
+                      std::FILE *console)
+        {
+            const std::string against = "the baseline '" + source + "'";
+            if (!tabled)
+            {
+                Say(console,
+                    std::to_string(summary.compared) + " result(s) compared "
+                        + "with " + against);
+                for (const std::string &warning : summary.warnings)
+                {
+                    Say(console, "warning: " + warning);
+                }
+                if (!summary.onlyCurrent.empty())
+                {
+                    Say(console,
+                        "not in the baseline: " + Listed(summary.onlyCurrent));
+                }
+                if (!summary.onlyBaseline.empty())
+                {
+                    Say(console,
+                        "only in the baseline: "
+                            + Listed(summary.onlyBaseline));
+                }
+            }
+            if (!summary.quarantined.empty())
+            {
+                Say(console,
+                    "slower than " + against
+                        + ", in quarantine: " + Listed(summary.quarantined));
+            }
+            if (!summary.regressions.empty())
+            {
+                Say(console,
+                    "slower than " + against + ": "
+                        + Listed(summary.regressions));
+            }
+        }
     } // namespace
+
+    Progmasoft::Catch3::Runner::Expected<BenchGate>
+    PrepareBenchGate(const Options &options,
+                     const std::filesystem::path &directory,
+                     std::string_view binary)
+    {
+        BenchGate gate;
+        gate.request = options.bench.baseline;
+        switch (gate.request.action)
+        {
+            case BenchBaselineAction::kNone:
+                return gate;
+            case BenchBaselineAction::kSave:
+                gate.file
+                    = BenchBaselineFile(directory, binary, gate.request.value);
+                return gate;
+            case BenchBaselineAction::kCompare:
+            {
+                gate.file
+                    = BenchBaselineFile(directory, binary, gate.request.value);
+                std::error_code error;
+                if (!std::filesystem::exists(gate.file, error))
+                {
+                    return Error{
+                        "there is no baseline '" + gate.request.value + "' at '"
+                        + Canonique::Catch3::Detail::PathText(gate.file)
+                        + "'; make one with --bench-baseline=save:"
+                        + gate.request.value
+                    };
+                }
+                break;
+            }
+            case BenchBaselineAction::kFile:
+                gate.file = gate.request.value;
+                break;
+        }
+        auto baseline = LoadBenchBaseline(gate.file);
+        if (!baseline)
+        {
+            return baseline.GetError();
+        }
+        gate.baseline = std::move(*baseline);
+        return gate;
+    }
 
     Status
     FinishBenchOptions(Options &options)
@@ -27715,6 +29600,40 @@ namespace Canonique::Catch3::Runner
             }
         }
 #endif
+#if defined(CATCH_AMALGAMATED_HPP_INCLUDED)
+        // There is no engine to pool or to compare with.
+        if ((options.bench.processesTyped && options.bench.processes > 1U)
+            || options.bench.baseline.action != BenchBaselineAction::kNone)
+        {
+            return Error{ "--bench-processes and --bench-baseline need the "
+                          "benchmark engine, which the single-file "
+                          "distribution does not have" };
+        }
+        options.bench.processes = 1;
+#endif
+        if (options.mode == Mode::kRun && options.bench.processes > 1U)
+        {
+            // Both run a test where no process can be started for it, or
+            // make of its processes something else.
+            const char *other = nullptr;
+            if (options.inProcess)
+            {
+                other = "--in-process, which --break also sets";
+            }
+            else if (options.repeat > 1U)
+            {
+                other = "--repeat";
+            }
+            if (other != nullptr)
+            {
+                if (options.bench.processesTyped)
+                {
+                    return Error{ "--bench-processes cannot be used with "
+                                  + std::string{ other } };
+                }
+                options.bench.processes = 1;
+            }
+        }
         if (options.bench.only)
         {
             if (options.testSpecs.empty())
@@ -27786,6 +29705,82 @@ namespace Canonique::Catch3::Runner
     }
 
     void
+    BenchOutput::Use(BenchGate gate, std::string commit)
+    {
+        gate_ = std::move(gate);
+        commit_ = std::move(commit);
+    }
+
+    void
+    BenchOutput::Mark(Progmasoft::Catch3::RunResult &run) const
+    {
+        for (auto &test : run.tests)
+        {
+            if (const auto found = slower_.find(ValidUtf8(test.name));
+                found != slower_.end())
+            {
+                test.benchmarkRegressions = found->second;
+            }
+        }
+    }
+
+    void
+    BenchOutput::Save(const Progmasoft::Catch3::RunResult &run,
+                      const JsonValue &document,
+                      std::size_t broken,
+                      std::FILE *console)
+    {
+        // A run that failed may have left benchmarks out, and a baseline
+        // without them would pass them by from then on.
+        const bool failed
+            = broken > 0
+              || std::any_of(run.tests.begin(),
+                             run.tests.end(),
+                             [](const auto &test) {
+                                 return Progmasoft::Catch3::IsFailure(
+                                     test.outcome);
+                             });
+        if (failed)
+        {
+            Say(console,
+                "the baseline '" + gate_.request.value
+                    + "' was not saved, because the run failed");
+            return;
+        }
+        // Every shard would write the file with its own part of the tests,
+        // and the last one would win.
+        if (run.shardCount > 1)
+        {
+            ok_ = false;
+            Say(console,
+                "the baseline '" + gate_.request.value
+                    + "' was not saved: a shard runs only a part of the tests");
+            return;
+        }
+        if (Rows(document).empty())
+        {
+            Say(console,
+                "the baseline '" + gate_.request.value
+                    + "' was not saved: no benchmark has a result");
+            return;
+        }
+        if (auto status = SaveBenchBaseline(gate_.file, document); !status)
+        {
+            ok_ = false;
+            Say(console,
+                "the baseline '" + gate_.request.value
+                    + "' was not saved: " + status.GetError().Message());
+            return;
+        }
+        if (options_.verbosity != Progmasoft::Catch3::Runner::Verbosity::kQuiet)
+        {
+            Say(console,
+                "saved the baseline '" + gate_.request.value + "' to "
+                    + Canonique::Catch3::Detail::PathText(gate_.file));
+        }
+    }
+
+    void
     BenchOutput::Report(const Progmasoft::Catch3::RunResult &run,
                         std::FILE *console)
     {
@@ -27804,6 +29799,24 @@ namespace Canonique::Catch3::Runner
             static_cast<void>(
                 std::fwrite(text.data(), 1, text.size(), console));
         }
+        JsonValue document
+            = RunDocument(options_, run.binary, commit_, std::move(entries));
+        const bool results = !Rows(document).empty();
+        std::optional<BenchComparisonSummary> compared;
+        std::string source;
+        if (gate_.baseline)
+        {
+            source = Visible(gate_.request.value);
+            compared = CompareBenchDocument(document,
+                                            *gate_.baseline,
+                                            source,
+                                            Excused(options_, run));
+            regressed_ = !compared->regressions.empty();
+            slower_ = compared->regressedTests;
+        }
+        history_ = Records(document);
+
+        bool tabled = false;
         if (format == BenchReportFormat::kConsole)
         {
             // A quiet run says nothing about the benchmarks that happen to
@@ -27812,37 +29825,41 @@ namespace Canonique::Catch3::Runner
                 = options_.verbosity
                       != Progmasoft::Catch3::Runner::Verbosity::kQuiet
                   || options_.bench.only;
-            if (wanted && !entries.empty())
+            if (wanted && results)
             {
-                const std::string text
-                    = BenchTable(BenchDocument(run.binary, std::move(entries)),
-                                 counters);
+                const std::string text = BenchTable(document, counters);
                 static_cast<void>(
                     std::fwrite(text.data(), 1, text.size(), console));
                 static_cast<void>(std::fflush(console));
+                tabled = true;
             }
-            return;
         }
-        if (saved_ < 0)
+        else if (saved_ >= 0)
         {
-            return;
+            std::string text;
+            if (format == BenchReportFormat::kJson)
+            {
+                text = document.ToPrettyString();
+            }
+            else if (format == BenchReportFormat::kMarkdown)
+            {
+                text = BenchMarkdown(document, counters);
+                tabled = results;
+            }
+            else
+            {
+                text = BenchCsv(document);
+            }
+            ok_ = WriteAll(saved_, text) && ok_;
         }
-        const JsonValue document
-            = BenchDocument(run.binary, std::move(entries));
-        std::string text;
-        if (format == BenchReportFormat::kJson)
+        if (compared)
         {
-            text = document.ToPrettyString();
+            SayComparison(*compared, source, tabled, console);
         }
-        else if (format == BenchReportFormat::kMarkdown)
+        if (gate_.request.action == BenchBaselineAction::kSave)
         {
-            text = BenchMarkdown(document, counters);
+            Save(run, document, broken, console);
         }
-        else
-        {
-            text = BenchCsv(document);
-        }
-        ok_ = WriteAll(saved_, text) && ok_;
     }
 } // namespace Canonique::Catch3::Runner
 // Copyright (c) 2027 Canonique.
@@ -27940,42 +29957,6 @@ namespace Canonique::Catch3::Runner
             return (share > 0.0 ? "+" : "") + Rounded(share * 100.0) + "%";
         }
 
-        /// A name on one line: control characters show as escapes, so that a
-        /// name cannot break a table or steer a terminal.
-        std::string
-        Visible(std::string_view text)
-        {
-            constexpr std::string_view digits = "0123456789abcdef";
-            std::string visible;
-            for (const char character : text)
-            {
-                const auto code = static_cast<unsigned char>(character);
-                if (character == '\n')
-                {
-                    visible += "\\n";
-                }
-                else if (character == '\r')
-                {
-                    visible += "\\r";
-                }
-                else if (character == '\t')
-                {
-                    visible += "\\t";
-                }
-                else if (code < 0x20U || code == 0x7FU)
-                {
-                    visible += "\\x";
-                    visible += digits[code >> 4U];
-                    visible += digits[code & 0xFU];
-                }
-                else
-                {
-                    visible += character;
-                }
-            }
-            return visible;
-        }
-
         struct Column final
         {
             std::string header;
@@ -27989,6 +29970,8 @@ namespace Canonique::Catch3::Runner
             std::vector<Column> columns;
             std::vector<std::string> notes;
             std::vector<std::string> warnings;
+            /// About the run as a whole.
+            std::vector<std::string> remarks;
 
             /// What a cell without a value shows: a mark that leads to the
             /// reason below the table.
@@ -28087,18 +30070,16 @@ namespace Canonique::Catch3::Runner
                    + Duration(interval["upper"].AsNumber());
         }
 
+        /// The verdict of a comparison, or a mark that leads to why there is
+        /// none.
         std::string
-        ComparisonText(Table &table, const Row &row)
+        VerdictText(Table &table,
+                    const JsonValue &comparison,
+                    const std::string &missing)
         {
-            const JsonValue &result = *row.result;
-            if (result["baseline"].AsBoolean())
+            if (!Has(comparison, "verdict"))
             {
-                return "baseline";
-            }
-            const JsonValue &comparison = result["comparison"];
-            if (comparison.IsNull())
-            {
-                return table.Missing(result["comparisonReason"].AsString());
+                return table.Missing(missing);
             }
             std::string text = comparison["verdict"].AsString();
             if (Has(comparison, "relativeChange"))
@@ -28112,6 +30093,43 @@ namespace Canonique::Catch3::Runner
                 text += ", " + comparison["reason"].AsString();
             }
             return text;
+        }
+
+        std::string
+        ComparisonText(Table &table, const Row &row)
+        {
+            const JsonValue &result = *row.result;
+            if (result["baseline"].AsBoolean())
+            {
+                return "baseline";
+            }
+            return VerdictText(table,
+                               result["comparison"],
+                               result["comparisonReason"].AsString());
+        }
+
+        /// The lowest and highest of the processes' medians, and how many
+        /// processes there were: what the pooled time hides.
+        std::string
+        ProcessText(Table &table, const Row &row)
+        {
+            const JsonValue &result = *row.result;
+            double lowest = 0.0;
+            double highest = 0.0;
+            bool first = true;
+            for (const auto &median : result["processMedians"].Items())
+            {
+                const double value = median.AsNumber();
+                lowest = first ? value : std::min(lowest, value);
+                highest = first ? value : std::max(highest, value);
+                first = false;
+            }
+            if (first || !Has(result, "nanosecondsPerIteration"))
+            {
+                return table.Missing(result["timeReason"].AsString());
+            }
+            return Duration(lowest) + " - " + Duration(highest) + " ("
+                   + result["processes"].ToString() + ")";
         }
 
         std::string
@@ -28235,6 +30253,36 @@ namespace Canonique::Catch3::Runner
             });
         }
 
+        /// What was compared with, and what a column cannot say.
+        void
+        AddBaselineRemarks(Table &table, const JsonValue &run)
+        {
+            std::string text = "compared with the baseline '"
+                               + run["source"].AsString() + "'";
+            if (Has(run, "commit"))
+            {
+                text += " of commit " + run["commit"].AsString().substr(0, 12);
+            }
+            text += ": " + run["compared"].ToString() + " result(s), "
+                    + std::to_string(run["regressions"].Items().size())
+                    + " slower";
+            table.remarks.push_back(std::move(text));
+            std::vector<std::string> missing;
+            for (const auto &name : run["onlyBaseline"].Items())
+            {
+                missing.push_back(name.AsString());
+            }
+            if (!missing.empty())
+            {
+                table.remarks.push_back("only in the baseline: "
+                                        + Listed(missing));
+            }
+            for (const auto &warning : run["warnings"].Items())
+            {
+                table.remarks.push_back("warning: " + warning.AsString());
+            }
+        }
+
         Table
         MakeTable(const JsonValue &document, BenchCounterMode mode)
         {
@@ -28274,6 +30322,17 @@ namespace Canonique::Catch3::Runner
             table.Add(interval, rows, [&](const Row &row) {
                 return IntervalText(table, row);
             });
+            if (AnyResult(rows, [](const JsonValue &result) {
+                    return result["processes"].AsUnsigned() > 1U;
+                }))
+            {
+                table.Add("Process medians", rows, [&](const Row &row) {
+                    return ProcessText(table, row);
+                });
+                table.remarks.emplace_back(
+                    "each time is over the samples of several processes, and "
+                    "its interval counts how the processes differ");
+            }
             AddThroughput(table, rows, "Ops/s", "iterationsPerSecond");
             if (AnyResult(rows, [](const JsonValue &result) {
                     return Has(result, "bytesPerSecond");
@@ -28299,6 +30358,20 @@ namespace Canonique::Catch3::Runner
                         return ComparisonText(table, row);
                     },
                     false);
+            }
+            if (Has(document, "baselineRun"))
+            {
+                table.Add(
+                    "vs saved run",
+                    rows,
+                    [&](const Row &row) {
+                        const JsonValue &against = (*row.result)["baselineRun"];
+                        return VerdictText(table,
+                                           against,
+                                           against["reason"].AsString());
+                    },
+                    false);
+                AddBaselineRemarks(table, document["baselineRun"]);
             }
             const auto tracked = [](const JsonValue &result) {
                 return Has(result, "allocations")
@@ -28393,6 +30466,22 @@ namespace Canonique::Catch3::Runner
     } // namespace
 
     std::string
+    BenchRegressionLine(std::string_view label,
+                        std::string_view source,
+                        double nanoseconds,
+                        const JsonValue &against)
+    {
+        const auto share = [&against](std::string_view key) {
+            return SignedPercent(against[key].AsNumber());
+        };
+        return std::string{ label } + ": " + Duration(nanoseconds) + " against "
+               + Duration(against["nanosecondsPerIteration"].AsNumber())
+               + " in the baseline '" + std::string{ source } + "' ("
+               + share("relativeChange") + ", interval "
+               + share("relativeLower") + " to " + share("relativeUpper") + ")";
+    }
+
+    std::string
     BenchTable(const JsonValue &document, BenchCounterMode counters)
     {
         const Table table = MakeTable(document, counters);
@@ -28440,6 +30529,10 @@ namespace Canonique::Catch3::Runner
             text += "  (" + std::to_string(index + 1) + ") "
                     + Visible(table.notes[index]) + "\n";
         }
+        for (const std::string &remark : table.remarks)
+        {
+            text += "  " + Visible(remark) + "\n";
+        }
         for (const std::string &warning : table.warnings)
         {
             text += "  environment: " + Visible(warning) + "\n";
@@ -28484,6 +30577,14 @@ namespace Canonique::Catch3::Runner
         {
             text += "- (" + std::to_string(index + 1) + ") "
                     + MarkdownText(Visible(table.notes[index])) + "\n";
+        }
+        if (!table.remarks.empty())
+        {
+            text += '\n';
+        }
+        for (const std::string &remark : table.remarks)
+        {
+            text += "- " + MarkdownText(Visible(remark)) + "\n";
         }
         if (!table.warnings.empty())
         {
