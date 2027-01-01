@@ -174,14 +174,18 @@ add_executable(ProgmasoftSelfTest
   Canonique/Approval.tests.cpp
   Canonique/BenchmarkAffinity.tests.cpp
   Canonique/BenchmarkAllocations.tests.cpp
+  Canonique/BenchmarkBench.tests.cpp
   Canonique/BenchmarkClock.tests.cpp
   Canonique/BenchmarkCompare.tests.cpp
   Canonique/BenchmarkComplexity.tests.cpp
   Canonique/BenchmarkCounters.tests.cpp
   Canonique/BenchmarkDiagnosis.tests.cpp
   Canonique/BenchmarkEnvironment.tests.cpp
+  Canonique/BenchmarkMeter.tests.cpp
   Canonique/BenchmarkOptimizer.tests.cpp
+  Canonique/BenchmarkSchedule.tests.cpp
   Canonique/BenchmarkStats.tests.cpp
+  Canonique/BenchmarkThreads.tests.cpp
   Canonique/ChangeImpact.tests.cpp
   Canonique/Fixture.tests.cpp
   Canonique/GuidedGeneration.tests.cpp
