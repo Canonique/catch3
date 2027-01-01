@@ -102,7 +102,8 @@ The drift of the machine then counts against whichever ran during it.
 while it calibrates and measures. Benchmarks with `threads()` are not pinned,
 because their threads would all inherit the one CPU. A CPU that the process may
 not use is an error. Where a system cannot pin at all, as macOS, the run goes
-on and the audit says that it is not pinned.
+on and the audit says that it is not pinned. It says so too for a benchmark
+with `threads()`, and `--bench-strict` then fails it.
 
 `--bench-strict` fails a benchmark's test case when the
 [audit](micro-benchmarking.md#auditing-the-environment) warns about anything.

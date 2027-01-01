@@ -7,11 +7,14 @@
 #include <Canonique/BenchmarkEngine.hpp>
 #include <Canonique/Catch3/Benchmark.hpp>
 #include <Progmasoft/Catch3/Matchers/String.hpp>
+#include <Progmasoft/Catch3/Results.hpp>
 #include <Progmasoft/Catch3/TestMacros.hpp>
 #include <Progmasoft/Runner/Options.hpp>
 #include <Progmasoft/Runner/ProjectConfig.hpp>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <fstream>
 #include <memory>
 #include <optional>
@@ -66,6 +69,8 @@ namespace
         Bench::BenchSettings settings;
         std::vector<Bench::EnvironmentFinding> findings;
         std::vector<int> pinned;
+        bool isPinned = false;
+        bool wasAuditedPinned = false;
         std::vector<Bench::BenchReport> published;
 
         const Bench::BenchSettings &
@@ -78,12 +83,16 @@ namespace
         Pin(int cpu) override
         {
             pinned.push_back(cpu);
-            return nullptr;
+            isPinned = true;
+            return { this, [](ConfiguredSystem *system) {
+                        system->isPinned = false;
+                    } };
         }
 
         std::vector<Bench::EnvironmentFinding>
         Audit(const Bench::BuildFacts & /*build*/) override
         {
+            wasAuditedPinned = isPinned;
             return findings;
         }
 
@@ -559,6 +568,24 @@ TEST_CASE("Without interleaving each candidate runs alone",
     REQUIRE(report.cells.size() == 1);
     CHECK(report.cells[0].epochs == 3);
     CHECK(report.cells[0].results.size() == 2);
+
+    // The number of iterations of each is found in its own turn too.
+    std::string found;
+    const auto taking = [&](char name) {
+        return [&found, name] {
+            if (found.empty() || found.back() != name)
+            {
+                found += name;
+            }
+            BenchmarkFakes::ManualClock::Advance(1000);
+        };
+    };
+    static_cast<void>(Bench::BenchGroup("found in turn", system)
+                          .epochs(2)
+                          .baseline("a", taking('a'))
+                          .candidate("b", taking('b'))
+                          .run());
+    CHECK(found == "ab");
 }
 
 TEST_CASE("Only a thread that measures alone is pinned",
@@ -574,6 +601,7 @@ TEST_CASE("Only a thread that measures alone is pinned",
     CHECK(single.cells.size() == 1);
     // Around the calibration, then around the cell.
     CHECK(system.pinned == std::vector<int>{ 2, 2 });
+    CHECK(system.wasAuditedPinned);
 
     system.pinned.clear();
     const auto threaded = Bench::Bench("threaded", system)
@@ -583,6 +611,7 @@ TEST_CASE("Only a thread that measures alone is pinned",
                               .run(Taking(100));
     CHECK(threaded.cells.size() == 1);
     CHECK(system.pinned == std::vector<int>{ 2 });
+    CHECK(!system.wasAuditedPinned);
 }
 
 TEST_CASE("--bench-strict fails a benchmark that is disturbed",
@@ -702,6 +731,34 @@ TEST_CASE("Only the document reaches standard output in this process too",
     const auto empty = Runner::ParseJson(skipped.output);
     REQUIRE(empty);
     CHECK((*empty)["benchmarks"].Items().empty());
+}
+
+TEST_CASE("A benchmark report that cannot be read fails the run",
+          "[canonique][benchmark][report]")
+{
+    Progmasoft::Catch3::RunResult run;
+    run.tests.emplace_back();
+    run.tests.back().attempts.emplace_back();
+    auto &reports = run.tests.back().attempts.back().benchmarkReports;
+    const Runner::Options options;
+    std::FILE *console = std::tmpfile();
+    REQUIRE(console != nullptr);
+
+    Canonique::Catch3::Runner::BenchOutput whole(options);
+    whole.Report(run, console);
+    CHECK(whole.Ok());
+
+    reports.emplace_back("{ \"name\": ");
+    Canonique::Catch3::Runner::BenchOutput broken(options);
+    broken.Report(run, console);
+    CHECK(!broken.Ok());
+
+    std::rewind(console);
+    char text[128] = {};
+    const std::size_t size = std::fread(text, 1, sizeof(text) - 1U, console);
+    static_cast<void>(std::fclose(console));
+    CHECK(std::string(text, size)
+          == "Catch3: 1 benchmark report(s) could not be read\n");
 }
 
 TEST_CASE("Workers know what was typed and what catch3.json says",

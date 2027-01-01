@@ -126,8 +126,10 @@ namespace Canonique::Catch3::Runner
                        : BenchCounterMode::kAuto;
         }
 
+        /// The reports of the run. One that cannot be read counts in
+        /// `broken`.
         std::vector<JsonValue>
-        Entries(const Progmasoft::Catch3::RunResult &run)
+        Entries(const Progmasoft::Catch3::RunResult &run, std::size_t &broken)
         {
             std::vector<JsonValue> entries;
             for (const auto &test : run.tests)
@@ -144,6 +146,7 @@ namespace Canonique::Catch3::Runner
                         Progmasoft::Catch3::Runner::JsonNumbers::kKeepText);
                     if (!report)
                     {
+                        ++broken;
                         continue;
                     }
                     JsonValue entry = JsonValue::Object();
@@ -271,7 +274,19 @@ namespace Canonique::Catch3::Runner
     {
         const BenchReportFormat format = options_.bench.format;
         const BenchCounterMode counters = ShownCounters(options_);
-        std::vector<JsonValue> entries = Entries(run);
+        std::size_t broken = 0;
+        std::vector<JsonValue> entries = Entries(run, broken);
+        if (broken > 0)
+        {
+            // A report that leaves out a benchmark without a word would pass
+            // for a whole one.
+            ok_ = false;
+            const std::string text
+                = "Catch3: " + std::to_string(broken)
+                  + " benchmark report(s) could not be read\n";
+            static_cast<void>(
+                std::fwrite(text.data(), 1, text.size(), console));
+        }
         if (format == BenchReportFormat::kConsole)
         {
             // A quiet run says nothing about the benchmarks that happen to
@@ -310,6 +325,6 @@ namespace Canonique::Catch3::Runner
         {
             text = BenchCsv(document);
         }
-        ok_ = WriteAll(saved_, text);
+        ok_ = WriteAll(saved_, text) && ok_;
     }
 } // namespace Canonique::Catch3::Runner

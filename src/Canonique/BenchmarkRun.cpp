@@ -243,12 +243,7 @@ namespace Canonique::Catch3::Detail
             {
                 Contender &contender = contenders[index];
                 contender.body = plan.entries[index].bodies[key.type].get();
-                contender.iterations = options.iterations
-                                           ? *options.iterations
-                                           : FindIterations(executor,
-                                                            *contender.body,
-                                                            options,
-                                                            target);
+                contender.iterations = options.iterations.value_or(0);
             }
 
             BenchCell cell;
@@ -269,6 +264,18 @@ namespace Canonique::Catch3::Detail
             BenchmarkClock &clock = system.Clock();
             for (const Turn &turn : turns)
             {
+                // In the turn of the candidate, so that one that runs alone
+                // has nothing of the others around it.
+                for (Contender *contender : turn)
+                {
+                    if (!options.iterations)
+                    {
+                        contender->iterations = FindIterations(executor,
+                                                               *contender->body,
+                                                               options,
+                                                               target);
+                    }
+                }
                 if (options.warmup.count() > 0)
                 {
                     const std::int64_t begin = clock.Now();
@@ -390,6 +397,12 @@ namespace Canonique::Catch3::Detail
             return report;
         }
 
+        // The threads of a cell are not pinned, so the audit of a run that has
+        // some says so, and --bench-strict hears of it.
+        if (!options.threads.empty())
+        {
+            report.environment = used->Audit(plan.build);
+        }
         std::optional<ClockCalibration> calibration;
         {
             // The calibration and the audit see the thread as the cells do.
@@ -397,7 +410,10 @@ namespace Canonique::Catch3::Detail
             // cppcheck-suppress unreadVariable
             const std::shared_ptr<void> pin
                 = settings.pinCpu ? used->Pin(*settings.pinCpu) : nullptr;
-            report.environment = used->Audit(plan.build);
+            if (options.threads.empty())
+            {
+                report.environment = used->Audit(plan.build);
+            }
             calibration = used->Calibration();
             if (!calibration)
             {
