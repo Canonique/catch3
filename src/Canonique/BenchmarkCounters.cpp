@@ -338,14 +338,21 @@ namespace Canonique::Catch3
     std::optional<double>
     CounterReadings::InstructionsPerCycle() const noexcept
     {
-        const auto &instructions = (*this)[Counter::kInstructions].value;
-        const auto &cycles = (*this)[Counter::kCycles].value;
-        if (!instructions || !cycles || *cycles == 0)
+        const auto &instructions = (*this)[Counter::kInstructions];
+        const auto &cycles = (*this)[Counter::kCycles];
+        if (!instructions.value || !cycles.value || *cycles.value == 0)
         {
             return std::nullopt;
         }
-        return static_cast<double>(*instructions)
-               / static_cast<double>(*cycles);
+        // Counted together both have the same share. Otherwise they are
+        // estimates from different parts of the work.
+        if (instructions.countedFraction < cycles.countedFraction
+            || cycles.countedFraction < instructions.countedFraction)
+        {
+            return std::nullopt;
+        }
+        return static_cast<double>(*instructions.value)
+               / static_cast<double>(*cycles.value);
     }
 
     ThreadCounters::ThreadCounters()
@@ -376,10 +383,19 @@ namespace Canonique::Catch3
         }
         Detail::CounterState &state = *state_;
         state.startedElsewhere = std::this_thread::get_id() != state.owner;
-        state.started = !state.startedElsewhere;
-        if (!state.started)
+        if (state.startedElsewhere)
         {
+            // A measurement of the owner goes on.
             return;
+        }
+        if (std::exchange(state.started, true))
+        {
+            // The events of the dropped measurement still run.
+            for (const auto &group : state.groups)
+            {
+                static_cast<void>(
+                    state.system->DisableGroup(group.descriptors.front()));
+            }
         }
         for (auto &group : state.groups)
         {
@@ -407,16 +423,17 @@ namespace Canonique::Catch3
             return {};
         }
         Detail::CounterState &state = *state_;
-        if (std::exchange(state.startedElsewhere, false)
-            || (state.started && std::this_thread::get_id() != state.owner))
+        const bool startedElsewhere
+            = std::exchange(state.startedElsewhere, false);
+        if (std::this_thread::get_id() != state.owner)
         {
             return Without(CounterStatus::kOtherThread);
         }
-        if (!state.started)
+        if (!std::exchange(state.started, false))
         {
-            return {};
+            return startedElsewhere ? Without(CounterStatus::kOtherThread)
+                                    : CounterReadings{};
         }
-        state.started = false;
 
         for (auto &group : state.groups)
         {

@@ -231,22 +231,25 @@ namespace Canonique::Catch3
             {
                 return noTurbo == "0";
             }
-            auto boost = ReadWord(directory / "cpufreq" / "boost");
+            const auto boost = ReadWord(directory / "cpufreq" / "boost");
+            if (boost == "1")
+            {
+                return true;
+            }
             // Some drivers have the switch for each CPU.
+            bool allRead = !cpus.empty();
             for (const int cpu : cpus)
             {
-                if (boost == "1")
+                const auto own = ReadWord(CpuFile(directory, cpu, "boost"));
+                if (own == "1")
                 {
-                    break;
+                    return true;
                 }
-                if (const auto own = ReadWord(CpuFile(directory, cpu, "boost")))
-                {
-                    boost = own;
-                }
+                allRead = allRead && own == "0";
             }
-            if (boost == "0" || boost == "1")
+            if (boost == "0" || allRead)
             {
-                return boost == "1";
+                return false;
             }
             return std::nullopt;
         }

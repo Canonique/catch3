@@ -25,7 +25,8 @@ namespace Canonique::Catch3
         /// The most memory held at one time: allocated minus freed by this
         /// thread since the scope began, in the sizes the allocator handed
         /// out, which may exceed the sizes asked for. Nothing when the
-        /// allocator cannot tell the size of a block.
+        /// allocator cannot tell the size of a block, and nothing while a
+        /// scope inside this one is open, which has the peak to itself.
         std::optional<std::uint64_t> peakLiveBytes;
     };
 
@@ -47,6 +48,8 @@ namespace Canonique::Catch3
             std::uint64_t bytes = 0;
             std::int64_t liveBytes = 0;
             std::int64_t outerPeakBytes = 0;
+            /// How many scopes were open with this one.
+            std::uint32_t depth = 0;
         };
     } // namespace Detail
 

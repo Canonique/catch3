@@ -19,6 +19,18 @@
 
 CATCH3_DEFINE_ALLOCATION_HOOKS();
 
+#if !CATCH3_INTERNAL_ALLOCATION_HOOKS
+
+TEST_CASE("Where a sanitizer keeps its operators nothing is counted",
+          "[canonique][benchmark][allocations]")
+{
+    CHECK_FALSE(Canonique::Catch3::AllocationHooksInstalled());
+    const Canonique::Catch3::AllocationScope scope;
+    CHECK_FALSE(scope.Counts().has_value());
+}
+
+#else
+
 using Canonique::Catch3::AllocationCounts;
 using Canonique::Catch3::AllocationHooksInstalled;
 using Canonique::Catch3::AllocationScope;
@@ -208,6 +220,7 @@ TEST_CASE("Nested scopes each count their own time",
 {
     std::optional<AllocationCounts> inner;
     std::optional<AllocationCounts> outer;
+    std::optional<AllocationCounts> meanwhile;
     {
         const AllocationScope outside;
         char *large = new char[4000];
@@ -219,6 +232,7 @@ TEST_CASE("Nested scopes each count their own time",
             DoNotOptimize(small);
             delete[] small;
             inner = inside.Counts();
+            meanwhile = outside.Counts();
         }
         outer = outside.Counts();
     }
@@ -232,6 +246,10 @@ TEST_CASE("Nested scopes each count their own time",
     CHECK(outer->allocations == 2);
     CHECK(outer->bytes == 4100);
     CHECK(Peak(*outer) >= 4000);
+    // The peak belongs to the inner scope as long as that is open.
+    REQUIRE(meanwhile.has_value());
+    CHECK(meanwhile->allocations == 2);
+    CHECK_FALSE(meanwhile->peakLiveBytes.has_value());
 }
 
 TEST_CASE("What was allocated before a scope is only freed in it",
@@ -310,9 +328,16 @@ TEST_CASE("Counting is unchanged for a standard container",
         DoNotOptimize(values.data());
     });
 
+#    if defined(_ITERATOR_DEBUG_LEVEL) && _ITERATOR_DEBUG_LEVEL > 0
+    // The debug library of MSVC allocates a few bytes more for each container,
+    // to check its iterators.
+    CHECK(counts.allocations == 2);
+    CHECK(counts.bytes > 1000 * sizeof(int));
+#    else
     CHECK(counts.allocations == 1);
-    CHECK(counts.frees == 1);
     CHECK(counts.bytes == 1000 * sizeof(int));
+#    endif
+    CHECK(counts.frees == counts.allocations);
 }
 
 namespace
@@ -361,3 +386,5 @@ TEST_CASE("Without memory the new handler is asked and then new fails",
     CHECK(::operator new(tooMuch, std::nothrow) == nullptr);
     std::set_new_handler(nullptr);
 }
+
+#endif

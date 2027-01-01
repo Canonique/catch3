@@ -538,6 +538,53 @@ TEST_CASE("Counters that were not started have no values",
     }
 }
 
+TEST_CASE("A second start drops the measurement that was not stopped",
+          "[canonique][benchmark][counters]")
+{
+    Script script;
+    script.reads[10] = { { 2, 0, 0, 0, 0 },
+                         { 2, 100, 100, 5000, 7000 },
+                         { 2, 1100, 1100, 9000, 17000 } };
+    script.reads[12] = { { 3, 0, 0, 0, 0, 0 },
+                         { 3, 100, 100, 10, 20, 30 },
+                         { 3, 1100, 1100, 110, 25, 37 } };
+    auto counters = Counting(script);
+
+    counters.Start();
+    script.calls.clear();
+    counters.Start();
+    const std::vector<std::string> again{
+        "disable 10", "disable 12", "read 10",   "read 12",
+        "totals",     "enable 10",  "enable 12",
+    };
+    CHECK(script.calls == again);
+    const CounterReadings readings = counters.Stop();
+
+    CHECK(readings[Counter::kCycles].value == 4000);
+    CHECK(readings[Counter::kBranches].value == 100);
+}
+
+TEST_CASE("Estimates from different times give no instructions per cycle",
+          "[canonique][benchmark][counters]")
+{
+    Script script;
+    ScriptGroups(script);
+    // The instructions cannot be counted with the cycles, and run alone.
+    script.refusedAsMember[Counter::kInstructions] = EINVAL;
+    script.reads[10] = { { 1, 0, 0, 0 }, { 1, 1000, 1000, 500 } };
+    const bool shared = GENERATE(false, true);
+    script.reads[11]
+        = { { 1, 0, 0, 0 }, { 1, 1000, shared ? 500U : 1000U, 700 } };
+    auto counters = Counting(script);
+
+    counters.Start();
+    const CounterReadings readings = counters.Stop();
+
+    CHECK(readings[Counter::kCycles].value == 500);
+    CHECK(readings[Counter::kInstructions].value == (shared ? 1400 : 700));
+    CHECK(readings.InstructionsPerCycle().has_value() != shared);
+}
+
 TEST_CASE("Counters belong to the thread that made them",
           "[canonique][benchmark][counters]")
 {
@@ -545,19 +592,22 @@ TEST_CASE("Counters belong to the thread that made them",
     ScriptGroups(script);
     auto counters = Counting(script);
     CounterReadings stoppedElsewhere;
-    CounterReadings startedElsewhere;
 
-    counters.Start();
-    std::thread([&] {
-        stoppedElsewhere = counters.Stop();
-    }).join();
-    script.calls.clear();
     std::thread([&] {
         counters.Start();
     }).join();
-    startedElsewhere = counters.Stop();
+    const CounterReadings startedElsewhere = counters.Stop();
+    script.calls.clear();
+    counters.Start();
+    const std::vector<std::string> started = script.calls;
+    std::thread([&] {
+        stoppedElsewhere = counters.Stop();
+        counters.Start();
+    }).join();
 
-    CHECK(script.calls.empty());
+    // Nothing another thread calls disturbs the measurement.
+    CHECK(script.calls == started);
+    CHECK(counters.Stop()[Counter::kCycles].value == 4000);
     for (std::size_t index = 0; index < kCounterCount; ++index)
     {
         CHECK(stoppedElsewhere.readings[index].status
@@ -585,7 +635,10 @@ TEST_CASE("Moved counters take the events along",
         CHECK(second.Stop()[Counter::kCycles].value == 4000);
         script.calls.clear();
     }
-    CHECK(script.calls.size() == 5);
+    const std::vector<std::string> closed{
+        "close 11", "close 10", "close 14", "close 13", "close 12",
+    };
+    CHECK(script.calls == closed);
 }
 
 TEST_CASE("Counters and statuses have names",

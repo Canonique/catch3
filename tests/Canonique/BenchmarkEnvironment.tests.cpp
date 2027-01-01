@@ -274,6 +274,21 @@ TEST_CASE("Turbo is read from whichever switch the driver has",
     CHECK(AuditOne(files, EnvironmentCheck::kTurbo).verdict == turbo.verdict);
 }
 
+TEST_CASE("Turbo is off only when every CPU says so",
+          "[canonique][benchmark][environment]")
+{
+    const auto check = EnvironmentCheck::kTurbo;
+    const IsolatedFilesystem files;
+    files.WriteFile("cpu0/cpufreq/boost", "0\n");
+    CHECK(AuditOne(files, check, { 0, 1 }).verdict
+          == EnvironmentVerdict::kUnknown);
+    files.WriteFile("cpu1/cpufreq/boost", "0\n");
+    CHECK(AuditOne(files, check, { 0, 1 }).verdict == EnvironmentVerdict::kOk);
+    files.WriteFile("cpu2/cpufreq/boost", "1\n");
+    CHECK(AuditOne(files, check, { 0, 1, 2, 3 }).verdict
+          == EnvironmentVerdict::kWarning);
+}
+
 TEST_CASE("The build facts describe this file",
           "[canonique][benchmark][environment]")
 {

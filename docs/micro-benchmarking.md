@@ -4,9 +4,10 @@
 pieces of code and to judge the numbers: barriers against the optimizer, clock
 calibration, statistics over samples, complexity fitting, processor and system
 counters, allocation counting, CPU pinning and an audit of the environment. It
-does not run benchmarks for you. You collect the samples and call these functions. The
-header is not part of `<Canonique/Catch3.hpp>`, so tests that do not measure do
-not compile it. The single-file distribution does not include it either.
+does not run benchmarks for you. You collect the samples and call these
+functions. The header is not part of `<Canonique/Catch3.hpp>`, so tests that do
+not measure do not compile it. The single-file distribution does not include it
+either.
 
 The [`BENCHMARK` macros](benchmarks.md#top) are separate and unchanged.
 
@@ -337,7 +338,9 @@ numbers of a ratio cover the same time. When it has to share the hardware, as
 with `perf` or a watchdog running, a group is counted only part of the time.
 The value is then scaled up to the whole measurement, and `countedFraction`
 says how much was really counted. The smaller it is, the rougher the estimate.
-A group that never ran is `kNotCounted`.
+A group that never ran is `kNotCounted`. Where a processor cannot count
+instructions with cycles, they run apart, and `InstructionsPerCycle()` gives
+nothing when their shares differ.
 
 A cache miss is what the processor calls one, usually a miss of the last level
 cache. On processors with two kinds of cores, the hardware counters follow one
@@ -388,7 +391,8 @@ Divide by the number of iterations for allocations and bytes per operation.
 * The counts are those of one thread. Memory that another thread frees counts
   as freed there and stays live here.
 * The peak uses the sizes the allocator really handed out, which may exceed the
-  sizes asked for. It is empty where the allocator cannot tell them.
+  sizes asked for. It is empty where the allocator cannot tell them, and while
+  a scope inside this one is open.
 * Only `operator new` and `operator delete` are seen. `malloc`, `mmap` and
   custom pools are not.
 * The compiler may remove a `new` whose result is not used, with its `delete`.
@@ -396,9 +400,13 @@ Divide by the number of iterations for allocations and bytes per operation.
 * Scopes may nest. They end in the reverse order, on the thread that made them.
 * Without a scope the hooks add two cheap checks to each call.
   Without the hooks nothing changes at all.
-* Do not use the macro in a program that replaces `operator new` itself. Under
-  a sanitizer it takes the place of the sanitizer's operators, which then no
-  longer report memory freed with the wrong form of `delete`.
+* Do not use the macro in a program that replaces `operator new` itself.
+* Under the address sanitizer the hooks take the place of its operators, which
+  then no longer report memory freed with the wrong form of `delete`. The thread
+  and memory sanitizers of Clang let nobody replace theirs: there the macro
+  defines nothing, and `Counts()` returns nothing.
+* The debug library of MSVC allocates a few bytes more for each container, and
+  they are counted.
 * On Windows a DLL has operators of its own, which the hooks of the program do
   not see.
 

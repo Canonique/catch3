@@ -257,6 +257,7 @@ namespace Canonique::Catch3
         Detail::ThreadAllocations &totals = threadAllocations;
         ++totals.scopes;
         mark_.thread = &totals;
+        mark_.depth = totals.scopes;
         mark_.allocations = totals.allocations;
         mark_.frees = totals.frees;
         mark_.bytes = totals.bytes;
@@ -288,7 +289,9 @@ namespace Canonique::Catch3
         counts.allocations = totals.allocations - mark_.allocations;
         counts.frees = totals.frees - mark_.frees;
         counts.bytes = totals.bytes - mark_.bytes;
-        if constexpr (kKnowsBlockSizes)
+        // While a scope inside this one is open, the peak is the one since that
+        // scope began.
+        if (kKnowsBlockSizes && totals.scopes == mark_.depth)
         {
             counts.peakLiveBytes = static_cast<std::uint64_t>(
                 totals.peakBytes - mark_.liveBytes);

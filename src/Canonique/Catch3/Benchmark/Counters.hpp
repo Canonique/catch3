@@ -119,8 +119,8 @@ namespace Canonique::Catch3
             return readings[static_cast<std::size_t>(counter)];
         }
 
-        /// Instructions for each cycle; nothing unless both were counted and
-        /// there were cycles.
+        /// Instructions for each cycle; nothing unless both were counted over
+        /// the same time and there were cycles.
         [[nodiscard]] std::optional<double>
         InstructionsPerCycle() const noexcept;
     };
@@ -155,7 +155,7 @@ namespace Canonique::Catch3
         ~ThreadCounters();
 
         /// Begin a measurement, dropping one that was not stopped. Call it on
-        /// the thread that made the object.
+        /// the thread that made the object; on another one it begins nothing.
         void
         Start() noexcept;
 
