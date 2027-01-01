@@ -4,7 +4,7 @@
 -- Deprecated: this Xmake build is no longer tested, and APIs added to Catch3 from now on are not added to it.
 -- It goes away with Catch3 1.0.0. Use Bazel, CMake or Meson.
 set_project("Catch3")
-set_version("0.8.2")
+set_version("0.9.0")
 set_languages("cxx17")
 set_warnings("all")
 

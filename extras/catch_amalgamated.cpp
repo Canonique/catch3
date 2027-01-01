@@ -6,7 +6,7 @@
 
 // SPDX-License-Identifier: BSL-1.0 AND LGPL-3.0-or-later
 
-//  Catch3 v0.8.2, on the Catch2 v3.16.1 engine
+//  Catch3 v0.9.0, on the Catch2 v3.16.1 engine
 //  ----------------------------------------------------------
 //  This file is an amalgamation of multiple different files.
 //  You probably shouldn't edit it directly.
@@ -4064,7 +4064,7 @@ namespace Progmasoft::Catch3
 namespace Progmasoft::Catch3
 {
     /// The version of Catch3: of its runner, its tools and its formats.
-    inline constexpr const char *kVersion = "0.8.2";
+    inline constexpr const char *kVersion = "0.9.0";
 } // namespace Progmasoft::Catch3
 // Copyright (c) 2026 Progmasoft.
 // SPDX-License-Identifier: LGPL-3.0-or-later

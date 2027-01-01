@@ -7,7 +7,7 @@ based on Catch2 3.16.1; Catch2's own history is in
 [its release notes](https://github.com/catchorg/Catch2/blob/devel/docs/release-notes.md).
 
 **Contents**<br>
-[Unreleased](#unreleased)<br>
+[0.9.0](#090)<br>
 [0.8.2](#082)<br>
 [0.8.1](#081)<br>
 [0.8.0](#080)<br>
@@ -21,7 +21,9 @@ based on Catch2 3.16.1; Catch2's own history is in
 [0.2.0](#020)<br>
 [0.1.0](#010)<br>
 
-## Unreleased
+## 0.9.0
+
+Released 2027-01-02.
 
 ### Breaking changes
 
@@ -37,12 +39,33 @@ based on Catch2 3.16.1; Catch2's own history is in
 
 ### Features
 
-* Micro-benchmarks can run in several processes (`--bench-processes=N`),
-  be compared with a saved run (`--bench-baseline=save:NAME`, `compare:NAME`
-  or a report file) and fail the run when one got slower, with exit code 42
-  and a `benchmark-regression` failure in the JUnit report. See
+* **A micro-benchmark engine of its own**, in `Canonique/Catch3/Benchmark.hpp`.
+  `BENCHMARK_CASE`, `Bench` and `BenchGroup` measure code and say whether a
+  difference is real. See [Micro-benchmarking](micro-benchmarking.md#top).
+  * The candidates of a group take turns in a random order, and rounds go on
+    until the median of each is as precise as asked.
+  * The verdict is `faster`, `slower`, `equivalent` or `undecided`. It needs a
+    Mann-Whitney test and an interval that is wholly above the threshold.
+  * `BenchMeter` keeps setup and teardown out of the time. `threads`, `range`,
+    `args`, `cartesian` and `types` make the cases, and budgets such as
+    `expectZeroAllocations` fail a test.
+  * Cycles, instructions, branch and cache misses, CPU time and allocations,
+    where the system tells them. A value that cannot be read is absent and
+    says why; it is never 0.
+  * An audit of the machine names what makes times unsteady, such as turbo, a
+    power-saving governor or a build without optimization.
+* **`--bench` runs them, and `--bench-format` writes** a table, JSON, Markdown
+  or CSV. The other `--bench-*` options are keys of `catch3.json` too. See
   [Benchmark options and reports](benchmark-reports.md#top).
+* **A gate against regressions:** `--bench-baseline=save:NAME` saves a run, and
+  `compare:NAME` or a report file fails the run when a benchmark got slower,
+  with exit code 42 and a `benchmark-regression` failure in the JUnit report.
+  `--bench-processes=N` measures in several processes; use 5 or more on both
+  sides, since with one process the same program can come out as slower than
+  itself.
 * The run history keeps the times of the benchmarks of each run.
+
+The `BENCHMARK` macros of Catch2 stay as they are.
 
 ## 0.8.2
 

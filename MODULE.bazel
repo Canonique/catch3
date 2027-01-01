@@ -1,4 +1,4 @@
-module(name = "canonique_catch3", version = "0.8.2", bazel_compatibility = [">=8.0.0"])
+module(name = "canonique_catch3", version = "0.9.0", bazel_compatibility = [">=8.0.0"])
 
 bazel_dep(name = "bazel_skylib", version = "1.9.0")
 bazel_dep(name = "rules_cc", version = "0.2.17")
