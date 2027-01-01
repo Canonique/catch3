@@ -56,8 +56,9 @@ files can be submitted unchanged.
 
 ## Build-system support
 
-Bazel is the primary build and validation path. CMake, Meson, Xmake, and Premake
-are supported alternate project-generation/build paths over the same local sources.
+Bazel is the primary build and validation path. CMake and Meson are supported
+alternate build paths over the same local sources. The Xmake and Premake files
+are deprecated, are not tested, and go away with Catch3 1.0.0.
 The CMake project exports `Catch3::Catch3` and `Catch3::Catch3WithMain`; the
 other build descriptions compile the same library and the Progmasoft
 property-test executable. See the repository build

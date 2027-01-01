@@ -31,6 +31,12 @@ Released 2027-01-02.
   name in `bazel_dep` and in the labels: `@canonique_catch3//:catch3` and
   `@canonique_catch3//:catch3_main`. The targets are the same.
 
+### Deprecated
+
+* The Xmake build. CI does not test it any more, APIs added from now on are not
+  added to it, and Catch3 1.0.0 comes without it. The Premake build, deprecated
+  since 0.5.0, goes away with it. Use Bazel, CMake or Meson.
+
 ### Features
 
 * **A micro-benchmark engine of its own**, in `Canonique/Catch3/Benchmark.hpp`.

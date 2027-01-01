@@ -106,11 +106,11 @@ Bazel is the primary build and validation path. From the repository root:
 bazel test //tests/Progmasoft:property_tests
 ```
 
-The same suite is also available through the maintained CMake, Meson and
-Xmake project files. Their setup details and toolchain requirements are in the
+The same suite is also available through the maintained CMake and Meson project
+files. Their setup details and toolchain requirements are in the
 [build guide](https://catch3.uk/docs/progmasoft-catch3/#build-quick-start).
-The Premake project files are deprecated: they are not tested, and APIs added
-from now on are not added to them.
+The Xmake and Premake project files are deprecated: they are not tested, APIs
+added from now on are not added to them, and Catch3 1.0.0 comes without them.
 
 For a CMake consumer of the installed library:
 

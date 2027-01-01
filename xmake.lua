@@ -1,6 +1,8 @@
 -- Copyright (c) 2026 Progmasoft.
 -- SPDX-License-Identifier: LGPL-3.0-or-later
 
+-- Deprecated: this Xmake build is no longer tested, and APIs added to Catch3 from now on are not added to it.
+-- It goes away with Catch3 1.0.0. Use Bazel, CMake or Meson.
 set_project("Catch3")
 set_version("0.9.0")
 set_languages("cxx17")
