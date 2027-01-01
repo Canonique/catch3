@@ -4,12 +4,16 @@
 
 #include "Expected.hpp"
 
+#include "../../Canonique/Runner/BenchmarkRunner.hpp"
+
 #include <chrono>
 #include <cstdint>
 #include <cstddef>
+#include <initializer_list>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace Progmasoft::Catch3::Runner
@@ -180,6 +184,8 @@ namespace Progmasoft::Catch3::Runner
         unsigned benchmarkResamples = 100000;
         double benchmarkConfidenceInterval = 0.95;
         std::chrono::milliseconds benchmarkWarmupTime{100};
+        /// --bench and the options of Bench and BenchGroup.
+        Canonique::Catch3::Runner::BenchRunOptions bench;
 
         // History and analysis.
         std::string historyDirectory;
@@ -237,6 +243,38 @@ namespace Progmasoft::Catch3::Runner
     [[nodiscard]] Expected<Options>
     ParseOptions(const std::vector<std::string> &arguments,
                  Options options = {});
+
+    /// A whole number written with digits alone, at most 19 of them.
+    [[nodiscard]] std::optional<unsigned long long>
+    ParseUnsigned(std::string_view text);
+
+    /// Digits with at most one point, whatever the locale.
+    [[nodiscard]] std::optional<double>
+    ParseDecimal(std::string_view text);
+
+    /// Sets `target` to the choice that `value` names.
+    template<typename Value>
+    [[nodiscard]] Status
+    ReadChoice(
+        const std::optional<std::string> &value,
+        std::string_view option,
+        std::initializer_list<std::pair<std::string_view, Value>> choices,
+        Value &target)
+    {
+        std::string names;
+        for (const auto &[name, choice] : choices)
+        {
+            if (value && *value == name)
+            {
+                target = choice;
+                return Status::Ok();
+            }
+            names += names.empty() ? "" : ", ";
+            names += name;
+        }
+        return Error{ "--" + std::string{ option } + " takes one of " + names
+                      + ", not '" + value.value_or("") + "'" };
+    }
 
     /// How many single-character edits turn `left` into `right`, for
     /// suggesting the name that was meant.

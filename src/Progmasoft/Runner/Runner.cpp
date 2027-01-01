@@ -1192,6 +1192,7 @@ namespace Progmasoft::Catch3
                 }
             }
             const Runner::Catalog &catalog = *loadedCatalog;
+            catalog.KeepBenchmarks(options, matched);
             const std::filesystem::path historyFile
                 = HistoryFileOf(options, program, programName);
             std::optional<Runner::Changes> changes;
@@ -1456,8 +1457,8 @@ namespace Progmasoft::Catch3
                                  plan->notes.end());
             }
 
-            const bool reportMissing
-                = !WriteReports(options, run) || coverageFailed;
+            const bool reportMissing = !WriteReports(options, run)
+                                       || coverageFailed || !console.Ok();
             if (options.historyEnabled)
             {
                 SaveHistory(historyFile,

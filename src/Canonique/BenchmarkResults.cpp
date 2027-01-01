@@ -119,23 +119,6 @@ namespace Canonique::Catch3::Detail
             }
         }
 
-        [[nodiscard]] std::string
-        TimeReason(BenchTimeStatus status)
-        {
-            switch (status)
-            {
-                case BenchTimeStatus::kOk:
-                    break;
-                case BenchTimeStatus::kWithinOverhead:
-                    return "the work cannot be told apart from the empty loop; "
-                           "is it optimized away?";
-                case BenchTimeStatus::kBelowResolution:
-                    return "an epoch is shorter than one step of the clock; "
-                           "measure more iterations";
-            }
-            return {};
-        }
-
         void
         FinishTime(BenchResult &result,
                    const BenchOptions &options,
@@ -177,7 +160,7 @@ namespace Canonique::Catch3::Detail
         {
             if (!result.nanosecondsPerIteration)
             {
-                result.throughputReason = TimeReason(result.timeStatus);
+                result.throughputReason = BenchTimeReason(result.timeStatus);
                 return;
             }
             if (!threaded)
@@ -338,7 +321,7 @@ namespace Canonique::Catch3::Detail
                     }
                     else
                     {
-                        judged.reason = TimeReason(result.timeStatus);
+                        judged.reason = BenchTimeReason(result.timeStatus);
                     }
                     break;
                 case BenchBudgetKind::kMinimumThroughput:
@@ -439,6 +422,23 @@ namespace Canonique::Catch3::Detail
             return text.str();
         }
     } // namespace
+
+    std::string
+    BenchTimeReason(BenchTimeStatus status)
+    {
+        switch (status)
+        {
+            case BenchTimeStatus::kOk:
+                break;
+            case BenchTimeStatus::kWithinOverhead:
+                return "the work cannot be told apart from the empty loop; is "
+                       "it optimized away?";
+            case BenchTimeStatus::kBelowResolution:
+                return "an epoch is shorter than one step of the clock; "
+                       "measure more iterations";
+        }
+        return {};
+    }
 
     void
     TallyBenchEpoch(BenchTally &tally,
@@ -548,12 +548,12 @@ namespace Canonique::Catch3::Detail
             {
                 result.comparisonReason
                     = "the time of the baseline is unknown: "
-                      + TimeReason(baseline->timeStatus);
+                      + BenchTimeReason(baseline->timeStatus);
             }
             else if (!result.nanosecondsPerIteration)
             {
-                result.comparisonReason
-                    = "the time is unknown: " + TimeReason(result.timeStatus);
+                result.comparisonReason = "the time is unknown: "
+                                          + BenchTimeReason(result.timeStatus);
             }
             else
             {
@@ -621,6 +621,10 @@ namespace Canonique::Catch3::Detail
             for (const auto &budget : options.budgets)
             {
                 result.budgets.push_back(JudgeBudget(budget, result, options));
+                if (system.Settings().noAssert)
+                {
+                    continue;
+                }
                 const BenchBudgetResult &judged = result.budgets.back();
                 system.Report(budget.line,
                               judged.status == BenchBudgetStatus::kPassed,

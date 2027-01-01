@@ -801,6 +801,7 @@ namespace Progmasoft::Catch3::Runner
         std::string activeTempDir;
         std::size_t tempResetCounter = 0;
         std::optional<TemporaryDirectoryScope> tempScope;
+        std::optional<Canonique::Catch3::Runner::BenchConnection> benchmarks;
 
         State(const Catch::ConfigData &data, const Catalog &knownTests)
             : config{ data }
@@ -817,6 +818,7 @@ namespace Progmasoft::Catch3::Runner
                                           catalog) }
     {
         Catch::getCurrentMutableContext().setConfig(&state_->config);
+        state_->benchmarks.emplace(options, sink);
         const auto &listeners
             = Catch::getRegistryHub().getReporterRegistry().getListeners();
 #if !defined(_WIN32) && !defined(CATCH_CONFIG_THREAD_SAFE_ASSERTIONS)

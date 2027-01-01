@@ -137,6 +137,9 @@ namespace Progmasoft::Catch3
         std::size_t assertionsFailed = 0;
         std::vector<AssertionRecord> assertions;
         std::vector<BenchmarkRecord> benchmarks;
+        /// The runs of Bench and BenchGroup, each a catch3-bench entry in
+        /// JSON.
+        std::vector<std::string> benchmarkReports;
         std::vector<SectionRecord> sections;
         /// What the test wrote to std::cout and std::cerr, captured.
         std::string standardOutput;

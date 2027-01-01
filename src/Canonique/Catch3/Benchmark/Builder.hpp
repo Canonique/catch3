@@ -43,7 +43,17 @@ namespace Canonique::Catch3
             std::vector<std::vector<std::int64_t>> arguments;
             std::vector<std::size_t> threads;
             std::vector<BenchBudget> budgets;
+            /// Whether the code chose the times, which decides who wins when
+            /// they cross those of the command line or catch3.json.
+            bool minimumTimeSet = false;
+            bool maximumTimeSet = false;
         };
+
+        /// What a builder starts from: the defaults, with what catch3.json
+        /// says. The command line comes on top when a run starts. A null
+        /// system means the real machine.
+        [[nodiscard]] BenchOptions
+        ConfiguredBenchOptions(const BenchSystem *system);
 
         // The setters that check their values. They throw
         // std::invalid_argument and then change nothing.
@@ -318,7 +328,8 @@ namespace Canonique::Catch3
             friend Derived;
 
             explicit BenchBuilder(BenchSystem *system = nullptr)
-                : system_(system)
+                : options_(ConfiguredBenchOptions(system))
+                , system_(system)
             {}
 
             BenchBuilder(BenchOptions options, BenchSystem *system)

@@ -18,6 +18,8 @@ namespace Catch
 
 namespace Progmasoft::Catch3::Runner
 {
+    struct Options;
+
     /// One registered test and what its tags tell the runner.
     struct TestEntry final
     {
@@ -111,6 +113,11 @@ namespace Progmasoft::Catch3::Runner
         [[nodiscard]] std::vector<std::size_t>
         Match(const Catch::IConfig &config,
               std::vector<std::string> &unmatched) const;
+
+        /// With --bench, drops from `selected` what is no benchmark.
+        void
+        KeepBenchmarks(const Options &options,
+                       std::vector<std::size_t> &selected) const;
 
     private:
         std::vector<TestEntry> tests_;

@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -99,10 +100,13 @@ namespace Canonique::Catch3::Detail
             }
         }
 
+        /// The contenders that take turns: all of them, or one at a time.
+        using Turn = std::vector<Contender *>;
+
         /// One epoch of every contender, in a random order.
         void
         RunRound(BenchExecutor &executor,
-                 std::vector<Contender> &contenders,
+                 const Turn &contenders,
                  BenchSystem &system,
                  const ClockCalibration *calibration)
         {
@@ -110,7 +114,7 @@ namespace Canonique::Catch3::Detail
             ShuffleBenchOrder(order, system);
             for (const std::size_t index : order)
             {
-                Contender &contender = contenders[index];
+                Contender &contender = *contenders[index];
                 const auto &threads
                     = executor.Run(*contender.body, contender.iterations);
                 // A warm-up round is not kept.
@@ -123,8 +127,7 @@ namespace Canonique::Catch3::Detail
 
         /// Whether the median of every contender is as precise as asked.
         [[nodiscard]] bool
-        AllPrecise(const std::vector<Contender> &contenders,
-                   const BenchOptions &options)
+        AllPrecise(const Turn &contenders, const BenchOptions &options)
         {
             BootstrapOptions bootstrap;
             bootstrap.confidence = options.confidence;
@@ -133,9 +136,9 @@ namespace Canonique::Catch3::Detail
             return std::all_of(
                 contenders.begin(),
                 contenders.end(),
-                [&](const Contender &contender) {
+                [&](const Contender *contender) {
                     const auto interval
-                        = BootstrapInterval(contender.tally.samples,
+                        = BootstrapInterval(contender->tally.samples,
                                             BootstrapStatistic::kMedian,
                                             bootstrap);
                     return (interval.status == StatisticStatus::kOk
@@ -153,7 +156,7 @@ namespace Canonique::Catch3::Detail
         [[nodiscard]] std::optional<BenchStopReason>
         StopAfter(std::size_t rounds,
                   std::int64_t elapsed,
-                  const std::vector<Contender> &contenders,
+                  const Turn &contenders,
                   const BenchOptions &options)
         {
             if (options.epochs)
@@ -204,6 +207,14 @@ namespace Canonique::Catch3::Detail
                 const ClockCalibration &calibration,
                 const CellKey &key)
         {
+            const BenchSettings &settings = system.Settings();
+            // Threads inherit the affinity of the one that makes them, so
+            // only a thread that measures alone is pinned.
+            // It holds the pin for as long as it lives.
+            // cppcheck-suppress unreadVariable
+            const std::shared_ptr<void> pin = settings.pinCpu && !key.threads
+                                                  ? system.Pin(*settings.pinCpu)
+                                                  : nullptr;
             const bool tracked
                 = options.trackAllocations
                   || std::any_of(
@@ -232,28 +243,8 @@ namespace Canonique::Catch3::Detail
             {
                 Contender &contender = contenders[index];
                 contender.body = plan.entries[index].bodies[key.type].get();
-                contender.iterations = options.iterations
-                                           ? *options.iterations
-                                           : FindIterations(executor,
-                                                            *contender.body,
-                                                            options,
-                                                            target);
+                contender.iterations = options.iterations.value_or(0);
             }
-
-            BenchmarkClock &clock = system.Clock();
-            if (options.warmup.count() > 0)
-            {
-                const std::int64_t begin = clock.Now();
-                do
-                {
-                    RunRound(executor, contenders, system, nullptr);
-                } while (clock.Now() - begin < options.warmup.count());
-            }
-
-            // The warm-up ran for as long as it was told, not for a number of
-            // rounds. Seeding here makes the order of the measured rounds the
-            // same whatever it drew, and whatever the cells before drew.
-            system.Seed(options.seed + key.number);
 
             BenchCell cell;
             if (!plan.types.empty())
@@ -262,18 +253,62 @@ namespace Canonique::Catch3::Detail
             }
             cell.arguments = *key.arguments;
             cell.threads = key.threads;
-            const std::int64_t begin = clock.Now();
-            std::optional<BenchStopReason> stop;
-            while (!stop)
+
+            std::vector<Turn> turns(settings.interleave ? 1
+                                                        : contenders.size());
+            for (std::size_t index = 0; index < contenders.size(); ++index)
             {
-                RunRound(executor, contenders, system, &calibration);
-                ++cell.epochs;
-                stop = StopAfter(cell.epochs,
-                                 clock.Now() - begin,
-                                 contenders,
-                                 options);
+                turns[settings.interleave ? 0 : index].push_back(
+                    &contenders[index]);
             }
-            cell.stopReason = *stop;
+            BenchmarkClock &clock = system.Clock();
+            for (const Turn &turn : turns)
+            {
+                // In the turn of the candidate, so that one that runs alone
+                // has nothing of the others around it.
+                for (Contender *contender : turn)
+                {
+                    if (!options.iterations)
+                    {
+                        contender->iterations = FindIterations(executor,
+                                                               *contender->body,
+                                                               options,
+                                                               target);
+                    }
+                }
+                if (options.warmup.count() > 0)
+                {
+                    const std::int64_t begin = clock.Now();
+                    do
+                    {
+                        RunRound(executor, turn, system, nullptr);
+                    } while (clock.Now() - begin < options.warmup.count());
+                }
+
+                // The warm-up ran for as long as it was told, not for a number
+                // of rounds. Seeding here makes the order of the measured
+                // rounds the same whatever it drew, and whatever the cells
+                // before drew.
+                system.Seed(options.seed + key.number);
+
+                const std::int64_t begin = clock.Now();
+                std::size_t rounds = 0;
+                std::optional<BenchStopReason> stop;
+                while (!stop)
+                {
+                    RunRound(executor, turn, system, &calibration);
+                    ++rounds;
+                    stop
+                        = StopAfter(rounds, clock.Now() - begin, turn, options);
+                }
+                // A candidate that ran alone stopped on its own; the cell
+                // tells of the one that took the most epochs.
+                if (rounds > cell.epochs)
+                {
+                    cell.epochs = rounds;
+                    cell.stopReason = *stop;
+                }
+            }
 
             for (std::size_t index = 0; index < contenders.size(); ++index)
             {
@@ -291,6 +326,35 @@ namespace Canonique::Catch3::Detail
             }
             CompareBenchCell(cell, options, plan.group);
             return cell;
+        }
+
+        /// --bench-strict: any finding that disturbs measurements fails the
+        /// running test case. What cannot be read does not.
+        void
+        JudgeBenchEnvironment(const BenchReport &report,
+                              const BenchLine &line,
+                              BenchSystem &system)
+        {
+            std::string found;
+            for (const EnvironmentFinding &finding : report.environment)
+            {
+                if (finding.verdict != EnvironmentVerdict::kWarning)
+                {
+                    continue;
+                }
+                found += found.empty() ? "" : "; ";
+                found += EnvironmentCheckName(finding.check);
+                found += ": " + finding.detail;
+            }
+            if (!found.empty())
+            {
+                system.Report(line,
+                              false,
+                              "benchmark \"" + report.name
+                                  + "\": --bench-strict, and the environment "
+                                    "disturbs measurements: "
+                                  + found);
+            }
         }
     } // namespace
 
@@ -310,7 +374,7 @@ namespace Canonique::Catch3::Detail
 
     BenchReport
     RunBenchPlan(const BenchPlan &plan,
-                 const BenchOptions &options,
+                 const BenchOptions &written,
                  BenchSystem *system,
                  BenchCalibrate calibrate)
     {
@@ -321,11 +385,40 @@ namespace Canonique::Catch3::Detail
         }
         SteadyBenchSystem machine;
         BenchSystem *const used = system != nullptr ? system : &machine;
-
-        auto calibration = used->Calibration();
-        if (!calibration)
+        const BenchSettings &settings = used->Settings();
+        const BenchOptions options = ResolveBenchOptions(written, settings);
+        BenchReport report;
+        report.name = plan.name;
+        report.seed = options.seed;
+        report.confidence = options.confidence;
+        report.threshold = options.threshold;
+        if (settings.skip)
         {
-            calibration = calibrate(used->Clock());
+            return report;
+        }
+
+        // The threads of a cell are not pinned, so the audit of a run that has
+        // some says so, and --bench-strict hears of it.
+        if (!options.threads.empty())
+        {
+            report.environment = used->Audit(plan.build);
+        }
+        std::optional<ClockCalibration> calibration;
+        {
+            // The calibration and the audit see the thread as the cells do.
+            // It holds the pin for as long as it lives.
+            // cppcheck-suppress unreadVariable
+            const std::shared_ptr<void> pin
+                = settings.pinCpu ? used->Pin(*settings.pinCpu) : nullptr;
+            if (options.threads.empty())
+            {
+                report.environment = used->Audit(plan.build);
+            }
+            calibration = used->Calibration();
+            if (!calibration)
+            {
+                calibration = calibrate(used->Clock());
+            }
         }
         if (!calibration)
         {
@@ -334,9 +427,6 @@ namespace Canonique::Catch3::Detail
         // For the warm-up of the first cell.
         used->Seed(options.seed);
 
-        BenchReport report;
-        report.name = plan.name;
-        report.seed = options.seed;
         report.calibration = *calibration;
 
         const std::size_t types = std::max<std::size_t>(plan.types.size(), 1);
@@ -380,6 +470,11 @@ namespace Canonique::Catch3::Detail
                 }
             }
         }
+        if (settings.strict)
+        {
+            JudgeBenchEnvironment(report, plan.line, *used);
+        }
+        used->Publish(report);
         return report;
     }
 } // namespace Canonique::Catch3::Detail

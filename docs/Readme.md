@@ -33,6 +33,7 @@ Catch2 release.
 * [Other macros](other-macros.md#top)
 * [Micro benchmarking](benchmarks.md#top)
 * [Micro-benchmarking](micro-benchmarking.md#top)
+* [Benchmark options and reports](benchmark-reports.md#top)
 
 **Fine tuning:**
 * [Supplying your own main()](own-main.md#top)

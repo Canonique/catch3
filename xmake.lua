@@ -86,6 +86,8 @@ target("ProgmasoftPropertyTests")
         "tests/Canonique/BenchmarkEnvironment.tests.cpp",
         "tests/Canonique/BenchmarkMeter.tests.cpp",
         "tests/Canonique/BenchmarkOptimizer.tests.cpp",
+        "tests/Canonique/BenchmarkReport.tests.cpp",
+        "tests/Canonique/BenchmarkRunner.tests.cpp",
         "tests/Canonique/BenchmarkSchedule.tests.cpp",
         "tests/Canonique/BenchmarkStats.tests.cpp",
         "tests/Canonique/BenchmarkThreads.tests.cpp",

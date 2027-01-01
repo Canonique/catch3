@@ -418,6 +418,9 @@ replay line runs the failure again as it happened.
 * `--trace=FILE` writes a trace for `chrome://tracing` or
   [Perfetto](https://ui.perfetto.dev): one track per worker, one slice per
   attempt and section.
+* `--bench-format=json|markdown|csv` writes what the `Bench` and `BenchGroup`
+  benchmarks found to standard output; see [Benchmark options and
+  reports](benchmark-reports.md#top).
 
 
 ## Per-test coverage
@@ -576,12 +579,12 @@ as on the command line, with the key named in the message:
 
 | Value | Keys |
 | --- | --- |
-| `true` turns the switch on | `incremental`, `filenames-as-tags`, `in-process`, `isolate`, `success`, `no-throw`, `allow-no-tests`, `skip-benchmarks`, `benchmark-no-analysis` |
+| `true` turns the switch on | `incremental`, `filenames-as-tags`, `in-process`, `isolate`, `success`, `no-throw`, `allow-no-tests`, `skip-benchmarks`, `benchmark-no-analysis`, `bench`, `bench-alloc`, `bench-strict`, `bench-no-assert` |
 | `false` turns it off | `adaptive-timeout`, `bisect` |
-| a string | `select`, `changes-since`, `order`, `quarantine`, `color`, `mutate-build` |
-| a whole number | `jobs`, `repeat`, `fail-fast`, `slowest`, `benchmark-samples`, `benchmark-resamples`, `benchmark-warmup-time`, `mutate-limit` |
+| a string | `select`, `changes-since`, `order`, `quarantine`, `color`, `mutate-build`, `bench-interleave`, `bench-counters`, `bench-format` |
+| a whole number | `jobs`, `repeat`, `fail-fast`, `slowest`, `benchmark-samples`, `benchmark-resamples`, `benchmark-warmup-time`, `mutate-limit`, `bench-pin-cpu` |
 | a whole number or a string | `retries` (`"auto"`, `"off"`), `seed` (`"random"`) |
-| a number | `timeout` (seconds), `benchmark-confidence-interval`, `mutate-timeout` |
+| a number | `timeout` (seconds), `benchmark-confidence-interval`, `mutate-timeout`, `bench-precision`, `bench-min-time`, `bench-max-time`, `bench-warmup`, `bench-threshold`, `bench-confidence` |
 | a path, relative to the file | `coverage-map`, `junit`, `json`, `trace`, `shard-durations`, `mutate-json`; `history`, or `false` for none |
 | an array of paths, each relative to the file | `incremental-input` |
 | an array of strings | `tests` (test specs), `warn`, `pass-env`, `incremental-env` |

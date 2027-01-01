@@ -111,6 +111,10 @@ namespace Canonique::Catch3
             std::vector<BenchEntry> entries;
             /// Only a group compares with a baseline.
             bool group = false;
+            /// How the file of the bodies was compiled.
+            BuildFacts build;
+            /// Where the benchmark was made; --bench-strict fails there.
+            BenchLine line;
         };
 
         /// The name of a type, out of what BenchTypeSignature returned.
@@ -143,7 +147,7 @@ namespace Canonique::Catch3
         /// Run the plan. A null system means the real machine.
         [[nodiscard]] BenchReport
         RunBenchPlan(const BenchPlan &plan,
-                     const BenchOptions &options,
+                     const BenchOptions &written,
                      BenchSystem *system,
                      BenchCalibrate calibrate);
 
@@ -185,15 +189,19 @@ namespace Canonique::Catch3
     class Bench final: public Detail::BenchBuilder<Bench>
     {
     public:
-        explicit Bench(std::string name)
+        explicit Bench(std::string name, BenchLine line = BenchLine::Here())
             : name_(std::move(name))
+            , line_(line)
         {}
 
         /// Take the clock, the order and the counters from `system`, which has
         /// to outlive the run. For tests.
-        Bench(std::string name, Detail::BenchSystem &system)
+        Bench(std::string name,
+              Detail::BenchSystem &system,
+              BenchLine line = BenchLine::Here())
             : Detail::BenchBuilder<Bench>(&system)
             , name_(std::move(name))
+            , line_(line)
         {}
 
         /// Measure for each of these types. The body then takes a BenchType.
@@ -201,12 +209,13 @@ namespace Canonique::Catch3
         [[nodiscard]] TypedBench<Types...>
         types()
         {
-            return TypedBench<Types...>(name_, options_, system_);
+            return TypedBench<Types...>(name_, options_, system_, line_);
         }
 
         /// Measure `body`, which is `void(BenchMeter &)` or the work itself. A
         /// budget that is not kept fails the running test case. What the body
-        /// throws leaves run().
+        /// throws leaves run(). With --skip-benchmarks nothing is measured and
+        /// the report has no cells.
         template<typename Body>
         BenchReport
         run(Body &&body)
@@ -218,6 +227,8 @@ namespace Canonique::Catch3
             entry.name = name_;
             entry.bodies.push_back(Detail::MakeBenchBody<>(borrowed));
             plan.entries.push_back(std::move(entry));
+            plan.build = CurrentBuildFacts();
+            plan.line = line_;
             return Detail::RunBenchPlan(
                 plan,
                 options_,
@@ -227,6 +238,7 @@ namespace Canonique::Catch3
 
     private:
         std::string name_;
+        BenchLine line_;
     };
 
     /// One benchmark over several types. Made by Bench::types().
@@ -238,10 +250,12 @@ namespace Canonique::Catch3
     public:
         TypedBench(std::string name,
                    Detail::BenchOptions options,
-                   Detail::BenchSystem *system)
+                   Detail::BenchSystem *system,
+                   BenchLine line)
             : Detail::BenchBuilder<TypedBench<Types...>>(std::move(options),
                                                          system)
             , name_(std::move(name))
+            , line_(line)
         {}
 
         /// Measure `body` for every type.
@@ -260,6 +274,8 @@ namespace Canonique::Catch3
                  Detail::MakeBenchBody<BenchType<Types>>(borrowed)),
              ...);
             plan.entries.push_back(std::move(entry));
+            plan.build = CurrentBuildFacts();
+            plan.line = line_;
             return Detail::RunBenchPlan(
                 plan,
                 this->options_,
@@ -269,6 +285,7 @@ namespace Canonique::Catch3
 
     private:
         std::string name_;
+        BenchLine line_;
     };
 
     /// Candidates measured under the same conditions, their epochs interleaved
@@ -276,18 +293,23 @@ namespace Canonique::Catch3
     class BenchGroup final: public Detail::BenchBuilder<BenchGroup>
     {
     public:
-        explicit BenchGroup(std::string name)
+        explicit BenchGroup(std::string name,
+                            BenchLine line = BenchLine::Here())
         {
             plan_.name = std::move(name);
             plan_.group = true;
+            plan_.line = line;
         }
 
         /// As Bench(name, system). For tests.
-        BenchGroup(std::string name, Detail::BenchSystem &system)
+        BenchGroup(std::string name,
+                   Detail::BenchSystem &system,
+                   BenchLine line = BenchLine::Here())
             : Detail::BenchBuilder<BenchGroup>(&system)
         {
             plan_.name = std::move(name);
             plan_.group = true;
+            plan_.line = line;
         }
 
         /// Measure for each of these types. Call it before the candidates,
@@ -297,7 +319,10 @@ namespace Canonique::Catch3
         types()
         {
             Detail::CheckBenchTypesFirst(plan_);
-            return TypedBenchGroup<Types...>(plan_.name, options_, system_);
+            return TypedBenchGroup<Types...>(plan_.name,
+                                             options_,
+                                             system_,
+                                             plan_.line);
         }
 
         /// Add what the others are compared with. A group has at most one.
@@ -336,6 +361,7 @@ namespace Canonique::Catch3
             entry.bodies.push_back(Detail::MakeBenchBody<>(
                 std::make_shared<Stored>(std::forward<Body>(body))));
             plan_.entries.push_back(std::move(entry));
+            plan_.build = CurrentBuildFacts();
             calibrate_ = &Detail::CalibrateForBench<Stored>;
             return *this;
         }
@@ -354,13 +380,15 @@ namespace Canonique::Catch3
     public:
         TypedBenchGroup(std::string name,
                         Detail::BenchOptions options,
-                        Detail::BenchSystem *system)
+                        Detail::BenchSystem *system,
+                        BenchLine line)
             : Detail::BenchBuilder<TypedBenchGroup<Types...>>(
                   std::move(options),
                   system)
         {
             plan_.name = std::move(name);
             plan_.group = true;
+            plan_.line = line;
             plan_.types = { Detail::BenchTypeName(
                 Detail::BenchTypeSignature<Types>())... };
         }
@@ -407,6 +435,7 @@ namespace Canonique::Catch3
                  Detail::MakeBenchBody<BenchType<Types>>(shared)),
              ...);
             plan_.entries.push_back(std::move(entry));
+            plan_.build = CurrentBuildFacts();
             calibrate_ = &Detail::CalibrateForBench<Stored>;
             return *this;
         }

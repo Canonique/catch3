@@ -145,6 +145,7 @@ namespace Progmasoft::Catch3::Runner
     ConsoleReport::ConsoleReport(const Options &options, std::FILE *output)
         : options_{ options }
         , output_{ output }
+        , benchmarks_{ options }
     {
         terminal_ = output == stdout && IsStandardOutputTerminal();
         colour_ = options.color == ColorMode::kAlways
@@ -358,6 +359,7 @@ namespace Progmasoft::Catch3::Runner
     ConsoleReport::RunEnded(const RunResult &run)
     {
         ClearProgress();
+        benchmarks_.Report(run, output_);
         for (const auto &test : run.tests)
         {
             if (test.FailsRun() || test.flaky

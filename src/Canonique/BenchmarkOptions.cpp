@@ -84,6 +84,7 @@ namespace Canonique::Catch3::Detail
     {
         Require(time.count() >= 0, "minTime() needs a time of 0 or more");
         options.minimumTime = time;
+        options.minimumTimeSet = true;
     }
 
     void
@@ -91,6 +92,7 @@ namespace Canonique::Catch3::Detail
     {
         Require(time.count() > 0, "maxTime() needs a positive time");
         options.maximumTime = time;
+        options.maximumTimeSet = true;
     }
 
     void

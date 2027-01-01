@@ -7,16 +7,20 @@
 // be tried without measuring time. Not part of the interface.
 
 #include <Canonique/Catch3/Benchmark/Bench.hpp>
+#include <Canonique/Catch3/Benchmark/Settings.hpp>
 #include <array>
 #include <atomic>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
+
+#include "../Progmasoft/Runner/Json.hpp"
 
 namespace Canonique::Catch3::Detail
 {
@@ -59,6 +63,23 @@ namespace Canonique::Catch3::Detail
         virtual void
         Report(const BenchLine &line, bool passed, std::string message);
 
+        /// What the command line and catch3.json say; by default nothing.
+        [[nodiscard]] virtual const BenchSettings &
+        Settings() const noexcept;
+
+        /// Keep the calling thread on `cpu` for as long as the returned object
+        /// lives.
+        [[nodiscard]] virtual std::shared_ptr<void>
+        Pin(int cpu);
+
+        /// The audit of the environment; by default empty.
+        [[nodiscard]] virtual std::vector<EnvironmentFinding>
+        Audit(const BuildFacts &build);
+
+        /// A run ended. By default nothing is done with its report.
+        virtual void
+        Publish(const BenchReport &report);
+
     private:
         BenchmarkRandom random_{ 0 };
     };
@@ -70,9 +91,48 @@ namespace Canonique::Catch3::Detail
         [[nodiscard]] BenchmarkClock &
         Clock() noexcept override;
 
+        /// Those of the process, as UseBenchSettings set them.
+        [[nodiscard]] const BenchSettings &
+        Settings() const noexcept override;
+
+        [[nodiscard]] std::shared_ptr<void>
+        Pin(int cpu) override;
+
+        [[nodiscard]] std::vector<EnvironmentFinding>
+        Audit(const BuildFacts &build) override;
+
+        /// Hand the report to the observer of SetBenchObserver.
+        void
+        Publish(const BenchReport &report) override;
+
     private:
         SteadyBenchmarkClock clock_;
     };
+
+    /// Give Bench and BenchGroup these settings from now on. Call it while no
+    /// benchmark runs.
+    void
+    UseBenchSettings(const BenchSettings &settings) noexcept;
+
+    using BenchObserver = std::function<void(const BenchReport &)>;
+
+    /// Who is told of every run on the real machine; empty for nobody.
+    void
+    SetBenchObserver(BenchObserver observer);
+
+    /// Why a time of this status says nothing; empty for kOk.
+    [[nodiscard]] std::string
+    BenchTimeReason(BenchTimeStatus status);
+
+    /// One run of a Bench or BenchGroup as an element of "benchmarks" in a
+    /// catch3-bench document, without its "test".
+    [[nodiscard]] Progmasoft::Catch3::Runner::JsonValue
+    BenchEntryJson(const BenchReport &report);
+
+    /// The options of a run: `options`, as the builder has them, with what
+    /// was typed on the command line on top.
+    [[nodiscard]] BenchOptions
+    ResolveBenchOptions(BenchOptions options, const BenchSettings &settings);
 
     /// Put 0 to size - 1 into `order` in a random order (Fisher and Yates).
     void

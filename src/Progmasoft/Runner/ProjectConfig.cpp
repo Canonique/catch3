@@ -96,6 +96,20 @@ namespace Progmasoft::Catch3::Runner
                 { "benchmark-confidence-interval", ValueKind::kNumber },
                 { "benchmark-no-analysis", ValueKind::kFlag },
                 { "benchmark-warmup-time", ValueKind::kCount },
+                { "bench", ValueKind::kFlag },
+                { "bench-precision", ValueKind::kNumber },
+                { "bench-min-time", ValueKind::kNumber },
+                { "bench-max-time", ValueKind::kNumber },
+                { "bench-warmup", ValueKind::kNumber },
+                { "bench-interleave", ValueKind::kWord },
+                { "bench-pin-cpu", ValueKind::kCount },
+                { "bench-counters", ValueKind::kWord },
+                { "bench-alloc", ValueKind::kFlag },
+                { "bench-strict", ValueKind::kFlag },
+                { "bench-no-assert", ValueKind::kFlag },
+                { "bench-threshold", ValueKind::kNumber },
+                { "bench-confidence", ValueKind::kNumber },
+                { "bench-format", ValueKind::kWord },
                 // History and analysis.
                 { "history", ValueKind::kPathOrFalse },
                 { "property-database", ValueKind::kPath },
@@ -504,6 +518,9 @@ namespace Progmasoft::Catch3::Runner
             {
                 return Error{ prefix + arguments.GetError().Message() };
             }
+            // What the file says is a default of the project, which the code
+            // of a benchmark may refine, unlike what is typed.
+            arguments->insert(arguments->begin(), "--catch3-project");
             auto applied = ParseOptions(*arguments, std::move(options));
             if (!applied)
             {
@@ -512,6 +529,13 @@ namespace Progmasoft::Catch3::Runner
             }
             options = std::move(*applied);
         }
+        if ((*document)["bench"].AsBoolean()
+            && (*document)["skip-benchmarks"].AsBoolean())
+        {
+            return Error{ prefix
+                          + R"("bench" and "skip-benchmarks" cannot both be )"
+                            "true" };
+        }
         if (!versioned)
         {
             return Error{ prefix + "\"version\": 1 is missing" };
@@ -519,9 +543,9 @@ namespace Progmasoft::Catch3::Runner
         return options;
     }
 
-    Expected<Options>
-    ParseCommandLine(const std::vector<std::string> &arguments,
-                     const std::filesystem::path &workingDirectory)
+    static Expected<Options>
+    ReadCommandLine(const std::vector<std::string> &arguments,
+                    const std::filesystem::path &workingDirectory)
     {
         auto commandLine = ParseOptions(arguments);
         if (!commandLine)
@@ -581,5 +605,23 @@ namespace Progmasoft::Catch3::Runner
         }
         parsed->configPath = file.string();
         return parsed;
+    }
+
+    Expected<Options>
+    ParseCommandLine(const std::vector<std::string> &arguments,
+                     const std::filesystem::path &workingDirectory)
+    {
+        auto options = ReadCommandLine(arguments, workingDirectory);
+        if (!options)
+        {
+            return options;
+        }
+        if (auto status
+            = Canonique::Catch3::Runner::FinishBenchOptions(*options);
+            !status)
+        {
+            return status.GetError();
+        }
+        return options;
     }
 } // namespace Progmasoft::Catch3::Runner

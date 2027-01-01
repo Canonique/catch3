@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #include "Options.hpp"
 
+#include "../../Canonique/Runner/BenchmarkFlags.hpp"
 #include <algorithm>
 #include <clocale>
 #include <cmath>
@@ -36,65 +37,9 @@ namespace Progmasoft::Catch3::Runner
             std::string_view group;
             std::string_view help;
             Apply apply;
+            /// Whether giving it twice is an error.
+            bool once = false;
         };
-
-        std::optional<unsigned long long>
-        ParseUnsigned(std::string_view text)
-        {
-            if (text.empty() || text.size() > 19)
-            {
-                return std::nullopt;
-            }
-            unsigned long long value = 0;
-            for (const char character : text)
-            {
-                if (character < '0' || character > '9')
-                {
-                    return std::nullopt;
-                }
-                value = value * 10 + static_cast<unsigned>(character - '0');
-            }
-            return value;
-        }
-
-        std::optional<double>
-        ParseDecimal(std::string_view text)
-        {
-            // Digits with at most one point: the format the runner writes.
-            bool point = false;
-            bool digit = false;
-            for (const char character : text)
-            {
-                if (character == '.' && !point)
-                {
-                    point = true;
-                    continue;
-                }
-                if (character < '0' || character > '9')
-                {
-                    return std::nullopt;
-                }
-                digit = true;
-            }
-            if (!digit || text.size() > 64)
-            {
-                return std::nullopt;
-            }
-            // strtod rounds correctly, in the decimal separator of the
-            // current locale, which a global constructor may have changed.
-            std::string copy{text};
-            const auto at = copy.find('.');
-            if (at != std::string::npos)
-            {
-                const char *separator = std::localeconv()->decimal_point;
-                copy.replace(at,
-                             1,
-                             separator == nullptr || *separator == '\0'
-                                 ? "."
-                                 : separator);
-            }
-            return std::strtod(copy.c_str(), nullptr);
-        }
 
         Status
         ReadCount(const std::optional<std::string> &value,
@@ -115,29 +60,6 @@ namespace Progmasoft::Catch3::Runner
             }
             target = static_cast<unsigned>(*parsed);
             return Status::Ok();
-        }
-
-        template<typename Value>
-        Status
-        ReadChoice(const std::optional<std::string> &value,
-                   std::string_view option,
-                   std::initializer_list<std::pair<std::string_view, Value>>
-                       choices,
-                   Value &target)
-        {
-            std::string names;
-            for (const auto &[name, choice] : choices)
-            {
-                if (value && *value == name)
-                {
-                    target = choice;
-                    return Status::Ok();
-                }
-                names += names.empty() ? "" : ", ";
-                names += name;
-            }
-            return Error{"--" + std::string{option} + " takes one of " +
-                         names + ", not '" + value.value_or("") + "'"};
         }
 
         const std::vector<OptionSpec> &
@@ -615,9 +537,10 @@ namespace Progmasoft::Catch3::Runner
                  Takes::kNothing,
                  "",
                  "Test behaviour",
-                 "do not run BENCHMARK blocks",
+                 "do not measure any benchmark",
                  [](Options &options, const std::optional<std::string> &) {
                      options.skipBenchmarks = true;
+                     options.bench.only = false;
                      return Status::Ok();
                  }},
                 {"benchmark-samples",
@@ -1127,14 +1050,59 @@ namespace Progmasoft::Catch3::Runner
                      options.mode = Mode::kWorker;
                      return Status::Ok();
                  }},
+                // The options after it are those of catch3.json.
+                {"catch3-project",
+                 '\0',
+                 Takes::kNothing,
+                 "",
+                 "",
+                 "",
+                 [](Options &options, const std::optional<std::string> &) {
+                     options.bench.readingProject = true;
+                     return Status::Ok();
+                 }},
             };
             return *specs;
+        }
+
+        /// Specs() with the --bench options, which live with the benchmarks.
+        const std::vector<OptionSpec> &
+        AllSpecs()
+        {
+            static const auto *all = [] {
+                auto *specs = new std::vector<OptionSpec>(Specs());
+                std::vector<OptionSpec> bench;
+                for (const auto &flag : Canonique::Catch3::Runner::BenchFlags())
+                {
+                    bench.push_back(
+                        {flag.name,
+                         '\0',
+                         flag.valueName.empty() ? Takes::kNothing
+                                                : Takes::kValue,
+                         flag.valueName,
+                         "Benchmarks (a value typed here wins over the code)",
+                         flag.help,
+                         [apply = flag.apply](
+                             Options &options,
+                             const std::optional<std::string> &value) {
+                             return apply(options, value.value_or(""));
+                         },
+                         true});
+                }
+                const auto after = std::find_if(
+                    specs->begin(), specs->end(), [](const OptionSpec &spec) {
+                        return spec.group == "History and analysis";
+                    });
+                specs->insert(after, bench.begin(), bench.end());
+                return specs;
+            }();
+            return *all;
         }
 
         const OptionSpec *
         FindLong(std::string_view name)
         {
-            for (const auto &spec : Specs())
+            for (const auto &spec : AllSpecs())
             {
                 if (spec.name == name)
                 {
@@ -1147,7 +1115,7 @@ namespace Progmasoft::Catch3::Runner
         const OptionSpec *
         FindShort(char name)
         {
-            for (const auto &spec : Specs())
+            for (const auto &spec : AllSpecs())
             {
                 if (spec.shortName != '\0' && spec.shortName == name)
                 {
@@ -1170,7 +1138,7 @@ namespace Progmasoft::Catch3::Runner
             bare = bare.substr(0, bare.find('='));
             const OptionSpec *closest = nullptr;
             std::size_t best = 3;
-            for (const auto &spec : Specs())
+            for (const auto &spec : AllSpecs())
             {
                 if (spec.group.empty())
                 {
@@ -1196,36 +1164,15 @@ namespace Progmasoft::Catch3::Runner
         }
     } // namespace
 
-    std::size_t
-    EditDistance(std::string_view left, std::string_view right)
-    {
-        std::vector<std::size_t> previous(right.size() + 1);
-        std::vector<std::size_t> current(right.size() + 1);
-        for (std::size_t index = 0; index <= right.size(); ++index)
-        {
-            previous[index] = index;
-        }
-        for (std::size_t row = 1; row <= left.size(); ++row)
-        {
-            current[0] = row;
-            for (std::size_t column = 1; column <= right.size(); ++column)
-            {
-                const std::size_t substitution =
-                    previous[column - 1] +
-                    (left[row - 1] == right[column - 1] ? 0 : 1);
-                current[column] = std::min({previous[column] + 1,
-                                            current[column - 1] + 1,
-                                            substitution});
-            }
-            std::swap(previous, current);
-        }
-        return previous[right.size()];
-    }
-
     Expected<Options>
     ParseOptions(const std::vector<std::string> &arguments, Options options)
     {
         bool onlySpecs = false;
+        options.bench.readingProject = false;
+        std::vector<std::string_view> given;
+        const auto isGiven = [&given](std::string_view name) {
+            return std::find(given.begin(), given.end(), name) != given.end();
+        };
         for (std::size_t index = 0; index < arguments.size(); ++index)
         {
             const std::string &argument = arguments[index];
@@ -1289,10 +1236,20 @@ namespace Progmasoft::Catch3::Runner
                 }
                 value = arguments[++index];
             }
+            if (spec->once && isGiven(spec->name))
+            {
+                return Error{spelled + " is given twice"};
+            }
+            given.push_back(spec->name);
             if (auto status = spec->apply(options, value); !status)
             {
                 return status.GetError();
             }
+        }
+        if (isGiven("bench") && isGiven("skip-benchmarks"))
+        {
+            return Error{"--bench runs only the benchmarks and "
+                         "--skip-benchmarks runs none: give one of them"};
         }
         if (!options.coverageDirectory.empty() && options.inProcess)
         {
@@ -1334,7 +1291,7 @@ namespace Progmasoft::Catch3::Runner
                            "~ excludes, a comma means \"or\". Hidden tests "
                            "run only when named.\n";
         std::string_view group;
-        for (const auto &spec : Specs())
+        for (const auto &spec : AllSpecs())
         {
             if (spec.group.empty())
             {
@@ -1440,6 +1397,16 @@ namespace Progmasoft::Catch3::Runner
         arguments.push_back(std::string{"--benchmark-confidence-interval="} +
                             interval);
         arguments.push_back("--seed=" + std::to_string(options.seed));
+        arguments.insert(arguments.end(),
+                         options.bench.forwarded.begin(),
+                         options.bench.forwarded.end());
+        if (!options.bench.forwardedProject.empty())
+        {
+            arguments.emplace_back("--catch3-project");
+            arguments.insert(arguments.end(),
+                             options.bench.forwardedProject.begin(),
+                             options.bench.forwardedProject.end());
+        }
         return arguments;
     }
 } // namespace Progmasoft::Catch3::Runner

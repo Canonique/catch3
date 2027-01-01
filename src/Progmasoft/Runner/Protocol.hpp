@@ -26,6 +26,8 @@ namespace Progmasoft::Catch3::Runner
     ///   at        {location}           the last assertion started
     ///   assertion {an AssertionRecord}
     ///   benchmark {a BenchmarkRecord}
+    ///   bench-report {report}          what a Bench or BenchGroup found, as
+    ///                                  the text of a catch3-bench entry
     ///   fatal     {message, location}  sent before the worker dies
     ///   end       {index, attempt, outcome, category, passed, failed,
     ///              duration, stdout, stderr}
