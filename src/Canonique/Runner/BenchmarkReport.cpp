@@ -64,6 +64,40 @@ namespace Canonique::Catch3::Runner
     } // namespace
 
     std::string
+    Visible(std::string_view text)
+    {
+        constexpr std::string_view digits = "0123456789abcdef";
+        std::string visible;
+        for (const char character : text)
+        {
+            const auto code = static_cast<unsigned char>(character);
+            if (character == '\n')
+            {
+                visible += "\\n";
+            }
+            else if (character == '\r')
+            {
+                visible += "\\r";
+            }
+            else if (character == '\t')
+            {
+                visible += "\\t";
+            }
+            else if (code < 0x20U || code == 0x7FU)
+            {
+                visible += "\\x";
+                visible += digits[code >> 4U];
+                visible += digits[code & 0xFU];
+            }
+            else
+            {
+                visible += character;
+            }
+        }
+        return visible;
+    }
+
+    std::string
     ValidUtf8(std::string_view text)
     {
         std::string valid;

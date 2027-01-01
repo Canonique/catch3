@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Progmasoft.
+// Copyright (c) 2027 Canonique.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #pragma once
 
@@ -79,6 +80,17 @@ namespace Progmasoft::Catch3::Runner
         PassStreak() const;
     };
 
+    /// The time of one benchmark result, as the history remembers it.
+    struct BenchTimeRecord final
+    {
+        /// The test, the benchmark and the cell.
+        std::string name;
+        /// Per iteration.
+        double nanoseconds = 0.0;
+        std::size_t samples = 0;
+        std::size_t processes = 1;
+    };
+
     /// One run, as the history remembers it.
     struct RunRecord final
     {
@@ -90,6 +102,8 @@ namespace Progmasoft::Catch3::Runner
         std::size_t tests = 0;
         std::size_t failed = 0;
         std::int64_t wallMicroseconds = 0;
+        /// Only the first of a run with very many are kept.
+        std::vector<BenchTimeRecord> benchmarks;
     };
 
     /// When to put a test into quarantine and let it out.

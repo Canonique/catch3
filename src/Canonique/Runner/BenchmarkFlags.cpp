@@ -24,6 +24,7 @@ namespace Canonique::Catch3::Runner
         /// nanoseconds overflow.
         constexpr double kMaximumSeconds = 3600.0;
         constexpr std::uint64_t kMaximumCpu = 65535;
+        constexpr std::uint64_t kMaximumProcesses = 64;
 
         /// The values of the source being read, for the caller to change.
         BenchValues &
@@ -280,6 +281,39 @@ namespace Canonique::Catch3::Runner
                         { "markdown", BenchReportFormat::kMarkdown },
                         { "csv", BenchReportFormat::kCsv } },
                       options.bench.format);
+              } },
+            { "bench-processes",
+              "N",
+              "run each benchmark in N fresh processes and pool their samples",
+              [](Options &options, const std::string &value) {
+                  const auto processes = ParseUnsigned(value);
+                  if (!processes || *processes == 0U
+                      || *processes > kMaximumProcesses)
+                  {
+                      return Wrong("bench-processes",
+                                   "a number of processes from 1 to 64",
+                                   value);
+                  }
+                  BenchRunOptions &bench = options.bench;
+                  if (!bench.readingProject || !bench.processesTyped)
+                  {
+                      bench.processes = static_cast<std::size_t>(*processes);
+                      bench.processesTyped = !bench.readingProject;
+                  }
+                  return Status::Ok();
+              } },
+            { "bench-baseline",
+              "save:NAME|compare:NAME|FILE",
+              "keep the results, or compare with kept ones and fail when "
+              "slower",
+              [](Options &options, const std::string &value) {
+                  auto request = ParseBenchBaseline(value);
+                  if (!request)
+                  {
+                      return Status{ request.GetError() };
+                  }
+                  options.bench.baseline = std::move(*request);
+                  return Status::Ok();
               } },
         };
         return *flags;

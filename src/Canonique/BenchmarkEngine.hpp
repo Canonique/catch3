@@ -129,6 +129,33 @@ namespace Canonique::Catch3::Detail
     [[nodiscard]] Progmasoft::Catch3::Runner::JsonValue
     BenchEntryJson(const BenchReport &report);
 
+    /// The members of a result that say its time and what it means.
+    void
+    SetBenchTimeMembers(Progmasoft::Catch3::Runner::JsonValue &result,
+                        const BenchResult &from);
+
+    /// The members "comparison" or "comparisonReason" of a result.
+    void
+    SetBenchComparisonMembers(Progmasoft::Catch3::Runner::JsonValue &result,
+                              const BenchResult &from);
+
+    /// The seed of an entry, which is text there.
+    [[nodiscard]] std::uint64_t
+    ParseBenchSeed(std::string_view text) noexcept;
+
+    /// One entry for each benchmark of a test case that ran in several
+    /// processes: `processes[i]` holds the entries of process i in the order
+    /// they ran.
+    [[nodiscard]] std::vector<Progmasoft::Catch3::Runner::JsonValue>
+    PoolBenchEntries(
+        const std::vector<std::vector<Progmasoft::Catch3::Runner::JsonValue>>
+            &processes);
+
+    /// The "platform" of a catch3-bench document: the machine, the compiler
+    /// and the build.
+    [[nodiscard]] Progmasoft::Catch3::Runner::JsonValue
+    BenchPlatformJson();
+
     /// The options of a run: `options`, as the builder has them, with what
     /// was typed on the command line on top.
     [[nodiscard]] BenchOptions

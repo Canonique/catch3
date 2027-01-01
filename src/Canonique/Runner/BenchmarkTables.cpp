@@ -102,42 +102,6 @@ namespace Canonique::Catch3::Runner
             return (share > 0.0 ? "+" : "") + Rounded(share * 100.0) + "%";
         }
 
-        /// A name on one line: control characters show as escapes, so that a
-        /// name cannot break a table or steer a terminal.
-        std::string
-        Visible(std::string_view text)
-        {
-            constexpr std::string_view digits = "0123456789abcdef";
-            std::string visible;
-            for (const char character : text)
-            {
-                const auto code = static_cast<unsigned char>(character);
-                if (character == '\n')
-                {
-                    visible += "\\n";
-                }
-                else if (character == '\r')
-                {
-                    visible += "\\r";
-                }
-                else if (character == '\t')
-                {
-                    visible += "\\t";
-                }
-                else if (code < 0x20U || code == 0x7FU)
-                {
-                    visible += "\\x";
-                    visible += digits[code >> 4U];
-                    visible += digits[code & 0xFU];
-                }
-                else
-                {
-                    visible += character;
-                }
-            }
-            return visible;
-        }
-
         struct Column final
         {
             std::string header;
@@ -151,6 +115,8 @@ namespace Canonique::Catch3::Runner
             std::vector<Column> columns;
             std::vector<std::string> notes;
             std::vector<std::string> warnings;
+            /// About the run as a whole.
+            std::vector<std::string> remarks;
 
             /// What a cell without a value shows: a mark that leads to the
             /// reason below the table.
@@ -249,18 +215,16 @@ namespace Canonique::Catch3::Runner
                    + Duration(interval["upper"].AsNumber());
         }
 
+        /// The verdict of a comparison, or a mark that leads to why there is
+        /// none.
         std::string
-        ComparisonText(Table &table, const Row &row)
+        VerdictText(Table &table,
+                    const JsonValue &comparison,
+                    const std::string &missing)
         {
-            const JsonValue &result = *row.result;
-            if (result["baseline"].AsBoolean())
+            if (!Has(comparison, "verdict"))
             {
-                return "baseline";
-            }
-            const JsonValue &comparison = result["comparison"];
-            if (comparison.IsNull())
-            {
-                return table.Missing(result["comparisonReason"].AsString());
+                return table.Missing(missing);
             }
             std::string text = comparison["verdict"].AsString();
             if (Has(comparison, "relativeChange"))
@@ -274,6 +238,43 @@ namespace Canonique::Catch3::Runner
                 text += ", " + comparison["reason"].AsString();
             }
             return text;
+        }
+
+        std::string
+        ComparisonText(Table &table, const Row &row)
+        {
+            const JsonValue &result = *row.result;
+            if (result["baseline"].AsBoolean())
+            {
+                return "baseline";
+            }
+            return VerdictText(table,
+                               result["comparison"],
+                               result["comparisonReason"].AsString());
+        }
+
+        /// The lowest and highest of the processes' medians, and how many
+        /// processes there were: what the pooled time hides.
+        std::string
+        ProcessText(Table &table, const Row &row)
+        {
+            const JsonValue &result = *row.result;
+            double lowest = 0.0;
+            double highest = 0.0;
+            bool first = true;
+            for (const auto &median : result["processMedians"].Items())
+            {
+                const double value = median.AsNumber();
+                lowest = first ? value : std::min(lowest, value);
+                highest = first ? value : std::max(highest, value);
+                first = false;
+            }
+            if (first || !Has(result, "nanosecondsPerIteration"))
+            {
+                return table.Missing(result["timeReason"].AsString());
+            }
+            return Duration(lowest) + " - " + Duration(highest) + " ("
+                   + result["processes"].ToString() + ")";
         }
 
         std::string
@@ -397,6 +398,37 @@ namespace Canonique::Catch3::Runner
             });
         }
 
+        /// What was compared with, and what a column cannot say.
+        void
+        AddBaselineRemarks(Table &table, const JsonValue &run)
+        {
+            std::string text
+                = "compared with the baseline '" + run["source"].AsString()
+                  + "'";
+            if (Has(run, "commit"))
+            {
+                text += " of commit " + run["commit"].AsString().substr(0, 12);
+            }
+            text += ": " + run["compared"].ToString() + " result(s), "
+                    + std::to_string(run["regressions"].Items().size())
+                    + " slower";
+            table.remarks.push_back(std::move(text));
+            std::vector<std::string> missing;
+            for (const auto &name : run["onlyBaseline"].Items())
+            {
+                missing.push_back(name.AsString());
+            }
+            if (!missing.empty())
+            {
+                table.remarks.push_back("only in the baseline: "
+                                        + Listed(missing));
+            }
+            for (const auto &warning : run["warnings"].Items())
+            {
+                table.remarks.push_back("warning: " + warning.AsString());
+            }
+        }
+
         Table
         MakeTable(const JsonValue &document, BenchCounterMode mode)
         {
@@ -436,6 +468,17 @@ namespace Canonique::Catch3::Runner
             table.Add(interval, rows, [&](const Row &row) {
                 return IntervalText(table, row);
             });
+            if (AnyResult(rows, [](const JsonValue &result) {
+                    return result["processes"].AsUnsigned() > 1U;
+                }))
+            {
+                table.Add("Process medians", rows, [&](const Row &row) {
+                    return ProcessText(table, row);
+                });
+                table.remarks.emplace_back(
+                    "each time is over the samples of several processes, and "
+                    "its interval counts how the processes differ");
+            }
             AddThroughput(table, rows, "Ops/s", "iterationsPerSecond");
             if (AnyResult(rows, [](const JsonValue &result) {
                     return Has(result, "bytesPerSecond");
@@ -461,6 +504,19 @@ namespace Canonique::Catch3::Runner
                         return ComparisonText(table, row);
                     },
                     false);
+            }
+            if (Has(document, "baselineRun"))
+            {
+                table.Add(
+                    "vs saved run",
+                    rows,
+                    [&](const Row &row) {
+                        const JsonValue &against = (*row.result)["baselineRun"];
+                        return VerdictText(
+                            table, against, against["reason"].AsString());
+                    },
+                    false);
+                AddBaselineRemarks(table, document["baselineRun"]);
             }
             const auto tracked = [](const JsonValue &result) {
                 return Has(result, "allocations")
@@ -602,6 +658,10 @@ namespace Canonique::Catch3::Runner
             text += "  (" + std::to_string(index + 1) + ") "
                     + Visible(table.notes[index]) + "\n";
         }
+        for (const std::string &remark : table.remarks)
+        {
+            text += "  " + Visible(remark) + "\n";
+        }
         for (const std::string &warning : table.warnings)
         {
             text += "  environment: " + Visible(warning) + "\n";
@@ -646,6 +706,14 @@ namespace Canonique::Catch3::Runner
         {
             text += "- (" + std::to_string(index + 1) + ") "
                     + MarkdownText(Visible(table.notes[index])) + "\n";
+        }
+        if (!table.remarks.empty())
+        {
+            text += '\n';
+        }
+        for (const std::string &remark : table.remarks)
+        {
+            text += "- " + MarkdownText(Visible(remark)) + "\n";
         }
         if (!table.warnings.empty())
         {

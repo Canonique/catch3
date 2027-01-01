@@ -110,6 +110,7 @@ namespace Progmasoft::Catch3::Runner
                 { "bench-threshold", ValueKind::kNumber },
                 { "bench-confidence", ValueKind::kNumber },
                 { "bench-format", ValueKind::kWord },
+                { "bench-processes", ValueKind::kCount },
                 // History and analysis.
                 { "history", ValueKind::kPathOrFalse },
                 { "property-database", ValueKind::kPath },
@@ -154,6 +155,7 @@ namespace Progmasoft::Catch3::Runner
             "no-config",
             "mutate",
             "mutate-dry-run",
+            "bench-baseline",
             "catch3-worker",
         };
 

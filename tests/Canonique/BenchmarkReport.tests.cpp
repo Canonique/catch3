@@ -413,5 +413,5 @@ TEST_CASE("A report of nothing is a whole document in every format",
     const auto records = ReadCsv(Reports::BenchCsv(document));
     REQUIRE(records.size() == 1);
     CHECK(records.front().front() == "test");
-    CHECK(records.front().back() == "budgets");
+    CHECK(records.front().back() == "saved_reason");
 }

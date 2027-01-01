@@ -23,6 +23,11 @@ namespace Canonique::Catch3::Runner
     [[nodiscard]] std::string
     ValidUtf8(std::string_view text);
 
+    /// A name on one line: control characters show as escapes, so that a name
+    /// cannot break a table or steer a terminal.
+    [[nodiscard]] std::string
+    Visible(std::string_view text);
+
     /// The catch3-bench document over `entries`, each with its "test".
     [[nodiscard]] Progmasoft::Catch3::Runner::JsonValue
     BenchDocument(std::string_view binary,

@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Progmasoft.
+// Copyright (c) 2027 Canonique.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #pragma once
 
@@ -82,6 +83,10 @@ namespace Progmasoft::Catch3::Runner::Scheduling
         /// Catalog indices to run first, in the same process.
         std::vector<std::size_t> before;
         bool fresh = false;
+        /// One of the processes of --bench-processes. It starts the program
+        /// anew: a fork of the runner would have the runner's address layout
+        /// and heap, which is what these processes are there to vary.
+        bool benchmarkProcess = false;
         std::optional<std::uint32_t> seed;
         /// For a probe: the tests that ran before it.
         std::vector<std::size_t> probeSequence;
@@ -174,6 +179,10 @@ namespace Progmasoft::Catch3::Runner::Scheduling
         std::size_t pendingJobs = 0;
         std::size_t retriesUsed = 0;
         std::size_t repeatsLeft = 0;
+        /// Whether the test runs in the processes of --bench-processes, and
+        /// how many of them are still to start.
+        bool benchmarking = false;
+        std::size_t benchProcessesLeft = 0;
         Bisection bisection;
     };
 

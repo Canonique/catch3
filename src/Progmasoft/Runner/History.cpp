@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Progmasoft.
+// Copyright (c) 2027 Canonique.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #include <algorithm>
 #include <cmath>
@@ -14,6 +15,7 @@ namespace Progmasoft::Catch3::Runner
         constexpr int kHistoryVersion = 1;
         constexpr std::size_t kRecordsPerTest = 50;
         constexpr std::size_t kRunsKept = 100;
+        constexpr std::size_t kBenchmarksKept = 256;
 
         /// Runs that did not finish on their own say nothing about how long
         /// the test takes.
@@ -296,6 +298,10 @@ namespace Progmasoft::Catch3::Runner
                    const QuarantinePolicy &policy)
     {
         record.id = nextRun_++;
+        if (record.benchmarks.size() > kBenchmarksKept)
+        {
+            record.benchmarks.resize(kBenchmarksKept);
+        }
         runs_.push_back(record);
         if (runs_.size() > kRunsKept)
         {
@@ -395,6 +401,20 @@ namespace Progmasoft::Catch3::Runner
             item.Set("tests", run.tests);
             item.Set("failed", run.failed);
             item.Set("wall", run.wallMicroseconds);
+            if (!run.benchmarks.empty())
+            {
+                JsonValue benchmarks = JsonValue::Array();
+                for (const auto &benchmark : run.benchmarks)
+                {
+                    JsonValue one = JsonValue::Object();
+                    one.Set("name", benchmark.name);
+                    one.Set("nanoseconds", benchmark.nanoseconds);
+                    one.Set("samples", benchmark.samples);
+                    one.Set("processes", benchmark.processes);
+                    benchmarks.Append(std::move(one));
+                }
+                item.Set("benchmarks", std::move(benchmarks));
+            }
             runs.Append(std::move(item));
         }
         value.Set("runs", std::move(runs));
@@ -460,7 +480,22 @@ namespace Progmasoft::Catch3::Runner
             run.tests = static_cast<std::size_t>(item["tests"].AsUnsigned());
             run.failed = static_cast<std::size_t>(item["failed"].AsUnsigned());
             run.wallMicroseconds = item["wall"].AsInteger();
-            history.runs_.push_back(run);
+            for (const auto &one : item["benchmarks"].Items())
+            {
+                if (run.benchmarks.size() >= kBenchmarksKept)
+                {
+                    break;
+                }
+                BenchTimeRecord benchmark;
+                benchmark.name = one["name"].AsString();
+                benchmark.nanoseconds = one["nanoseconds"].AsNumber();
+                benchmark.samples
+                    = static_cast<std::size_t>(one["samples"].AsUnsigned());
+                benchmark.processes
+                    = static_cast<std::size_t>(one["processes"].AsUnsigned());
+                run.benchmarks.push_back(std::move(benchmark));
+            }
+            history.runs_.push_back(std::move(run));
         }
         for (const auto &[key, item] : value["tests"].Members())
         {

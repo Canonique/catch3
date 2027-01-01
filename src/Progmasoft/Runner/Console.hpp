@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Progmasoft.
+// Copyright (c) 2027 Canonique.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #pragma once
 
@@ -41,6 +42,13 @@ namespace Progmasoft::Catch3::Runner
         /// Text in a colour, when colours are on.
         [[nodiscard]] std::string
         Paint(std::string_view text, const char *colour) const;
+
+        /// The report of the benchmarks, which RunEnded writes.
+        [[nodiscard]] Canonique::Catch3::Runner::BenchOutput &
+        Benchmarks() noexcept
+        {
+            return benchmarks_;
+        }
 
         /// Whether the report of the benchmarks could be written.
         [[nodiscard]] bool

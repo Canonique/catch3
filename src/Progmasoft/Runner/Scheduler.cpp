@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Progmasoft.
+// Copyright (c) 2027 Canonique.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #include <algorithm>
 #include <charconv>
@@ -131,6 +132,15 @@ namespace Progmasoft::Catch3::Runner
                         job.before = *planned.replaySequence;
                         job.fresh = true;
                         job.seed = planned.replaySeed;
+                    }
+                    else if (options_.bench.processes > 1U
+                             && planned.entry->benchmark)
+                    {
+                        states_[position].benchmarking = true;
+                        states_[position].benchProcessesLeft
+                            = options_.bench.processes - 1U;
+                        job.fresh = true;
+                        job.benchmarkProcess = true;
                     }
                     Enqueue(std::move(job));
                 }
@@ -370,6 +380,8 @@ namespace Progmasoft::Catch3::Runner
                 Attempt &attempt = running.attempt;
                 attempt.worker = worker.id;
                 attempt.freshProcess = worker.history.empty();
+                attempt.benchmarkProcess
+                    = job.benchmarkProcess && target;
                 attempt.seed = worker.seed.value_or(options_.seed);
                 attempt.startMicroseconds
                     = Microseconds(running.start - runStart_);
@@ -521,6 +533,22 @@ namespace Progmasoft::Catch3::Runner
                     Finish(position);
                     return;
                 }
+                if (state.benchmarking)
+                {
+                    // A process that fails ends it without a retry: numbers
+                    // of the processes that happened to pass would not be
+                    // those of the benchmark.
+                    if (!IsFailure(last.outcome)
+                        && last.outcome != Outcome::kSkipped
+                        && state.benchProcessesLeft > 0)
+                    {
+                        --state.benchProcessesLeft;
+                        EnqueueBenchProcess(position);
+                        return;
+                    }
+                    Finish(position);
+                    return;
+                }
                 if (state.repeatsLeft > 0)
                 {
                     --state.repeatsLeft;
@@ -601,7 +629,29 @@ namespace Progmasoft::Catch3::Runner
                         }
                     }
                 }
+                // Only now is it known that a test without the tag has
+                // benchmarks. All of its processes are still to come.
+                if (options_.bench.processes > 1U
+                    && last.outcome == Outcome::kPassed
+                    && !last.benchmarkReports.empty()
+                    && state.bisection.stage == Bisection::Stage::kNone)
+                {
+                    state.benchmarking = true;
+                    state.benchProcessesLeft = options_.bench.processes - 1U;
+                    EnqueueBenchProcess(position);
+                    return;
+                }
                 Finish(position);
+            }
+
+            void
+            EnqueueBenchProcess(std::size_t position)
+            {
+                Job job;
+                job.test = position;
+                job.fresh = true;
+                job.benchmarkProcess = true;
+                Enqueue(std::move(job));
             }
 
             void
@@ -734,6 +784,16 @@ namespace Progmasoft::Catch3::Runner
                         }
                         result.analysis.insert(result.analysis.begin(),
                                                finding);
+                    }
+                    else if (state.benchmarking
+                             && IsFailure(attempts.back().outcome))
+                    {
+                        // Not flaky: every process has to pass.
+                        result.outcome = attempts.back().outcome;
+                        result.category = attempts.back().category;
+                        result.analysis.insert(
+                            result.analysis.begin(),
+                            "a process of --bench-processes failed");
                     }
                     else if (firstFailure != nullptr && lastPass != nullptr)
                     {
@@ -1118,7 +1178,8 @@ namespace Progmasoft::Catch3::Runner
             Worker *
             SpawnWorker(bool dedicated,
                         std::optional<std::uint32_t> seed,
-                        std::string coverageProfile = {})
+                        std::string coverageProfile = {},
+                        bool startProgram = false)
             {
                 if (infrastructureFailed_)
                 {
@@ -1168,7 +1229,8 @@ namespace Progmasoft::Catch3::Runner
                 Expected<std::unique_ptr<ChildProcess>> process
                     = Error{ "uninitialized" };
 #if !defined(_WIN32)
-                if (canForkWorkers_ && IsSingleThreadedProcess())
+                if (!startProgram && canForkWorkers_
+                    && IsSingleThreadedProcess())
                 {
                     std::vector<int> closeFds;
                     closeFds.reserve(workers_.size() * 3);
@@ -1349,7 +1411,8 @@ namespace Progmasoft::Catch3::Runner
                     }
                     Worker *worker = SpawnWorker(fresh,
                                                  job->seed,
-                                                 CoverageProfileFor(*job));
+                                                 CoverageProfileFor(*job),
+                                                 job->benchmarkProcess);
                     if (worker == nullptr)
                     {
                         queue_.push_front(std::move(*job));
