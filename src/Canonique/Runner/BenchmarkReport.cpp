@@ -3,10 +3,11 @@
 
 // The catch3-bench document around the entries of the benchmarks.
 
-#include <Canonique/Runner/BenchmarkReport.hpp>
 #include <Progmasoft/Catch3/Version.hpp>
 #include <cstddef>
 #include <utility>
+
+#include "BenchmarkReport.hpp"
 
 namespace Canonique::Catch3::Runner
 {

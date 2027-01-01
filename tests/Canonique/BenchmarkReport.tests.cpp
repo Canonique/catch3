@@ -87,7 +87,7 @@ namespace
     JsonValue
     Document(const Bench::BenchReport &report, const std::string &test)
     {
-        JsonValue entry = Canonique::Catch3::Detail::BenchEntry(report);
+        JsonValue entry = Canonique::Catch3::Detail::BenchEntryJson(report);
         entry.Set("test", Reports::ValidUtf8(test));
         std::vector<JsonValue> entries;
         entries.push_back(std::move(entry));

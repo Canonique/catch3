@@ -8,7 +8,6 @@
 
 #include <Canonique/Catch3/Benchmark/Bench.hpp>
 #include <Canonique/Catch3/Benchmark/Settings.hpp>
-#include <Progmasoft/Runner/Json.hpp>
 #include <array>
 #include <atomic>
 #include <condition_variable>
@@ -20,6 +19,8 @@
 #include <optional>
 #include <string>
 #include <vector>
+
+#include "../Progmasoft/Runner/Json.hpp"
 
 namespace Canonique::Catch3::Detail
 {
@@ -126,7 +127,7 @@ namespace Canonique::Catch3::Detail
     /// One run of a Bench or BenchGroup as an element of "benchmarks" in a
     /// catch3-bench document, without its "test".
     [[nodiscard]] Progmasoft::Catch3::Runner::JsonValue
-    BenchEntry(const BenchReport &report);
+    BenchEntryJson(const BenchReport &report);
 
     /// The options of a run: `options`, as the builder has them, with what
     /// was typed on the command line on top.

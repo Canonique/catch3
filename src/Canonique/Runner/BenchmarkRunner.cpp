@@ -4,14 +4,15 @@
 // The single-file distribution has the runner but not the benchmark engine, so
 // what calls into the engine is left out there.
 
-#include <Canonique/Runner/BenchmarkReport.hpp>
-#include <Canonique/Runner/BenchmarkRunner.hpp>
 #include <Progmasoft/Catch3/Results.hpp>
-#include <Progmasoft/Runner/Options.hpp>
-#include <Progmasoft/Runner/Protocol.hpp>
 #include <cstddef>
 #include <iostream>
 #include <utility>
+
+#include "../../Progmasoft/Runner/Options.hpp"
+#include "../../Progmasoft/Runner/Protocol.hpp"
+#include "BenchmarkReport.hpp"
+#include "BenchmarkRunner.hpp"
 
 #if !defined(CATCH_AMALGAMATED_HPP_INCLUDED)
 #    include <Canonique/Catch3/Benchmark/Affinity.hpp>
@@ -225,14 +226,14 @@ namespace Canonique::Catch3::Runner
         BenchSettings settings = options.bench.settings;
         settings.skip = options.skipBenchmarks;
         Detail::UseBenchSettings(settings);
-        Detail::SetBenchObserver(
-            [send = std::move(send)](const BenchReport &report) {
-                JsonValue message
-                    = Progmasoft::Catch3::Runner::Message("bench-report");
-                // As text, so that the runner keeps every digit.
-                message.Set("report", Detail::BenchEntry(report).ToString());
-                send(message);
-            });
+        Detail::SetBenchObserver([send = std::move(send)](
+                                     const BenchReport &report) {
+            JsonValue message
+                = Progmasoft::Catch3::Runner::Message("bench-report");
+            // As text, so that the runner keeps every digit.
+            message.Set("report", Detail::BenchEntryJson(report).ToString());
+            send(message);
+        });
     }
 
     BenchConnection::~BenchConnection()

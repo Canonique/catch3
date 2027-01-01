@@ -7,10 +7,11 @@
 /// them say the same. Nothing here needs the benchmark engine.
 
 #include <Canonique/Catch3/Benchmark/Settings.hpp>
-#include <Progmasoft/Runner/Json.hpp>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "../../Progmasoft/Runner/Json.hpp"
 
 namespace Canonique::Catch3::Runner
 {

@@ -140,7 +140,7 @@ table means that nothing was asked for.
 
 A console table, with `--bench-counters=none`:
 
-```
+```text
 benchmarks:
   Benchmark              Time/op              95% CI  Ops/s  vs baseline
   Find / linear           412 ns    409 ns .. 415 ns  2.43M  baseline
@@ -246,7 +246,7 @@ nothing](micro-benchmarking.md#when-a-result-says-nothing) are left out:
 
 ## The Markdown table
 
-```
+```text
 | Benchmark | Time/op | 95% CI | Ops/s | vs baseline |
 | --- | ---: | ---: | ---: | --- |
 | Find / linear | 412 ns | 409 ns .. 415 ns | 2.43M | baseline |
@@ -266,7 +266,7 @@ the audit follow the table.
 CSV follows RFC 4180, with CRLF line ends. There is a line for each result, and
 the columns are the same for every run:
 
-```
+```text
 test, benchmark, candidate, baseline, type, arguments, threads, epochs,
 stop_reason, iterations, total_iterations, samples, time_status, time_reason,
 ns_per_iteration, interval_lower_ns, interval_upper_ns, confidence,

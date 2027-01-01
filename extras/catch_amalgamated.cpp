@@ -1234,6 +1234,7 @@ namespace Canonique::Catch3
 #include <cstdio>
 #include <functional>
 
+
 namespace Progmasoft::Catch3
 {
     struct RunResult;
@@ -3129,6 +3130,7 @@ namespace Canonique::Catch3::Runner
 /// The --bench options, for the runner's table of options.
 
 
+
 namespace Canonique::Catch3::Runner
 {
     /// One --bench option. Each may be given once.
@@ -3152,6 +3154,7 @@ namespace Canonique::Catch3::Runner
 /// The reports of the benchmarks of a run. The workers turn each BenchReport
 /// into JSON, the only form the other formats are made from, so that all of
 /// them say the same. Nothing here needs the benchmark engine.
+
 
 
 namespace Canonique::Catch3::Runner
@@ -3189,6 +3192,7 @@ namespace Canonique::Catch3::Runner
 
 // What the writers of the tables and of CSV read from a catch3-bench
 // document. Not part of the interface.
+
 
 
 namespace Canonique::Catch3::Runner
@@ -26955,6 +26959,7 @@ namespace Canonique::Catch3::Runner
 // the same for every run.
 
 
+
 namespace Canonique::Catch3::Runner
 {
     namespace
@@ -27148,6 +27153,7 @@ namespace Canonique::Catch3::Runner
 // Copyright (c) 2027 Canonique.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
+
 namespace Canonique::Catch3::Runner
 {
     namespace
@@ -27164,8 +27170,9 @@ namespace Canonique::Catch3::Runner
         constexpr double kMaximumSeconds = 3600.0;
         constexpr std::uint64_t kMaximumCpu = 65535;
 
-        /// The values of the source being read.
+        /// The values of the source being read, for the caller to change.
         BenchValues &
+        // cppcheck-suppress constParameterReference
         Values(Options &options)
         {
             return options.bench.readingProject
@@ -27429,6 +27436,7 @@ namespace Canonique::Catch3::Runner
 // The catch3-bench document around the entries of the benchmarks.
 
 
+
 namespace Canonique::Catch3::Runner
 {
     namespace
@@ -27520,6 +27528,7 @@ namespace Canonique::Catch3::Runner
 
 // The single-file distribution has the runner but not the benchmark engine, so
 // what calls into the engine is left out there.
+
 
 
 #if !defined(CATCH_AMALGAMATED_HPP_INCLUDED)
@@ -27733,14 +27742,14 @@ namespace Canonique::Catch3::Runner
         BenchSettings settings = options.bench.settings;
         settings.skip = options.skipBenchmarks;
         Detail::UseBenchSettings(settings);
-        Detail::SetBenchObserver(
-            [send = std::move(send)](const BenchReport &report) {
-                JsonValue message
-                    = Progmasoft::Catch3::Runner::Message("bench-report");
-                // As text, so that the runner keeps every digit.
-                message.Set("report", Detail::BenchEntry(report).ToString());
-                send(message);
-            });
+        Detail::SetBenchObserver([send = std::move(send)](
+                                     const BenchReport &report) {
+            JsonValue message
+                = Progmasoft::Catch3::Runner::Message("bench-report");
+            // As text, so that the runner keeps every digit.
+            message.Set("report", Detail::BenchEntryJson(report).ToString());
+            send(message);
+        });
     }
 
     BenchConnection::~BenchConnection()
@@ -27826,6 +27835,7 @@ namespace Canonique::Catch3::Runner
 // a reader and say below the table why a value is missing.
 
 #include <locale>
+
 
 namespace Canonique::Catch3::Runner
 {

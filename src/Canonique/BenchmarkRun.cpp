@@ -210,8 +210,8 @@ namespace Canonique::Catch3::Detail
             const BenchSettings &settings = system.Settings();
             // Threads inherit the affinity of the one that makes them, so
             // only a thread that measures alone is pinned.
-            const std::shared_ptr<void> pin = settings.pinCpu && !key.threads
-                                                  ? system.Pin(*settings.pinCpu)
+            [[maybe_unused]] const std::shared_ptr<void> pin
+                = settings.pinCpu && !key.threads ? system.Pin(*settings.pinCpu)
                                                   : nullptr;
             const bool tracked
                 = options.trackAllocations
@@ -391,7 +391,7 @@ namespace Canonique::Catch3::Detail
         std::optional<ClockCalibration> calibration;
         {
             // The calibration and the audit see the thread as the cells do.
-            const std::shared_ptr<void> pin
+            [[maybe_unused]] const std::shared_ptr<void> pin
                 = settings.pinCpu ? used->Pin(*settings.pinCpu) : nullptr;
             report.environment = used->Audit(plan.build);
             calibration = used->Calibration();

@@ -4,12 +4,13 @@
 // The CSV form of a catch3-bench document: every digit, in columns that are
 // the same for every run.
 
-#include <Canonique/Runner/BenchmarkReport.hpp>
-#include <Canonique/Runner/BenchmarkRows.hpp>
 #include <cstddef>
 #include <string>
 #include <utility>
 #include <vector>
+
+#include "BenchmarkReport.hpp"
+#include "BenchmarkRows.hpp"
 
 namespace Canonique::Catch3::Runner
 {

@@ -5,7 +5,6 @@
 // no member, and where a reason exists a member says it; JSON has no NaN, so a
 // number that is not finite is not known.
 
-#include <Canonique/Runner/BenchmarkReport.hpp>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -15,6 +14,7 @@
 #include <utility>
 
 #include "BenchmarkEngine.hpp"
+#include "Runner/BenchmarkReport.hpp"
 
 namespace Canonique::Catch3::Detail
 {
@@ -368,7 +368,7 @@ namespace Canonique::Catch3::Detail
     } // namespace
 
     JsonValue
-    BenchEntry(const BenchReport &report)
+    BenchEntryJson(const BenchReport &report)
     {
         JsonValue entry = JsonValue::Object();
         SetText(entry, "name", report.name);

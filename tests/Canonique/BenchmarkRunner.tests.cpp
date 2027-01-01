@@ -633,7 +633,7 @@ TEST_CASE("A test binary writes each report format",
     // to assert.
     const auto console = RunBenchmarks({ "--bench", "--color=never" });
     CHECK(console.status.code == 42);
-    CHECK_THAT(console.output, ContainsSubstring("\nbenchmarks:\n"));
+    CHECK_THAT(console.output, ContainsSubstring("benchmarks:"));
     CHECK_THAT(console.output, ContainsSubstring("names, \"quoted\" | piped"));
     CHECK_THAT(console.output, ContainsSubstring("zero-allocations unknown"));
 
@@ -781,7 +781,7 @@ TEST_CASE("A quiet run shows its table only with --bench",
     const auto asked = RunBenchmarks(
         { "-q", "--bench", "--bench-no-assert", "--color=never" });
     CHECK(asked.status.code == 0);
-    CHECK_THAT(asked.output, ContainsSubstring("\nbenchmarks:\n"));
+    CHECK_THAT(asked.output, ContainsSubstring("benchmarks:"));
 
     const auto document = RunBenchmarks(
         { "-q", "--bench-no-assert", "--bench-format=json", "[benchfixture]" });

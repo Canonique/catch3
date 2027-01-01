@@ -147,7 +147,7 @@ namespace Canonique::Catch3
         /// Run the plan. A null system means the real machine.
         [[nodiscard]] BenchReport
         RunBenchPlan(const BenchPlan &plan,
-                     const BenchOptions &options,
+                     const BenchOptions &written,
                      BenchSystem *system,
                      BenchCalibrate calibrate);
 

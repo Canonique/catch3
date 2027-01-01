@@ -4,8 +4,6 @@
 // The console and Markdown forms of a catch3-bench document. Both round for
 // a reader and say below the table why a value is missing.
 
-#include <Canonique/Runner/BenchmarkReport.hpp>
-#include <Canonique/Runner/BenchmarkRows.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -14,6 +12,9 @@
 #include <locale>
 #include <sstream>
 #include <utility>
+
+#include "BenchmarkReport.hpp"
+#include "BenchmarkRows.hpp"
 
 namespace Canonique::Catch3::Runner
 {

@@ -6,13 +6,14 @@
 /// BenchGroup, and their results back to standard output.
 
 #include <Canonique/Catch3/Benchmark/Settings.hpp>
-#include <Progmasoft/Runner/Expected.hpp>
-#include <Progmasoft/Runner/Json.hpp>
 #include <cstdio>
 #include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "../../Progmasoft/Runner/Expected.hpp"
+#include "../../Progmasoft/Runner/Json.hpp"
 
 namespace Progmasoft::Catch3
 {

@@ -5,9 +5,10 @@
 // What the writers of the tables and of CSV read from a catch3-bench
 // document. Not part of the interface.
 
-#include <Progmasoft/Runner/Json.hpp>
 #include <string_view>
 #include <vector>
+
+#include "../../Progmasoft/Runner/Json.hpp"
 
 namespace Canonique::Catch3::Runner
 {

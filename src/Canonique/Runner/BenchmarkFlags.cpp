@@ -1,12 +1,13 @@
 // Copyright (c) 2027 Canonique.
 // SPDX-License-Identifier: LGPL-3.0-or-later
-#include <Canonique/Runner/BenchmarkFlags.hpp>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <optional>
 #include <utility>
+
+#include "BenchmarkFlags.hpp"
 
 namespace Canonique::Catch3::Runner
 {
@@ -24,8 +25,9 @@ namespace Canonique::Catch3::Runner
         constexpr double kMaximumSeconds = 3600.0;
         constexpr std::uint64_t kMaximumCpu = 65535;
 
-        /// The values of the source being read.
+        /// The values of the source being read, for the caller to change.
         BenchValues &
+        // cppcheck-suppress constParameterReference
         Values(Options &options)
         {
             return options.bench.readingProject

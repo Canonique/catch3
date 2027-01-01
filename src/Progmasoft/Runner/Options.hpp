@@ -4,7 +4,7 @@
 
 #include "Expected.hpp"
 
-#include <Canonique/Runner/BenchmarkRunner.hpp>
+#include "../../Canonique/Runner/BenchmarkRunner.hpp"
 
 #include <chrono>
 #include <cstdint>

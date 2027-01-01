@@ -4,11 +4,12 @@
 
 /// The --bench options, for the runner's table of options.
 
-#include <Progmasoft/Runner/Expected.hpp>
-#include <Progmasoft/Runner/Options.hpp>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "../../Progmasoft/Runner/Expected.hpp"
+#include "../../Progmasoft/Runner/Options.hpp"
 
 namespace Canonique::Catch3::Runner
 {

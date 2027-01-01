@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #include "Options.hpp"
 
-#include <Canonique/Runner/BenchmarkFlags.hpp>
+#include "../../Canonique/Runner/BenchmarkFlags.hpp"
 #include <algorithm>
 #include <clocale>
 #include <cmath>
