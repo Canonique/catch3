@@ -495,7 +495,7 @@ meson setup build/meson --vsenv -Dtests=true -Dinstall=false
 meson compile -C build/meson
 meson test -C build/meson --print-errorlogs
 
-# Xmake and Premake, deprecated: not tested, and without the APIs added from now on
+# Xmake and Premake, deprecated: not tested, and without new APIs
 xmake build ProgmasoftPropertyTests
 premake5 vs2022
 ```
