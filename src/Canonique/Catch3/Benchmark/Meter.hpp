@@ -193,11 +193,12 @@ namespace Canonique::Catch3
         private:
             static constexpr bool kOverAligned
                 = alignof(State) > __STDCPP_DEFAULT_NEW_ALIGNMENT__;
+            static constexpr std::size_t kStateBytes = sizeof(State);
 
             [[nodiscard]] char *
             Slot(std::size_t index) noexcept
             {
-                return static_cast<char *>(storage_) + index * sizeof(State);
+                return static_cast<char *>(storage_) + index * kStateBytes;
             }
 
             [[nodiscard]] State *

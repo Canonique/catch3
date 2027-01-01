@@ -176,7 +176,7 @@ TEST_CASE("No thread tears down while another still works",
         .run([&](BenchMeter &meter) {
             const int before = worked.load() / (kThreads * kIterations);
             meter.measure(
-                [before] {
+                [&, before] {
                     return (before + 1) * kThreads * kIterations;
                 },
                 [&](int &) {
