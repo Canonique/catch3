@@ -174,6 +174,7 @@ add_executable(ProgmasoftSelfTest
   Canonique/Approval.tests.cpp
   Canonique/BenchmarkAffinity.tests.cpp
   Canonique/BenchmarkAllocations.tests.cpp
+  Canonique/BenchmarkBaseline.tests.cpp
   Canonique/BenchmarkBench.tests.cpp
   Canonique/BenchmarkClock.tests.cpp
   Canonique/BenchmarkCompare.tests.cpp
@@ -181,8 +182,10 @@ add_executable(ProgmasoftSelfTest
   Canonique/BenchmarkCounters.tests.cpp
   Canonique/BenchmarkDiagnosis.tests.cpp
   Canonique/BenchmarkEnvironment.tests.cpp
+  Canonique/BenchmarkGate.tests.cpp
   Canonique/BenchmarkMeter.tests.cpp
   Canonique/BenchmarkOptimizer.tests.cpp
+  Canonique/BenchmarkPool.tests.cpp
   Canonique/BenchmarkReport.tests.cpp
   Canonique/BenchmarkRunner.tests.cpp
   Canonique/BenchmarkSchedule.tests.cpp

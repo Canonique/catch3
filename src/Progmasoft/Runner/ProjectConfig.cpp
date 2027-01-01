@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Progmasoft.
+// Copyright (c) 2027 Canonique.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #include <cmath>
 #include <cstdint>
@@ -110,6 +111,7 @@ namespace Progmasoft::Catch3::Runner
                 { "bench-threshold", ValueKind::kNumber },
                 { "bench-confidence", ValueKind::kNumber },
                 { "bench-format", ValueKind::kWord },
+                { "bench-processes", ValueKind::kCount },
                 // History and analysis.
                 { "history", ValueKind::kPathOrFalse },
                 { "property-database", ValueKind::kPath },
@@ -132,6 +134,7 @@ namespace Progmasoft::Catch3::Runner
 
         /// Options that describe one run rather than a project.
         constexpr std::string_view kCommandLineOnly[] = {
+            "bench-baseline",
             "section",
             "generator-index",
             "path-filter",

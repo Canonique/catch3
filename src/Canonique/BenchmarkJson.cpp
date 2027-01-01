@@ -356,6 +356,17 @@ namespace Canonique::Catch3::Detail
                 budgets.Append(Budget(budget));
             }
             object.Set("budgets", std::move(budgets));
+            // Last, so that what is read by eye comes first. A comparison with
+            // this run needs them.
+            JsonValue samples = JsonValue::Array();
+            for (const double sample : result.samples)
+            {
+                if (std::isfinite(sample))
+                {
+                    samples.Append(sample);
+                }
+            }
+            object.Set("sampleNanoseconds", std::move(samples));
             return object;
         }
 
@@ -389,6 +400,18 @@ namespace Canonique::Catch3::Detail
             return cell;
         }
     } // namespace
+
+    void
+    SetBenchTimeMembers(JsonValue &result, const BenchResult &from)
+    {
+        SetTime(result, from);
+    }
+
+    void
+    SetBenchComparisonMembers(JsonValue &result, const BenchResult &from)
+    {
+        SetComparison(result, from);
+    }
 
     JsonValue
     BenchEntryJson(const BenchReport &report)

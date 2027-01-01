@@ -1,9 +1,11 @@
 // Copyright (c) 2026 Progmasoft.
+// Copyright (c) 2027 Canonique.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // A test binary whose tests misbehave on purpose. The runner's integration
 // tests start it and check what the runner made of each misbehaviour.
 
+#include <Canonique/BenchmarkEngine.hpp>
 #include <Canonique/Catch3/Benchmark.hpp>
 #include <Canonique/Catch3/Fixture.hpp>
 #include <Progmasoft/Catch3/Matchers/String.hpp>
@@ -11,6 +13,7 @@
 #include <Progmasoft/Catch3/Runner.hpp>
 #include <Progmasoft/Catch3/TestMacros.hpp>
 #include <chrono>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -66,6 +69,81 @@ namespace
         std::ofstream output(file, std::ios::trunc);
         output << count + 1;
         return count;
+    }
+
+    /// Time that passes only as a gate fixture says, so that its results
+    /// depend on no speed.
+    class FixtureClock final: public Canonique::Catch3::BenchmarkClock
+    {
+    public:
+        std::int64_t
+        Now() noexcept override
+        {
+            return time_;
+        }
+
+        void
+        Advance(std::int64_t nanoseconds) noexcept
+        {
+            time_ += nanoseconds;
+        }
+
+    private:
+        std::int64_t time_ = 1000;
+    };
+
+    /// The machine of the gate fixtures: its own clock, without costs to take
+    /// off, and otherwise what a run of the program has.
+    class FixtureMachine final: public Canonique::Catch3::Detail::BenchSystem
+    {
+    public:
+        FixtureClock clock;
+
+        Canonique::Catch3::BenchmarkClock &
+        Clock() noexcept override
+        {
+            return clock;
+        }
+
+        std::optional<Canonique::Catch3::ClockCalibration>
+        Calibration() override
+        {
+            return Canonique::Catch3::ClockCalibration{};
+        }
+
+        const Canonique::Catch3::BenchSettings &
+        Settings() const noexcept override
+        {
+            return real_.Settings();
+        }
+
+        void
+        Publish(const Canonique::Catch3::BenchReport &report) override
+        {
+            real_.Publish(report);
+        }
+
+    private:
+        Canonique::Catch3::Detail::SteadyBenchSystem real_;
+    };
+
+    /// A benchmark whose iteration takes what CATCH3_FIXTURE_BENCH_NS says,
+    /// 100 ns by default. One process in turn is a nanosecond or two slower,
+    /// as processes differ.
+    void
+    MeasureOnFixtureMachine(const std::string &name)
+    {
+        const auto text = Environment("CATCH3_FIXTURE_BENCH_NS");
+        const std::int64_t cost
+            = (text ? std::stoll(*text) : 100) + CountRun(name) % 3;
+        FixtureMachine machine;
+        std::int64_t calls = 0;
+        Canonique::Catch3::Bench(name, machine)
+            .epochs(12)
+            .iterations(4)
+            .run([&] {
+                machine.clock.Advance(cost + (calls++ / 4) % 3);
+            });
     }
 
     bool polluted = false;
@@ -479,4 +557,44 @@ BENCHMARK_CASE("fixture benchmark budget", "[benchfixture]")
         .expectZeroAllocations()
         .run([] {
         });
+}
+
+// For the tests of baselines, of the gate and of --bench-processes. They
+// measure only when those tests say how long their work takes, so that a run
+// of every benchmark of this binary has the results it had without them.
+BENCHMARK_CASE("fixture gate", "[gatefixture]")
+{
+    if (!Environment("CATCH3_FIXTURE_BENCH_NS"))
+    {
+        return;
+    }
+    MeasureOnFixtureMachine("gate");
+    if (Environment("CATCH3_FIXTURE_BENCH_EXTRA"))
+    {
+        MeasureOnFixtureMachine("extra");
+    }
+}
+
+BENCHMARK_CASE("fixture gate failing", "[gatefail]")
+{
+    if (!Environment("CATCH3_FIXTURE_BENCH_NS"))
+    {
+        return;
+    }
+    const int run = CountRun("gate-failing-processes");
+    MeasureOnFixtureMachine("failing");
+    if (run == 1)
+    {
+        FAIL("the second process of this benchmark fails");
+    }
+}
+
+// A benchmark in a test that does not say it is one.
+TEST_CASE("fixture gate untagged", "[.][gateuntagged]")
+{
+    if (Environment("CATCH3_FIXTURE_BENCH_NS"))
+    {
+        MeasureOnFixtureMachine("untagged");
+    }
+    SUCCEED();
 }

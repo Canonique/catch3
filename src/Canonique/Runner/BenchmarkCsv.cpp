@@ -102,6 +102,30 @@ namespace Canonique::Catch3::Runner
             const JsonValue &result = *row.result;
             const JsonValue &allocations = result["allocations"];
             const JsonValue &comparison = result["comparison"];
+            const JsonValue &against = result["baselineRun"];
+            std::string lowest;
+            std::string highest;
+            double low = 0.0;
+            double high = 0.0;
+            for (const auto &median : result["processMedians"].Items())
+            {
+                const double value = median.AsNumber();
+                if (lowest.empty() || value < low)
+                {
+                    low = value;
+                    lowest = median.ToString();
+                }
+                if (highest.empty() || value > high)
+                {
+                    high = value;
+                    highest = median.ToString();
+                }
+            }
+            std::string processes = Exact(entry, "processes");
+            if (processes.empty())
+            {
+                processes = "1";
+            }
             const auto counted = [&](std::string_view name) {
                 return Exact(Counted(result, name), "perIteration");
             };
@@ -175,6 +199,18 @@ namespace Canonique::Catch3::Runner
                 { "effect_size", Exact(comparison, "effectSize") },
                 { "comparison_reason", comparisonReason },
                 { "budgets", BudgetsVerdict(result) },
+                { "processes", processes },
+                { "process_median_min_ns", lowest },
+                { "process_median_max_ns", highest },
+                { "saved_verdict", Exact(against, "verdict") },
+                { "saved_ns_per_iteration",
+                  Exact(against, "nanosecondsPerIteration") },
+                { "saved_relative_change", Exact(against, "relativeChange") },
+                { "saved_relative_lower", Exact(against, "relativeLower") },
+                { "saved_relative_upper", Exact(against, "relativeUpper") },
+                { "saved_p_value", Exact(against, "pValue") },
+                { "saved_effect_size", Exact(against, "effectSize") },
+                { "saved_reason", Exact(against, "reason") },
             };
         }
     } // namespace

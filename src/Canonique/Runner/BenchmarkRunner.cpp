@@ -4,14 +4,20 @@
 // The single-file distribution has the runner but not the benchmark engine, so
 // what calls into the engine is left out there.
 
+#include <Canonique/Catch3/Detail/PathText.hpp>
 #include <Progmasoft/Catch3/Results.hpp>
+#include <algorithm>
 #include <cstddef>
 #include <iostream>
+#include <iterator>
+#include <set>
+#include <system_error>
 #include <utility>
 
 #include "../../Progmasoft/Runner/Options.hpp"
 #include "../../Progmasoft/Runner/Protocol.hpp"
 #include "BenchmarkReport.hpp"
+#include "BenchmarkRows.hpp"
 #include "BenchmarkRunner.hpp"
 
 #if !defined(CATCH_AMALGAMATED_HPP_INCLUDED)
@@ -126,32 +132,68 @@ namespace Canonique::Catch3::Runner
                        : BenchCounterMode::kAuto;
         }
 
-        /// The reports of the run. One that cannot be read counts in
-        /// `broken`.
+        /// The entries of one attempt. A report that cannot be read counts
+        /// in `broken`.
+        std::vector<JsonValue>
+        AttemptEntries(const Progmasoft::Catch3::Attempt &attempt,
+                       std::size_t &broken)
+        {
+            std::vector<JsonValue> entries;
+            for (const std::string &text : attempt.benchmarkReports)
+            {
+                auto report = Progmasoft::Catch3::Runner::ParseJson(
+                    text,
+                    Progmasoft::Catch3::Runner::JsonNumbers::kKeepText);
+                if (!report)
+                {
+                    ++broken;
+                    continue;
+                }
+                entries.push_back(std::move(*report));
+            }
+            return entries;
+        }
+
+        /// Those of a test: of its last attempt, or, when it ran in several
+        /// processes, one entry for each benchmark over all of them.
+        std::vector<JsonValue>
+        TestEntries(const Progmasoft::Catch3::TestResult &test,
+                    std::size_t &broken)
+        {
+#if !defined(CATCH_AMALGAMATED_HPP_INCLUDED)
+            std::vector<std::vector<JsonValue>> processes;
+            for (const auto &attempt : test.attempts)
+            {
+                if (attempt.benchmarkProcess)
+                {
+                    auto entries = AttemptEntries(attempt, broken);
+                    if (!entries.empty())
+                    {
+                        processes.push_back(std::move(entries));
+                    }
+                }
+            }
+            if (!processes.empty())
+            {
+                return Detail::PoolBenchEntries(processes);
+            }
+#endif
+            return test.attempts.empty()
+                       ? std::vector<JsonValue>{}
+                       : AttemptEntries(test.attempts.back(), broken);
+        }
+
         std::vector<JsonValue>
         Entries(const Progmasoft::Catch3::RunResult &run, std::size_t &broken)
         {
             std::vector<JsonValue> entries;
             for (const auto &test : run.tests)
             {
-                if (test.attempts.empty())
+                for (const JsonValue &report : TestEntries(test, broken))
                 {
-                    continue;
-                }
-                for (const std::string &text :
-                     test.attempts.back().benchmarkReports)
-                {
-                    auto report = Progmasoft::Catch3::Runner::ParseJson(
-                        text,
-                        Progmasoft::Catch3::Runner::JsonNumbers::kKeepText);
-                    if (!report)
-                    {
-                        ++broken;
-                        continue;
-                    }
                     JsonValue entry = JsonValue::Object();
                     entry.Set("test", ValidUtf8(test.name));
-                    for (const auto &[name, value] : report->Members())
+                    for (const auto &[name, value] : report.Members())
                     {
                         entry.Set(name, value);
                     }
@@ -160,7 +202,183 @@ namespace Canonique::Catch3::Runner
             }
             return entries;
         }
+
+        /// The document of a run: its entries and what a later comparison with
+        /// it has to know.
+        JsonValue
+        RunDocument(const Options &options,
+                    std::string_view binary,
+                    const std::string &commit,
+                    std::vector<JsonValue> entries)
+        {
+            JsonValue run = JsonValue::Object();
+            if (!commit.empty())
+            {
+                run.Set("commit", ValidUtf8(commit));
+            }
+            run.Set("processes", options.bench.processes);
+#if !defined(CATCH_AMALGAMATED_HPP_INCLUDED)
+            run.Set("platform", Detail::BenchPlatformJson());
+#endif
+            JsonValue document = BenchDocument(binary, std::move(entries));
+            // "benchmarks" stays last: what describes the run reads first.
+            auto &members = document.MutableMembers();
+            auto &added = run.MutableMembers();
+            members.insert(std::prev(members.end()),
+                           std::make_move_iterator(added.begin()),
+                           std::make_move_iterator(added.end()));
+            return document;
+        }
+
+        /// The tests whose benchmarks may be slower without failing the run.
+        std::set<std::string>
+        Excused(const Options &options,
+                const Progmasoft::Catch3::RunResult &run)
+        {
+            std::set<std::string> tests;
+            if (options.quarantine
+                != Progmasoft::Catch3::Runner::QuarantineMode::kReport)
+            {
+                for (const auto &test : run.tests)
+                {
+                    if (test.quarantined)
+                    {
+                        tests.insert(ValidUtf8(test.name));
+                    }
+                }
+            }
+            return tests;
+        }
+
+        std::vector<Progmasoft::Catch3::Runner::BenchTimeRecord>
+        Records(const JsonValue &document)
+        {
+            std::vector<Progmasoft::Catch3::Runner::BenchTimeRecord> records;
+            BenchIdentities identities;
+            const JsonValue *entry = nullptr;
+            for (const Row &row : Rows(document))
+            {
+                if (row.entry != entry)
+                {
+                    entry = row.entry;
+                    identities.Entry(*entry);
+                }
+                const auto identity = identities.Result(*row.cell, *row.result);
+                const JsonValue &time
+                    = (*row.result)["nanosecondsPerIteration"];
+                if (!time.IsNumber())
+                {
+                    continue;
+                }
+                Progmasoft::Catch3::Runner::BenchTimeRecord record;
+                record.name = identity.label;
+                record.nanoseconds = time.AsNumber();
+                record.samples = static_cast<std::size_t>(
+                    (*row.result)["samples"].AsUnsigned());
+                record.processes = static_cast<std::size_t>(
+                    (*row.entry)["processes"].AsUnsigned(1));
+                records.push_back(std::move(record));
+            }
+            return records;
+        }
+
+        void
+        Say(std::FILE *console, const std::string &line)
+        {
+            const std::string text = "Catch3: " + line + "\n";
+            static_cast<void>(
+                std::fwrite(text.data(), 1, text.size(), console));
+            static_cast<void>(std::fflush(console));
+        }
+
+        /// What of a comparison has to be said beside the report: everything
+        /// when no table shows it, and always what fails the run.
+        void
+        SayComparison(const BenchComparisonSummary &summary,
+                      const std::string &source,
+                      bool tabled,
+                      std::FILE *console)
+        {
+            const std::string against = "the baseline '" + source + "'";
+            if (!tabled)
+            {
+                Say(console,
+                    std::to_string(summary.compared) + " result(s) compared "
+                        + "with " + against);
+                for (const std::string &warning : summary.warnings)
+                {
+                    Say(console, "warning: " + warning);
+                }
+                if (!summary.onlyCurrent.empty())
+                {
+                    Say(console,
+                        "not in the baseline: " + Listed(summary.onlyCurrent));
+                }
+                if (!summary.onlyBaseline.empty())
+                {
+                    Say(console,
+                        "only in the baseline: "
+                            + Listed(summary.onlyBaseline));
+                }
+            }
+            if (!summary.quarantined.empty())
+            {
+                Say(console,
+                    "slower than " + against
+                        + ", in quarantine: " + Listed(summary.quarantined));
+            }
+            if (!summary.regressions.empty())
+            {
+                Say(console,
+                    "slower than " + against + ": "
+                        + Listed(summary.regressions));
+            }
+        }
     } // namespace
+
+    Progmasoft::Catch3::Runner::Expected<BenchGate>
+    PrepareBenchGate(const Options &options,
+                     const std::filesystem::path &directory,
+                     std::string_view binary)
+    {
+        BenchGate gate;
+        gate.request = options.bench.baseline;
+        switch (gate.request.action)
+        {
+            case BenchBaselineAction::kNone:
+                return gate;
+            case BenchBaselineAction::kSave:
+                gate.file
+                    = BenchBaselineFile(directory, binary, gate.request.value);
+                return gate;
+            case BenchBaselineAction::kCompare:
+            {
+                gate.file
+                    = BenchBaselineFile(directory, binary, gate.request.value);
+                std::error_code error;
+                if (!std::filesystem::exists(gate.file, error))
+                {
+                    return Error{
+                        "there is no baseline '" + gate.request.value + "' at '"
+                        + Canonique::Catch3::Detail::PathText(gate.file)
+                        + "'; make one with --bench-baseline=save:"
+                        + gate.request.value
+                    };
+                }
+                break;
+            }
+            case BenchBaselineAction::kFile:
+                gate.file = gate.request.value;
+                break;
+        }
+        auto baseline = LoadBenchBaseline(gate.file);
+        if (!baseline)
+        {
+            return baseline.GetError();
+        }
+        gate.baseline = std::move(*baseline);
+        return gate;
+    }
 
     Status
     FinishBenchOptions(Options &options)
@@ -198,6 +416,40 @@ namespace Canonique::Catch3::Runner
             }
         }
 #endif
+#if defined(CATCH_AMALGAMATED_HPP_INCLUDED)
+        // There is no engine to pool or to compare with.
+        if ((options.bench.processesTyped && options.bench.processes > 1U)
+            || options.bench.baseline.action != BenchBaselineAction::kNone)
+        {
+            return Error{ "--bench-processes and --bench-baseline need the "
+                          "benchmark engine, which the single-file "
+                          "distribution does not have" };
+        }
+        options.bench.processes = 1;
+#endif
+        if (options.mode == Mode::kRun && options.bench.processes > 1U)
+        {
+            // Both run a test where no process can be started for it, or
+            // make of its processes something else.
+            const char *other = nullptr;
+            if (options.inProcess)
+            {
+                other = "--in-process, which --break also sets";
+            }
+            else if (options.repeat > 1U)
+            {
+                other = "--repeat";
+            }
+            if (other != nullptr)
+            {
+                if (options.bench.processesTyped)
+                {
+                    return Error{ "--bench-processes cannot be used with "
+                                  + std::string{ other } };
+                }
+                options.bench.processes = 1;
+            }
+        }
         if (options.bench.only)
         {
             if (options.testSpecs.empty())
@@ -269,6 +521,82 @@ namespace Canonique::Catch3::Runner
     }
 
     void
+    BenchOutput::Use(BenchGate gate, std::string commit)
+    {
+        gate_ = std::move(gate);
+        commit_ = std::move(commit);
+    }
+
+    void
+    BenchOutput::Mark(Progmasoft::Catch3::RunResult &run) const
+    {
+        for (auto &test : run.tests)
+        {
+            if (const auto found = slower_.find(ValidUtf8(test.name));
+                found != slower_.end())
+            {
+                test.benchmarkRegressions = found->second;
+            }
+        }
+    }
+
+    void
+    BenchOutput::Save(const Progmasoft::Catch3::RunResult &run,
+                      const JsonValue &document,
+                      std::size_t broken,
+                      std::FILE *console)
+    {
+        // A run that failed may have left benchmarks out, and a baseline
+        // without them would pass them by from then on.
+        const bool failed
+            = broken > 0
+              || std::any_of(run.tests.begin(),
+                             run.tests.end(),
+                             [](const auto &test) {
+                                 return Progmasoft::Catch3::IsFailure(
+                                     test.outcome);
+                             });
+        if (failed)
+        {
+            Say(console,
+                "the baseline '" + gate_.request.value
+                    + "' was not saved, because the run failed");
+            return;
+        }
+        // Every shard would write the file with its own part of the tests,
+        // and the last one would win.
+        if (run.shardCount > 1)
+        {
+            ok_ = false;
+            Say(console,
+                "the baseline '" + gate_.request.value
+                    + "' was not saved: a shard runs only a part of the tests");
+            return;
+        }
+        if (Rows(document).empty())
+        {
+            Say(console,
+                "the baseline '" + gate_.request.value
+                    + "' was not saved: no benchmark has a result");
+            return;
+        }
+        if (auto status = SaveBenchBaseline(gate_.file, document); !status)
+        {
+            ok_ = false;
+            Say(console,
+                "the baseline '" + gate_.request.value
+                    + "' was not saved: " + status.GetError().Message());
+            return;
+        }
+        if (options_.verbosity != Progmasoft::Catch3::Runner::Verbosity::kQuiet)
+        {
+            Say(console,
+                "saved the baseline '" + gate_.request.value + "' to "
+                    + Canonique::Catch3::Detail::PathText(gate_.file));
+        }
+    }
+
+    void
     BenchOutput::Report(const Progmasoft::Catch3::RunResult &run,
                         std::FILE *console)
     {
@@ -287,6 +615,24 @@ namespace Canonique::Catch3::Runner
             static_cast<void>(
                 std::fwrite(text.data(), 1, text.size(), console));
         }
+        JsonValue document
+            = RunDocument(options_, run.binary, commit_, std::move(entries));
+        const bool results = !Rows(document).empty();
+        std::optional<BenchComparisonSummary> compared;
+        std::string source;
+        if (gate_.baseline)
+        {
+            source = Visible(gate_.request.value);
+            compared = CompareBenchDocument(document,
+                                            *gate_.baseline,
+                                            source,
+                                            Excused(options_, run));
+            regressed_ = !compared->regressions.empty();
+            slower_ = compared->regressedTests;
+        }
+        history_ = Records(document);
+
+        bool tabled = false;
         if (format == BenchReportFormat::kConsole)
         {
             // A quiet run says nothing about the benchmarks that happen to
@@ -295,36 +641,40 @@ namespace Canonique::Catch3::Runner
                 = options_.verbosity
                       != Progmasoft::Catch3::Runner::Verbosity::kQuiet
                   || options_.bench.only;
-            if (wanted && !entries.empty())
+            if (wanted && results)
             {
-                const std::string text
-                    = BenchTable(BenchDocument(run.binary, std::move(entries)),
-                                 counters);
+                const std::string text = BenchTable(document, counters);
                 static_cast<void>(
                     std::fwrite(text.data(), 1, text.size(), console));
                 static_cast<void>(std::fflush(console));
+                tabled = true;
             }
-            return;
         }
-        if (saved_ < 0)
+        else if (saved_ >= 0)
         {
-            return;
+            std::string text;
+            if (format == BenchReportFormat::kJson)
+            {
+                text = document.ToPrettyString();
+            }
+            else if (format == BenchReportFormat::kMarkdown)
+            {
+                text = BenchMarkdown(document, counters);
+                tabled = results;
+            }
+            else
+            {
+                text = BenchCsv(document);
+            }
+            ok_ = WriteAll(saved_, text) && ok_;
         }
-        const JsonValue document
-            = BenchDocument(run.binary, std::move(entries));
-        std::string text;
-        if (format == BenchReportFormat::kJson)
+        if (compared)
         {
-            text = document.ToPrettyString();
+            SayComparison(*compared, source, tabled, console);
         }
-        else if (format == BenchReportFormat::kMarkdown)
+        if (gate_.request.action == BenchBaselineAction::kSave)
         {
-            text = BenchMarkdown(document, counters);
+            Save(run, document, broken, console);
         }
-        else
-        {
-            text = BenchCsv(document);
-        }
-        ok_ = WriteAll(saved_, text) && ok_;
     }
 } // namespace Canonique::Catch3::Runner

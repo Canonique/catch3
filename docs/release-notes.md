@@ -7,6 +7,7 @@ based on Catch2 3.16.1; Catch2's own history is in
 [its release notes](https://github.com/catchorg/Catch2/blob/devel/docs/release-notes.md).
 
 **Contents**<br>
+[Unreleased](#unreleased)<br>
 [0.8.2](#082)<br>
 [0.8.1](#081)<br>
 [0.8.0](#080)<br>
@@ -20,6 +21,16 @@ based on Catch2 3.16.1; Catch2's own history is in
 [0.2.0](#020)<br>
 [0.1.0](#010)<br>
 
+## Unreleased
+
+### Features
+
+* Micro-benchmarks can run in several processes (`--bench-processes=N`),
+  be compared with a saved run (`--bench-baseline=save:NAME`, `compare:NAME`
+  or a report file) and fail the run when one got slower, with exit code 42
+  and a `benchmark-regression` failure in the JUnit report. See
+  [Benchmark options and reports](benchmark-reports.md#top).
+* The run history keeps the times of the benchmarks of each run.
 
 ## 0.8.2
 

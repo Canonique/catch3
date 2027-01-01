@@ -5,6 +5,9 @@
 // What the writers of the tables and of CSV read from a catch3-bench
 // document. Not part of the interface.
 
+#include <algorithm>
+#include <cstddef>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -43,6 +46,24 @@ namespace Canonique::Catch3::Runner
     Has(const JsonValue &object, std::string_view key)
     {
         return !object[key].IsNull();
+    }
+
+    /// The first names, and how many more there are.
+    inline std::string
+    Listed(const std::vector<std::string> &names)
+    {
+        constexpr std::size_t kShown = 20;
+        std::string text;
+        for (std::size_t index = 0; index < std::min(names.size(), kShown);
+             ++index)
+        {
+            text += (index == 0 ? "" : "; ") + names[index];
+        }
+        if (names.size() > kShown)
+        {
+            text += "; and " + std::to_string(names.size() - kShown) + " more";
+        }
+        return text;
     }
 
     /// The counter of that name in a result; null when it has none.

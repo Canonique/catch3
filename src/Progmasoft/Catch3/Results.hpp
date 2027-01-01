@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Progmasoft.
+// Copyright (c) 2027 Canonique.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #pragma once
 
@@ -140,6 +141,9 @@ namespace Progmasoft::Catch3
         /// The runs of Bench and BenchGroup, each a catch3-bench entry in
         /// JSON.
         std::vector<std::string> benchmarkReports;
+        /// Whether this is one of the processes of --bench-processes, whose
+        /// reports are pooled.
+        bool benchmarkProcess = false;
         std::vector<SectionRecord> sections;
         /// What the test wrote to std::cout and std::cerr, captured.
         std::string standardOutput;
@@ -192,6 +196,10 @@ namespace Progmasoft::Catch3
         std::vector<std::string> analysis;
         /// A command line that runs the failure again the way it happened.
         std::string replayCommand;
+        /// The benchmark results of this test that are slower than in the
+        /// baseline and so fail the run, one line each. The outcome stays
+        /// that of the test's assertions; the reports say both.
+        std::vector<std::string> benchmarkRegressions;
         std::vector<Attempt> attempts;
         std::int64_t predictedDurationMicroseconds = 0;
         double predictedFailureProbability = 0.0;

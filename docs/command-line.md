@@ -126,6 +126,8 @@ reports](benchmark-reports.md#top).
 | `--bench-threshold=PCT` | the smallest difference from a baseline that counts |
 | `--bench-confidence=X` | the confidence of the intervals |
 | `--bench-format=FORMAT` | `console` (default), `json`, `markdown` or `csv` |
+| `--bench-processes=N` | measure each benchmark in N fresh processes and pool their samples (default 1) |
+| `--bench-baseline=WHAT` | `save:NAME`, `compare:NAME` or a report file; a slower benchmark fails the run |
 
 
 ## History and analysis

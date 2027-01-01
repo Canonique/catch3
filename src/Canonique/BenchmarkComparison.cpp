@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "BenchmarkMath.hpp"
+#include "BenchmarkResampling.hpp"
 
 namespace Canonique::Catch3
 {
@@ -209,13 +210,7 @@ namespace Canonique::Catch3
             return value;
         }
 
-        /// A sorted side in which each value occurs `weights[i]` times, as a
-        /// resample does.
-        struct WeightedSide final
-        {
-            const std::vector<double> *values = nullptr;
-            const std::vector<std::uint64_t> *weights = nullptr;
-        };
+        using Detail::WeightedSide;
 
         /// The number of pairs whose difference candidate - baseline is at
         /// most `bound`, in linear time.
@@ -271,8 +266,24 @@ namespace Canonique::Catch3
             return smallest;
         }
 
-        /// The median of all differences candidate - baseline without ever
-        /// holding them: a bisection over the doubles for the middle one.
+        /// Fill `weights` with how often each sample is drawn when as many as
+        /// there are get drawn with replacement.
+        void
+        DrawWeights(BenchmarkRandom &random,
+                    std::vector<std::uint64_t> &weights) noexcept
+        {
+            std::fill(weights.begin(), weights.end(), 0U);
+            for (std::size_t draw = 0; draw < weights.size(); ++draw)
+            {
+                ++weights[static_cast<std::size_t>(
+                    random.Below(weights.size()))];
+            }
+        }
+    } // namespace
+
+    namespace Detail
+    {
+        // A bisection over the doubles finds the middle difference.
         [[nodiscard]] double
         MedianDifference(const WeightedSide &baseline,
                          const WeightedSide &candidate,
@@ -313,7 +324,6 @@ namespace Canonique::Catch3
             return 0.5 * (first + second);
         }
 
-        /// The median of a sorted side with weights that add up to `total`.
         [[nodiscard]] double
         WeightedMedian(const WeightedSide &side, std::uint64_t total) noexcept
         {
@@ -333,27 +343,12 @@ namespace Canonique::Catch3
             return lower + 0.5 * (upper - lower);
         }
 
-        /// Fill `weights` with how often each sample is drawn when as many as
-        /// there are get drawn with replacement.
-        void
-        DrawWeights(BenchmarkRandom &random,
-                    std::vector<std::uint64_t> &weights) noexcept
-        {
-            std::fill(weights.begin(), weights.end(), 0U);
-            for (std::size_t draw = 0; draw < weights.size(); ++draw)
-            {
-                ++weights[static_cast<std::size_t>(
-                    random.Below(weights.size()))];
-            }
-        }
-
-        /// The interval of `estimates` that leaves `tail` on each side.
         [[nodiscard]] std::pair<double, double>
         PercentileInterval(std::vector<double> &estimates, double tail)
         {
             std::sort(estimates.begin(), estimates.end());
-            return { Detail::SortedQuantile(estimates, tail),
-                     Detail::SortedQuantile(estimates, 1.0 - tail) };
+            return { SortedQuantile(estimates, tail),
+                     SortedQuantile(estimates, 1.0 - tail) };
         }
 
         [[nodiscard]] bool
@@ -387,7 +382,14 @@ namespace Canonique::Catch3
             }
             return ComparisonVerdict::kUndecided;
         }
-    } // namespace
+    } // namespace Detail
+
+    using Detail::IsValid;
+    using Detail::Judge;
+    using Detail::MedianDifference;
+    using Detail::PercentileInterval;
+    using Detail::WeightedMedian;
+    using Detail::WeightedSide;
 
     std::string_view
     EffectSizeName(EffectSize size) noexcept

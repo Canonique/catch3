@@ -23,6 +23,11 @@ namespace Canonique::Catch3::Runner
     [[nodiscard]] std::string
     ValidUtf8(std::string_view text);
 
+    /// A name on one line: control characters show as escapes, so that a name
+    /// cannot break a table or steer a terminal.
+    [[nodiscard]] std::string
+    Visible(std::string_view text);
+
     /// The catch3-bench document over `entries`, each with its "test".
     [[nodiscard]] Progmasoft::Catch3::Runner::JsonValue
     BenchDocument(std::string_view binary,
@@ -37,6 +42,14 @@ namespace Canonique::Catch3::Runner
     [[nodiscard]] std::string
     BenchMarkdown(const Progmasoft::Catch3::Runner::JsonValue &document,
                   BenchCounterMode counters);
+
+    /// What a report of failures says of one result that is slower than in
+    /// the baseline `source`. `against` is its "baselineRun".
+    [[nodiscard]] std::string
+    BenchRegressionLine(std::string_view label,
+                        std::string_view source,
+                        double nanoseconds,
+                        const Progmasoft::Catch3::Runner::JsonValue &against);
 
     /// One line for each result, with the same columns for every run
     /// (RFC 4180).
