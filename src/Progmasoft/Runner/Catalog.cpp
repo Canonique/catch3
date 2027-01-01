@@ -13,6 +13,7 @@
 
 #include "Catalog.hpp"
 #include "Hash.hpp"
+#include "Options.hpp"
 
 namespace Progmasoft::Catch3::Runner
 {
@@ -487,5 +488,21 @@ namespace Progmasoft::Catch3::Runner
             }
         }
         return selected;
+    }
+
+    void
+    Catalog::KeepBenchmarks(const Options &options,
+                            std::vector<std::size_t> &selected) const
+    {
+        if (!options.bench.only)
+        {
+            return;
+        }
+        selected.erase(std::remove_if(selected.begin(),
+                                      selected.end(),
+                                      [this](std::size_t index) {
+                                          return !tests_[index].benchmark;
+                                      }),
+                       selected.end());
     }
 } // namespace Progmasoft::Catch3::Runner

@@ -183,6 +183,8 @@ add_executable(ProgmasoftSelfTest
   Canonique/BenchmarkEnvironment.tests.cpp
   Canonique/BenchmarkMeter.tests.cpp
   Canonique/BenchmarkOptimizer.tests.cpp
+  Canonique/BenchmarkReport.tests.cpp
+  Canonique/BenchmarkRunner.tests.cpp
   Canonique/BenchmarkSchedule.tests.cpp
   Canonique/BenchmarkStats.tests.cpp
   Canonique/BenchmarkThreads.tests.cpp

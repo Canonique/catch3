@@ -96,12 +96,36 @@ Without a spec, every test runs except hidden ones, whose tags start with
 | `-e`, `--no-throw` | skip the assertions that expect exceptions |
 | `-w`, `--warn=WHAT` | fail on `no-assertions`, `unmatched-specs` or `infinite-generators` |
 | `--allow-no-tests` | succeed when no test runs |
-| `--skip-benchmarks` | do not run `BENCHMARK` blocks |
+| `--skip-benchmarks` | measure no benchmark: no `BENCHMARK` block, `Bench` or `BenchGroup` |
 | `--benchmark-samples=N` | samples per benchmark (default 100) |
 | `--benchmark-resamples=N` | bootstrap resamples (default 100000) |
 | `--benchmark-confidence-interval=X` | between 0 and 1 (default 0.95) |
 | `--benchmark-no-analysis` | report the mean of the samples without statistics |
 | `--benchmark-warmup-time=MILLISECONDS` | warm-up time per benchmark (default 100) |
+
+
+## Benchmarks
+
+A value typed here wins over what the code of a benchmark sets, which wins
+over a key of `catch3.json`. Ranges and formats are in [Benchmark options and
+reports](benchmark-reports.md#top).
+
+| Option | |
+| --- | --- |
+| `--bench` | run only the benchmarks, one at a time unless `--jobs` says otherwise |
+| `--bench-precision=PCT` | measure until the median is known to this percentage |
+| `--bench-min-time=SEC` | the shortest time each case is measured |
+| `--bench-max-time=SEC` | the longest time each case is measured, about |
+| `--bench-warmup=SEC` | run each case this long before measuring |
+| `--bench-interleave=on\|off` | whether the candidates of a group take turns |
+| `--bench-pin-cpu=N` | pin a thread that measures alone to CPU N |
+| `--bench-counters=auto\|all\|none` | the counters to read and show |
+| `--bench-alloc` | count the allocations of the measured loops |
+| `--bench-strict` | fail a benchmark when the environment disturbs it |
+| `--bench-no-assert` | fail no test for a budget |
+| `--bench-threshold=PCT` | the smallest difference from a baseline that counts |
+| `--bench-confidence=X` | the confidence of the intervals |
+| `--bench-format=FORMAT` | `console` (default), `json`, `markdown` or `csv` |
 
 
 ## History and analysis

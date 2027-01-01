@@ -321,6 +321,11 @@ namespace Progmasoft::Catch3::Runner::Scheduling
             attempt.benchmarks.push_back(BenchmarkFromJson(message));
             return false;
         }
+        if (kind == "bench-report")
+        {
+            attempt.benchmarkReports.push_back(message["report"].AsString());
+            return false;
+        }
         if (kind == "fatal")
         {
             running.fatal = true;

@@ -537,6 +537,9 @@ namespace Progmasoft::Catch3
         std::size_t assertionsFailed = 0;
         std::vector<AssertionRecord> assertions;
         std::vector<BenchmarkRecord> benchmarks;
+        /// The runs of Bench and BenchGroup, each a catch3-bench entry in
+        /// JSON.
+        std::vector<std::string> benchmarkReports;
         std::vector<SectionRecord> sections;
         /// What the test wrote to std::cout and std::cerr, captured.
         std::string standardOutput;
@@ -1045,6 +1048,8 @@ namespace Catch
 
 namespace Progmasoft::Catch3::Runner
 {
+    struct Options;
+
     /// One registered test and what its tags tell the runner.
     struct TestEntry final
     {
@@ -1139,6 +1144,11 @@ namespace Progmasoft::Catch3::Runner
         Match(const Catch::IConfig &config,
               std::vector<std::string> &unmatched) const;
 
+        /// With --bench, drops from `selected` what is no benchmark.
+        void
+        KeepBenchmarks(const Options &options,
+                       std::vector<std::size_t> &selected) const;
+
     private:
         std::vector<TestEntry> tests_;
         std::vector<Catch::TestCaseHandle> handles_;
@@ -1148,6 +1158,171 @@ namespace Progmasoft::Catch3::Runner
 // Copyright (c) 2026 Progmasoft.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
+
+// Copyright (c) 2027 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+/// How the runner and its workers carry the benchmarks' options to Bench and
+/// BenchGroup, and their results back to standard output.
+
+// Copyright (c) 2027 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+/// What the command line of a test binary and its catch3.json say about
+/// benchmarks. A typed option wins over what the code of a benchmark sets,
+/// which wins over catch3.json, which wins over the default.
+
+
+namespace Canonique::Catch3
+{
+    /// Which processor and system counters a run reads and shows.
+    enum class BenchCounterMode : std::uint8_t
+    {
+        /// Read them, and show those that could be counted.
+        kAuto,
+        /// Read them, and show every one, with why one has no value.
+        kAll,
+        /// Do not read them.
+        kNone,
+    };
+
+    /// How the runner writes the results of a run.
+    enum class BenchReportFormat : std::uint8_t
+    {
+        kConsole,
+        kJson,
+        kMarkdown,
+        kCsv,
+    };
+
+    /// What one source says about what the code of a benchmark sets too.
+    /// Times and shares are already checked; empty leaves it to the others.
+    struct BenchValues final
+    {
+        std::optional<double> precision;
+        std::optional<std::chrono::nanoseconds> minimumTime;
+        std::optional<std::chrono::nanoseconds> maximumTime;
+        std::optional<std::chrono::nanoseconds> warmup;
+        std::optional<double> confidence;
+        std::optional<double> threshold;
+        std::optional<BenchCounterMode> counters;
+        std::optional<bool> trackAllocations;
+    };
+
+    /// The settings of the benchmarks of one process.
+    struct BenchSettings final
+    {
+        /// From catch3.json: where Bench and BenchGroup start, so that the
+        /// code of a benchmark may refine them.
+        BenchValues project;
+        /// Typed on the command line: they hold whatever the code says.
+        BenchValues commandLine;
+
+        // What the code of a benchmark has no say in.
+        /// Whether the candidates of a group take turns.
+        bool interleave = true;
+        /// The CPU a measuring thread is pinned to, when it measures alone.
+        std::optional<int> pinCpu;
+        /// Fail a benchmark whose environment disturbs it.
+        bool strict = false;
+        /// Judge the budgets without failing any test.
+        bool noAssert = false;
+        /// Measure nothing.
+        bool skip = false;
+    };
+} // namespace Canonique::Catch3
+#include <cstdio>
+#include <functional>
+
+namespace Progmasoft::Catch3
+{
+    struct RunResult;
+} // namespace Progmasoft::Catch3
+
+namespace Progmasoft::Catch3::Runner
+{
+    struct Options;
+} // namespace Progmasoft::Catch3::Runner
+
+namespace Canonique::Catch3::Runner
+{
+    /// What the --bench options say.
+    struct BenchRunOptions final
+    {
+        /// --bench: run the benchmarks and nothing else.
+        bool only = false;
+        BenchReportFormat format = BenchReportFormat::kConsole;
+        /// `settings.skip` is not kept here; Options::skipBenchmarks is it.
+        BenchSettings settings;
+        /// The arguments behind `settings`, as a worker is given them: those
+        /// of the command line, and those of catch3.json, which follow the
+        /// hidden --catch3-project.
+        std::vector<std::string> forwarded;
+        std::vector<std::string> forwardedProject;
+        /// Whether the arguments being read are those of catch3.json.
+        bool readingProject = false;
+    };
+
+    /// What holds only once the command line and catch3.json are both read:
+    /// that the times fit each other and that the CPU to pin to is there. Also
+    /// lets --bench choose its tests and run them one at a time.
+    [[nodiscard]] Progmasoft::Catch3::Runner::Status
+    FinishBenchOptions(Progmasoft::Catch3::Runner::Options &options);
+
+    /// While it lives, the benchmarks of this process follow `options` and
+    /// send each report to `send` as a "bench-report" message.
+    class BenchConnection final
+    {
+    public:
+        BenchConnection(
+            const Progmasoft::Catch3::Runner::Options &options,
+            std::function<void(const Progmasoft::Catch3::Runner::JsonValue &)>
+                send);
+        BenchConnection(const BenchConnection &) = delete;
+        BenchConnection &
+        operator=(const BenchConnection &) = delete;
+        BenchConnection(BenchConnection &&) = delete;
+        BenchConnection &
+        operator=(BenchConnection &&) = delete;
+        ~BenchConnection();
+    };
+
+    /// The report of the benchmarks of a run. With a machine-readable format
+    /// it keeps standard output to itself for as long as it lives: whatever
+    /// else the process writes there goes to standard error.
+    class BenchOutput final
+    {
+    public:
+        explicit BenchOutput(
+            const Progmasoft::Catch3::Runner::Options &options);
+        BenchOutput(const BenchOutput &) = delete;
+        BenchOutput &
+        operator=(const BenchOutput &) = delete;
+        BenchOutput(BenchOutput &&) = delete;
+        BenchOutput &
+        operator=(BenchOutput &&) = delete;
+        ~BenchOutput();
+
+        /// Write the report of the run: a table to `console`, or the document
+        /// to standard output. Of a test that ran more than once, the last
+        /// attempt counts.
+        void
+        Report(const Progmasoft::Catch3::RunResult &run, std::FILE *console);
+
+        /// Whether all of the report could be written.
+        [[nodiscard]] bool
+        Ok() const noexcept
+        {
+            return ok_;
+        }
+
+    private:
+        const Progmasoft::Catch3::Runner::Options &options_;
+        /// The real standard output, while it is reserved; else -1.
+        int saved_ = -1;
+        bool ok_ = true;
+    };
+} // namespace Canonique::Catch3::Runner
 
 
 namespace Progmasoft::Catch3::Runner
@@ -1318,6 +1493,8 @@ namespace Progmasoft::Catch3::Runner
         unsigned benchmarkResamples = 100000;
         double benchmarkConfidenceInterval = 0.95;
         std::chrono::milliseconds benchmarkWarmupTime{100};
+        /// --bench and the options of Bench and BenchGroup.
+        Canonique::Catch3::Runner::BenchRunOptions bench;
 
         // History and analysis.
         std::string historyDirectory;
@@ -1375,6 +1552,38 @@ namespace Progmasoft::Catch3::Runner
     [[nodiscard]] Expected<Options>
     ParseOptions(const std::vector<std::string> &arguments,
                  Options options = {});
+
+    /// A whole number written with digits alone, at most 19 of them.
+    [[nodiscard]] std::optional<unsigned long long>
+    ParseUnsigned(std::string_view text);
+
+    /// Digits with at most one point, whatever the locale.
+    [[nodiscard]] std::optional<double>
+    ParseDecimal(std::string_view text);
+
+    /// Sets `target` to the choice that `value` names.
+    template<typename Value>
+    [[nodiscard]] Status
+    ReadChoice(
+        const std::optional<std::string> &value,
+        std::string_view option,
+        std::initializer_list<std::pair<std::string_view, Value>> choices,
+        Value &target)
+    {
+        std::string names;
+        for (const auto &[name, choice] : choices)
+        {
+            if (value && *value == name)
+            {
+                target = choice;
+                return Status::Ok();
+            }
+            names += names.empty() ? "" : ", ";
+            names += name;
+        }
+        return Error{ "--" + std::string{ option } + " takes one of " + names
+                      + ", not '" + value.value_or("") + "'" };
+    }
 
     /// How many single-character edits turn `left` into `right`, for
     /// suggesting the name that was meant.
@@ -1499,7 +1708,6 @@ namespace Progmasoft::Catch3::Runner
 
 
 
-#include <cstdio>
 
 namespace Progmasoft::Catch3::Runner
 {
@@ -1533,6 +1741,13 @@ namespace Progmasoft::Catch3::Runner
         [[nodiscard]] std::string
         Paint(std::string_view text, const char *colour) const;
 
+        /// Whether the report of the benchmarks could be written.
+        [[nodiscard]] bool
+        Ok() const noexcept
+        {
+            return benchmarks_.Ok();
+        }
+
     private:
         void
         ClearProgress();
@@ -1548,6 +1763,7 @@ namespace Progmasoft::Catch3::Runner
         std::size_t finished_ = 0;
         std::size_t failed_ = 0;
         bool progressShown_ = false;
+        Canonique::Catch3::Runner::BenchOutput benchmarks_;
     };
 
     /// Writes a trace of the run in the Trace Event Format that
@@ -1629,7 +1845,6 @@ namespace Progmasoft::Catch3::Runner
 // Copyright (c) 2026 Progmasoft.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-#include <functional>
 
 
 namespace Catch
@@ -2195,6 +2410,8 @@ namespace Progmasoft::Catch3::Runner
     ///   at        {location}           the last assertion started
     ///   assertion {an AssertionRecord}
     ///   benchmark {a BenchmarkRecord}
+    ///   bench-report {report}          what a Bench or BenchGroup found, as
+    ///                                  the text of a catch3-bench entry
     ///   fatal     {message, location}  sent before the worker dies
     ///   end       {index, attempt, outcome, category, passed, failed,
     ///              duration, stdout, stderr}
@@ -2731,6 +2948,11 @@ namespace Progmasoft::Catch3::Runner::Scheduling
             attempt.benchmarks.push_back(BenchmarkFromJson(message));
             return false;
         }
+        if (kind == "bench-report")
+        {
+            attempt.benchmarkReports.push_back(message["report"].AsString());
+            return false;
+        }
         if (kind == "fatal")
         {
             running.fatal = true;
@@ -2900,6 +3122,124 @@ namespace Canonique::Catch3::Runner
     [[nodiscard]] ApprovalPromotionResult
     ApproveReceivedFiles(const std::filesystem::path &rootDirectory,
                          bool dryRun = false);
+} // namespace Canonique::Catch3::Runner
+// Copyright (c) 2027 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+/// The --bench options, for the runner's table of options.
+
+
+namespace Canonique::Catch3::Runner
+{
+    /// One --bench option. Each may be given once.
+    struct BenchFlag final
+    {
+        std::string_view name;
+        /// Empty for an option that takes no value.
+        std::string_view valueName;
+        std::string_view help;
+        Progmasoft::Catch3::Runner::Status (*apply)(
+            Progmasoft::Catch3::Runner::Options &options,
+            const std::string &value);
+    };
+
+    [[nodiscard]] const std::vector<BenchFlag> &
+    BenchFlags();
+} // namespace Canonique::Catch3::Runner
+// Copyright (c) 2027 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+/// The reports of the benchmarks of a run. The workers turn each BenchReport
+/// into JSON, the only form the other formats are made from, so that all of
+/// them say the same. Nothing here needs the benchmark engine.
+
+
+namespace Canonique::Catch3::Runner
+{
+    /// The version of the catch3-bench JSON format.
+    inline constexpr int kBenchReportVersion = 1;
+
+    /// `text` with every byte that is not part of well-formed UTF-8 replaced
+    /// by U+FFFD.
+    [[nodiscard]] std::string
+    ValidUtf8(std::string_view text);
+
+    /// The catch3-bench document over `entries`, each with its "test".
+    [[nodiscard]] Progmasoft::Catch3::Runner::JsonValue
+    BenchDocument(std::string_view binary,
+                  std::vector<Progmasoft::Catch3::Runner::JsonValue> entries);
+
+    /// The results of a document as a table of aligned text.
+    [[nodiscard]] std::string
+    BenchTable(const Progmasoft::Catch3::Runner::JsonValue &document,
+               BenchCounterMode counters);
+
+    /// The same table in Markdown.
+    [[nodiscard]] std::string
+    BenchMarkdown(const Progmasoft::Catch3::Runner::JsonValue &document,
+                  BenchCounterMode counters);
+
+    /// One line for each result, with the same columns for every run
+    /// (RFC 4180).
+    [[nodiscard]] std::string
+    BenchCsv(const Progmasoft::Catch3::Runner::JsonValue &document);
+} // namespace Canonique::Catch3::Runner
+// Copyright (c) 2027 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// What the writers of the tables and of CSV read from a catch3-bench
+// document. Not part of the interface.
+
+
+namespace Canonique::Catch3::Runner
+{
+    using Progmasoft::Catch3::Runner::JsonValue;
+
+    /// One result and what it belongs to.
+    struct Row final
+    {
+        const JsonValue *entry = nullptr;
+        const JsonValue *cell = nullptr;
+        const JsonValue *result = nullptr;
+    };
+
+    inline std::vector<Row>
+    Rows(const JsonValue &document)
+    {
+        std::vector<Row> rows;
+        for (const auto &entry : document["benchmarks"].Items())
+        {
+            for (const auto &cell : entry["cells"].Items())
+            {
+                for (const auto &result : cell["results"].Items())
+                {
+                    rows.push_back({ &entry, &cell, &result });
+                }
+            }
+        }
+        return rows;
+    }
+
+    inline bool
+    Has(const JsonValue &object, std::string_view key)
+    {
+        return !object[key].IsNull();
+    }
+
+    /// The counter of that name in a result; null when it has none.
+    inline const JsonValue &
+    Counted(const JsonValue &result, std::string_view name)
+    {
+        static const auto *none = new JsonValue();
+        for (const auto &counter : result["counters"].Items())
+        {
+            if (counter["name"].AsString() == name)
+            {
+                return counter;
+            }
+        }
+        return *none;
+    }
 } // namespace Canonique::Catch3::Runner
 // Copyright (c) 2026 Canonique.
 // SPDX-License-Identifier: LGPL-3.0-or-later
@@ -11815,6 +12155,22 @@ namespace Progmasoft::Catch3::Runner
         }
         return selected;
     }
+
+    void
+    Catalog::KeepBenchmarks(const Options &options,
+                            std::vector<std::size_t> &selected) const
+    {
+        if (!options.bench.only)
+        {
+            return;
+        }
+        selected.erase(std::remove_if(selected.begin(),
+                                      selected.end(),
+                                      [this](std::size_t index) {
+                                          return !tests_[index].benchmark;
+                                      }),
+                       selected.end());
+    }
 } // namespace Progmasoft::Catch3::Runner
 // Copyright (c) 2026 Progmasoft.
 // SPDX-License-Identifier: LGPL-3.0-or-later
@@ -11958,6 +12314,7 @@ namespace Progmasoft::Catch3::Runner
     ConsoleReport::ConsoleReport(const Options &options, std::FILE *output)
         : options_{ options }
         , output_{ output }
+        , benchmarks_{ options }
     {
         terminal_ = output == stdout && IsStandardOutputTerminal();
         colour_ = options.color == ColorMode::kAlways
@@ -12171,6 +12528,7 @@ namespace Progmasoft::Catch3::Runner
     ConsoleReport::RunEnded(const RunResult &run)
     {
         ClearProgress();
+        benchmarks_.Report(run, output_);
         for (const auto &test : run.tests)
         {
             if (test.FailsRun() || test.flaky
@@ -13855,6 +14213,7 @@ namespace Progmasoft::Catch3::Runner
         std::string activeTempDir;
         std::size_t tempResetCounter = 0;
         std::optional<TemporaryDirectoryScope> tempScope;
+        std::optional<Canonique::Catch3::Runner::BenchConnection> benchmarks;
 
         State(const Catch::ConfigData &data, const Catalog &knownTests)
             : config{ data }
@@ -13871,6 +14230,7 @@ namespace Progmasoft::Catch3::Runner
                                           catalog) }
     {
         Catch::getCurrentMutableContext().setConfig(&state_->config);
+        state_->benchmarks.emplace(options, sink);
         const auto &listeners
             = Catch::getRegistryHub().getReporterRegistry().getListeners();
 #if !defined(_WIN32) && !defined(CATCH_CONFIG_THREAD_SAFE_ASSERTIONS)
@@ -16167,10 +16527,104 @@ namespace Progmasoft::Catch3::Runner
         output += WriteJson(JsonValue{text}, kWriteFlags);
     }
 } // namespace Progmasoft::Catch3::Runner
+// Copyright (c) 2027 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (c) 2026 Progmasoft.
+
+// What reading an option takes that names no option: numbers, and how close a
+// mistyped name is to a known one.
+
+#include <clocale>
+
+
+namespace Progmasoft::Catch3::Runner
+{
+    std::optional<unsigned long long>
+    ParseUnsigned(std::string_view text)
+    {
+        if (text.empty() || text.size() > 19)
+        {
+            return std::nullopt;
+        }
+        unsigned long long value = 0;
+        for (const char character : text)
+        {
+            if (character < '0' || character > '9')
+            {
+                return std::nullopt;
+            }
+            value = value * 10 + static_cast<unsigned>(character - '0');
+        }
+        return value;
+    }
+
+    std::optional<double>
+    ParseDecimal(std::string_view text)
+    {
+        // Digits with at most one point: the format the runner writes.
+        bool point = false;
+        bool digit = false;
+        for (const char character : text)
+        {
+            if (character == '.' && !point)
+            {
+                point = true;
+                continue;
+            }
+            if (character < '0' || character > '9')
+            {
+                return std::nullopt;
+            }
+            digit = true;
+        }
+        if (!digit || text.size() > 64)
+        {
+            return std::nullopt;
+        }
+        // strtod rounds correctly, in the decimal separator of the
+        // current locale, which a global constructor may have changed.
+        std::string copy{ text };
+        const auto at = copy.find('.');
+        if (at != std::string::npos)
+        {
+            const char *separator = std::localeconv()->decimal_point;
+            copy.replace(
+                at,
+                1,
+                separator == nullptr || *separator == '\0' ? "." : separator);
+        }
+        return std::strtod(copy.c_str(), nullptr);
+    }
+
+    std::size_t
+    EditDistance(std::string_view left, std::string_view right)
+    {
+        std::vector<std::size_t> previous(right.size() + 1);
+        std::vector<std::size_t> current(right.size() + 1);
+        for (std::size_t index = 0; index <= right.size(); ++index)
+        {
+            previous[index] = index;
+        }
+        for (std::size_t row = 1; row <= left.size(); ++row)
+        {
+            current[0] = row;
+            for (std::size_t column = 1; column <= right.size(); ++column)
+            {
+                const std::size_t substitution
+                    = previous[column - 1]
+                      + (left[row - 1] == right[column - 1] ? 0 : 1);
+                current[column] = std::min({ previous[column] + 1,
+                                             current[column - 1] + 1,
+                                             substitution });
+            }
+            std::swap(previous, current);
+        }
+        return previous[right.size()];
+    }
+} // namespace Progmasoft::Catch3::Runner
 // Copyright (c) 2026 Progmasoft.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-#include <clocale>
 
 namespace Progmasoft::Catch3::Runner
 {
@@ -16196,65 +16650,9 @@ namespace Progmasoft::Catch3::Runner
             std::string_view group;
             std::string_view help;
             Apply apply;
+            /// Whether giving it twice is an error.
+            bool once = false;
         };
-
-        std::optional<unsigned long long>
-        ParseUnsigned(std::string_view text)
-        {
-            if (text.empty() || text.size() > 19)
-            {
-                return std::nullopt;
-            }
-            unsigned long long value = 0;
-            for (const char character : text)
-            {
-                if (character < '0' || character > '9')
-                {
-                    return std::nullopt;
-                }
-                value = value * 10 + static_cast<unsigned>(character - '0');
-            }
-            return value;
-        }
-
-        std::optional<double>
-        ParseDecimal(std::string_view text)
-        {
-            // Digits with at most one point: the format the runner writes.
-            bool point = false;
-            bool digit = false;
-            for (const char character : text)
-            {
-                if (character == '.' && !point)
-                {
-                    point = true;
-                    continue;
-                }
-                if (character < '0' || character > '9')
-                {
-                    return std::nullopt;
-                }
-                digit = true;
-            }
-            if (!digit || text.size() > 64)
-            {
-                return std::nullopt;
-            }
-            // strtod rounds correctly, in the decimal separator of the
-            // current locale, which a global constructor may have changed.
-            std::string copy{text};
-            const auto at = copy.find('.');
-            if (at != std::string::npos)
-            {
-                const char *separator = std::localeconv()->decimal_point;
-                copy.replace(at,
-                             1,
-                             separator == nullptr || *separator == '\0'
-                                 ? "."
-                                 : separator);
-            }
-            return std::strtod(copy.c_str(), nullptr);
-        }
 
         Status
         ReadCount(const std::optional<std::string> &value,
@@ -16275,29 +16673,6 @@ namespace Progmasoft::Catch3::Runner
             }
             target = static_cast<unsigned>(*parsed);
             return Status::Ok();
-        }
-
-        template<typename Value>
-        Status
-        ReadChoice(const std::optional<std::string> &value,
-                   std::string_view option,
-                   std::initializer_list<std::pair<std::string_view, Value>>
-                       choices,
-                   Value &target)
-        {
-            std::string names;
-            for (const auto &[name, choice] : choices)
-            {
-                if (value && *value == name)
-                {
-                    target = choice;
-                    return Status::Ok();
-                }
-                names += names.empty() ? "" : ", ";
-                names += name;
-            }
-            return Error{"--" + std::string{option} + " takes one of " +
-                         names + ", not '" + value.value_or("") + "'"};
         }
 
         const std::vector<OptionSpec> &
@@ -16775,9 +17150,10 @@ namespace Progmasoft::Catch3::Runner
                  Takes::kNothing,
                  "",
                  "Test behaviour",
-                 "do not run BENCHMARK blocks",
+                 "do not measure any benchmark",
                  [](Options &options, const std::optional<std::string> &) {
                      options.skipBenchmarks = true;
+                     options.bench.only = false;
                      return Status::Ok();
                  }},
                 {"benchmark-samples",
@@ -17287,14 +17663,59 @@ namespace Progmasoft::Catch3::Runner
                      options.mode = Mode::kWorker;
                      return Status::Ok();
                  }},
+                // The options after it are those of catch3.json.
+                {"catch3-project",
+                 '\0',
+                 Takes::kNothing,
+                 "",
+                 "",
+                 "",
+                 [](Options &options, const std::optional<std::string> &) {
+                     options.bench.readingProject = true;
+                     return Status::Ok();
+                 }},
             };
             return *specs;
+        }
+
+        /// Specs() with the --bench options, which live with the benchmarks.
+        const std::vector<OptionSpec> &
+        AllSpecs()
+        {
+            static const auto *all = [] {
+                auto *specs = new std::vector<OptionSpec>(Specs());
+                std::vector<OptionSpec> bench;
+                for (const auto &flag : Canonique::Catch3::Runner::BenchFlags())
+                {
+                    bench.push_back(
+                        {flag.name,
+                         '\0',
+                         flag.valueName.empty() ? Takes::kNothing
+                                                : Takes::kValue,
+                         flag.valueName,
+                         "Benchmarks (a value typed here wins over the code)",
+                         flag.help,
+                         [apply = flag.apply](
+                             Options &options,
+                             const std::optional<std::string> &value) {
+                             return apply(options, value.value_or(""));
+                         },
+                         true});
+                }
+                const auto after = std::find_if(
+                    specs->begin(), specs->end(), [](const OptionSpec &spec) {
+                        return spec.group == "History and analysis";
+                    });
+                specs->insert(after, bench.begin(), bench.end());
+                return specs;
+            }();
+            return *all;
         }
 
         const OptionSpec *
         FindLong(std::string_view name)
         {
-            for (const auto &spec : Specs())
+            for (const auto &spec : AllSpecs())
             {
                 if (spec.name == name)
                 {
@@ -17307,7 +17728,7 @@ namespace Progmasoft::Catch3::Runner
         const OptionSpec *
         FindShort(char name)
         {
-            for (const auto &spec : Specs())
+            for (const auto &spec : AllSpecs())
             {
                 if (spec.shortName != '\0' && spec.shortName == name)
                 {
@@ -17330,7 +17751,7 @@ namespace Progmasoft::Catch3::Runner
             bare = bare.substr(0, bare.find('='));
             const OptionSpec *closest = nullptr;
             std::size_t best = 3;
-            for (const auto &spec : Specs())
+            for (const auto &spec : AllSpecs())
             {
                 if (spec.group.empty())
                 {
@@ -17356,36 +17777,15 @@ namespace Progmasoft::Catch3::Runner
         }
     } // namespace
 
-    std::size_t
-    EditDistance(std::string_view left, std::string_view right)
-    {
-        std::vector<std::size_t> previous(right.size() + 1);
-        std::vector<std::size_t> current(right.size() + 1);
-        for (std::size_t index = 0; index <= right.size(); ++index)
-        {
-            previous[index] = index;
-        }
-        for (std::size_t row = 1; row <= left.size(); ++row)
-        {
-            current[0] = row;
-            for (std::size_t column = 1; column <= right.size(); ++column)
-            {
-                const std::size_t substitution =
-                    previous[column - 1] +
-                    (left[row - 1] == right[column - 1] ? 0 : 1);
-                current[column] = std::min({previous[column] + 1,
-                                            current[column - 1] + 1,
-                                            substitution});
-            }
-            std::swap(previous, current);
-        }
-        return previous[right.size()];
-    }
-
     Expected<Options>
     ParseOptions(const std::vector<std::string> &arguments, Options options)
     {
         bool onlySpecs = false;
+        options.bench.readingProject = false;
+        std::vector<std::string_view> given;
+        const auto isGiven = [&given](std::string_view name) {
+            return std::find(given.begin(), given.end(), name) != given.end();
+        };
         for (std::size_t index = 0; index < arguments.size(); ++index)
         {
             const std::string &argument = arguments[index];
@@ -17449,10 +17849,20 @@ namespace Progmasoft::Catch3::Runner
                 }
                 value = arguments[++index];
             }
+            if (spec->once && isGiven(spec->name))
+            {
+                return Error{spelled + " is given twice"};
+            }
+            given.push_back(spec->name);
             if (auto status = spec->apply(options, value); !status)
             {
                 return status.GetError();
             }
+        }
+        if (isGiven("bench") && isGiven("skip-benchmarks"))
+        {
+            return Error{"--bench runs only the benchmarks and "
+                         "--skip-benchmarks runs none: give one of them"};
         }
         if (!options.coverageDirectory.empty() && options.inProcess)
         {
@@ -17494,7 +17904,7 @@ namespace Progmasoft::Catch3::Runner
                            "~ excludes, a comma means \"or\". Hidden tests "
                            "run only when named.\n";
         std::string_view group;
-        for (const auto &spec : Specs())
+        for (const auto &spec : AllSpecs())
         {
             if (spec.group.empty())
             {
@@ -17600,6 +18010,16 @@ namespace Progmasoft::Catch3::Runner
         arguments.push_back(std::string{"--benchmark-confidence-interval="} +
                             interval);
         arguments.push_back("--seed=" + std::to_string(options.seed));
+        arguments.insert(arguments.end(),
+                         options.bench.forwarded.begin(),
+                         options.bench.forwarded.end());
+        if (!options.bench.forwardedProject.empty())
+        {
+            arguments.emplace_back("--catch3-project");
+            arguments.insert(arguments.end(),
+                             options.bench.forwardedProject.begin(),
+                             options.bench.forwardedProject.end());
+        }
         return arguments;
     }
 } // namespace Progmasoft::Catch3::Runner
@@ -20198,6 +20618,20 @@ namespace Progmasoft::Catch3::Runner
                 { "benchmark-confidence-interval", ValueKind::kNumber },
                 { "benchmark-no-analysis", ValueKind::kFlag },
                 { "benchmark-warmup-time", ValueKind::kCount },
+                { "bench", ValueKind::kFlag },
+                { "bench-precision", ValueKind::kNumber },
+                { "bench-min-time", ValueKind::kNumber },
+                { "bench-max-time", ValueKind::kNumber },
+                { "bench-warmup", ValueKind::kNumber },
+                { "bench-interleave", ValueKind::kWord },
+                { "bench-pin-cpu", ValueKind::kCount },
+                { "bench-counters", ValueKind::kWord },
+                { "bench-alloc", ValueKind::kFlag },
+                { "bench-strict", ValueKind::kFlag },
+                { "bench-no-assert", ValueKind::kFlag },
+                { "bench-threshold", ValueKind::kNumber },
+                { "bench-confidence", ValueKind::kNumber },
+                { "bench-format", ValueKind::kWord },
                 // History and analysis.
                 { "history", ValueKind::kPathOrFalse },
                 { "property-database", ValueKind::kPath },
@@ -20606,6 +21040,9 @@ namespace Progmasoft::Catch3::Runner
             {
                 return Error{ prefix + arguments.GetError().Message() };
             }
+            // What the file says is a default of the project, which the code
+            // of a benchmark may refine, unlike what is typed.
+            arguments->insert(arguments->begin(), "--catch3-project");
             auto applied = ParseOptions(*arguments, std::move(options));
             if (!applied)
             {
@@ -20614,6 +21051,13 @@ namespace Progmasoft::Catch3::Runner
             }
             options = std::move(*applied);
         }
+        if ((*document)["bench"].AsBoolean()
+            && (*document)["skip-benchmarks"].AsBoolean())
+        {
+            return Error{ prefix
+                          + R"("bench" and "skip-benchmarks" cannot both be )"
+                            "true" };
+        }
         if (!versioned)
         {
             return Error{ prefix + "\"version\": 1 is missing" };
@@ -20621,9 +21065,9 @@ namespace Progmasoft::Catch3::Runner
         return options;
     }
 
-    Expected<Options>
-    ParseCommandLine(const std::vector<std::string> &arguments,
-                     const std::filesystem::path &workingDirectory)
+    static Expected<Options>
+    ReadCommandLine(const std::vector<std::string> &arguments,
+                    const std::filesystem::path &workingDirectory)
     {
         auto commandLine = ParseOptions(arguments);
         if (!commandLine)
@@ -20683,6 +21127,24 @@ namespace Progmasoft::Catch3::Runner
         }
         parsed->configPath = file.string();
         return parsed;
+    }
+
+    Expected<Options>
+    ParseCommandLine(const std::vector<std::string> &arguments,
+                     const std::filesystem::path &workingDirectory)
+    {
+        auto options = ReadCommandLine(arguments, workingDirectory);
+        if (!options)
+        {
+            return options;
+        }
+        if (auto status
+            = Canonique::Catch3::Runner::FinishBenchOptions(*options);
+            !status)
+        {
+            return status.GetError();
+        }
+        return options;
     }
 } // namespace Progmasoft::Catch3::Runner
 // Copyright (c) 2026 Progmasoft.
@@ -23734,6 +24196,7 @@ namespace Progmasoft::Catch3
                 }
             }
             const Runner::Catalog &catalog = *loadedCatalog;
+            catalog.KeepBenchmarks(options, matched);
             const std::filesystem::path historyFile
                 = HistoryFileOf(options, program, programName);
             std::optional<Runner::Changes> changes;
@@ -23998,8 +24461,8 @@ namespace Progmasoft::Catch3
                                  plan->notes.end());
             }
 
-            const bool reportMissing
-                = !WriteReports(options, run) || coverageFailed;
+            const bool reportMissing = !WriteReports(options, run)
+                                       || coverageFailed || !console.Ok();
             if (options.historyEnabled)
             {
                 SaveHistory(historyFile,
@@ -26483,6 +26946,1527 @@ namespace Canonique::Catch3::Runner
         }
 
         return result;
+    }
+} // namespace Canonique::Catch3::Runner
+// Copyright (c) 2027 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// The CSV form of a catch3-bench document: every digit, in columns that are
+// the same for every run.
+
+
+namespace Canonique::Catch3::Runner
+{
+    namespace
+    {
+        std::string
+        CsvField(std::string_view text)
+        {
+            std::string field;
+            bool quote
+                = !text.empty() && (text.front() == ' ' || text.back() == ' ');
+            for (const char character : text)
+            {
+                const auto code = static_cast<unsigned char>(character);
+                if (character == '"')
+                {
+                    field += "\"\"";
+                    quote = true;
+                }
+                else if (character == ',' || character == '\r'
+                         || character == '\n' || character == '\t')
+                {
+                    field += character;
+                    quote = true;
+                }
+                else if (code < 0x20U || code == 0x7FU)
+                {
+                    // RFC 4180 has no place for other control characters.
+                    field += "\xEF\xBF\xBD";
+                }
+                else
+                {
+                    field += character;
+                }
+            }
+            return quote ? "\"" + field + "\"" : field;
+        }
+
+        /// A member in the digits JSON has it in; empty when it is absent.
+        std::string
+        Exact(const JsonValue &object, std::string_view key)
+        {
+            const JsonValue &value = object[key];
+            if (value.IsNull())
+            {
+                return {};
+            }
+            return value.IsString() ? value.AsString() : value.ToString();
+        }
+
+        std::string
+        CounterReasons(const JsonValue &result)
+        {
+            std::string reasons;
+            for (const auto &counter : result["counters"].Items())
+            {
+                if (Has(counter, "reason"))
+                {
+                    reasons += reasons.empty() ? "" : "; ";
+                    reasons += counter["name"].AsString() + ": "
+                               + counter["reason"].AsString();
+                }
+            }
+            return reasons;
+        }
+
+        /// "failed" when any budget failed, else "unknown" when any is.
+        std::string
+        BudgetsVerdict(const JsonValue &result)
+        {
+            std::string verdict;
+            for (const auto &budget : result["budgets"].Items())
+            {
+                const std::string &status = budget["status"].AsString();
+                if (verdict.empty() || status == "failed"
+                    || (status == "unknown" && verdict == "passed"))
+                {
+                    verdict = status;
+                }
+            }
+            return verdict;
+        }
+
+        std::vector<std::pair<const char *, std::string>>
+        CsvFields(const Row &row)
+        {
+            const JsonValue &entry = *row.entry;
+            const JsonValue &cell = *row.cell;
+            const JsonValue &result = *row.result;
+            const JsonValue &allocations = result["allocations"];
+            const JsonValue &comparison = result["comparison"];
+            const auto counted = [&](std::string_view name) {
+                return Exact(Counted(result, name), "perIteration");
+            };
+            std::string arguments;
+            for (const auto &argument : cell["arguments"].Items())
+            {
+                arguments += arguments.empty() ? "" : ";";
+                arguments += argument.ToString();
+            }
+            std::string comparisonReason = Exact(result, "comparisonReason");
+            if (comparisonReason.empty())
+            {
+                comparisonReason = Exact(comparison, "reason");
+            }
+            std::string timeReason = Exact(result, "timeReason");
+            if (timeReason.empty())
+            {
+                timeReason = Exact(result, "intervalReason");
+            }
+            return {
+                { "test", Exact(entry, "test") },
+                { "benchmark", Exact(entry, "name") },
+                { "candidate", Exact(result, "name") },
+                { "baseline", Exact(result, "baseline") },
+                { "type", Exact(cell, "type") },
+                { "arguments", arguments },
+                { "threads", Exact(cell, "threads") },
+                { "epochs", Exact(cell, "epochs") },
+                { "stop_reason", Exact(cell, "stopReason") },
+                { "iterations", Exact(result, "iterations") },
+                { "total_iterations", Exact(result, "totalIterations") },
+                { "samples", Exact(result, "samples") },
+                { "time_status", Exact(result, "timeStatus") },
+                { "time_reason", timeReason },
+                { "ns_per_iteration",
+                  Exact(result, "nanosecondsPerIteration") },
+                { "interval_lower_ns", Exact(result["interval"], "lower") },
+                { "interval_upper_ns", Exact(result["interval"], "upper") },
+                { "confidence", Exact(entry, "confidence") },
+                { "iterations_per_second",
+                  Exact(result, "iterationsPerSecond") },
+                { "bytes_per_second", Exact(result, "bytesPerSecond") },
+                { "items_per_second", Exact(result, "itemsPerSecond") },
+                { "throughput_reason", Exact(result, "throughputReason") },
+                { "allocations_per_iteration",
+                  Exact(allocations, "perIteration") },
+                { "frees_per_iteration",
+                  Exact(allocations, "freesPerIteration") },
+                { "bytes_allocated_per_iteration",
+                  Exact(allocations, "bytesPerIteration") },
+                { "peak_live_bytes", Exact(allocations, "peakLiveBytes") },
+                { "allocations_reason", Exact(result, "allocationsReason") },
+                { "cpu_time_ns", counted("cpu time") },
+                { "cycles", counted("cycles") },
+                { "instructions", counted("instructions") },
+                { "branches", counted("branches") },
+                { "branch_misses", counted("branch misses") },
+                { "cache_misses", counted("cache misses") },
+                { "page_faults", counted("page faults") },
+                { "context_switches", counted("context switches") },
+                { "counters_reason", CounterReasons(result) },
+                { "instructions_per_cycle",
+                  Exact(result, "instructionsPerCycle") },
+                { "scaling_efficiency", Exact(result, "scalingEfficiency") },
+                { "scaling_reason", Exact(result, "scalingReason") },
+                { "verdict", Exact(comparison, "verdict") },
+                { "relative_change", Exact(comparison, "relativeChange") },
+                { "relative_lower", Exact(comparison, "relativeLower") },
+                { "relative_upper", Exact(comparison, "relativeUpper") },
+                { "p_value", Exact(comparison, "pValue") },
+                { "effect_size", Exact(comparison, "effectSize") },
+                { "comparison_reason", comparisonReason },
+                { "budgets", BudgetsVerdict(result) },
+            };
+        }
+    } // namespace
+
+    std::string
+    BenchCsv(const JsonValue &document)
+    {
+        const auto line = [](const auto &fields, bool names) {
+            std::string out;
+            for (std::size_t index = 0; index < fields.size(); ++index)
+            {
+                const auto &[name, value] = fields[index];
+                out += index == 0 ? "" : ",";
+                out += names ? std::string{ name } : CsvField(value);
+            }
+            return out + "\r\n";
+        };
+        // The names of the columns come from the same list as their values.
+        const JsonValue none;
+        std::string text = line(CsvFields({ &none, &none, &none }), true);
+        for (const Row &row : Rows(document))
+        {
+            text += line(CsvFields(row), false);
+        }
+        return text;
+    }
+} // namespace Canonique::Catch3::Runner
+// Copyright (c) 2027 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+namespace Canonique::Catch3::Runner
+{
+    namespace
+    {
+        using Progmasoft::Catch3::Runner::Error;
+        using Progmasoft::Catch3::Runner::Options;
+        using Progmasoft::Catch3::Runner::ParseDecimal;
+        using Progmasoft::Catch3::Runner::ParseUnsigned;
+        using Progmasoft::Catch3::Runner::ReadChoice;
+        using Progmasoft::Catch3::Runner::Status;
+
+        /// An hour: longer than any measurement, and far from where
+        /// nanoseconds overflow.
+        constexpr double kMaximumSeconds = 3600.0;
+        constexpr std::uint64_t kMaximumCpu = 65535;
+
+        /// The values of the source being read.
+        BenchValues &
+        Values(Options &options)
+        {
+            return options.bench.readingProject
+                       ? options.bench.settings.project
+                       : options.bench.settings.commandLine;
+        }
+
+        /// Keep the argument for the workers, in place of an earlier one of
+        /// the same option, as when the command line overrides catch3.json.
+        void
+        Forward(Options &options, std::string_view name, std::string_view value)
+        {
+            const std::string option = "--" + std::string{ name };
+            const auto same = [&](const std::string &argument) {
+                return argument == option
+                       || argument.rfind(option + "=", 0) == 0;
+            };
+            for (auto *list :
+                 { &options.bench.forwarded, &options.bench.forwardedProject })
+            {
+                list->erase(std::remove_if(list->begin(), list->end(), same),
+                            list->end());
+            }
+            auto &target = options.bench.readingProject
+                               ? options.bench.forwardedProject
+                               : options.bench.forwarded;
+            target.push_back(
+                value.empty() ? option : option + "=" + std::string{ value });
+        }
+
+        Status
+        Wrong(std::string_view name,
+              std::string_view takes,
+              const std::string &value)
+        {
+            return Error{ "--" + std::string{ name } + " takes "
+                          + std::string{ takes } + ", not '" + value + "'" };
+        }
+
+        Status
+        ReadShare(Options &options,
+                  std::string_view name,
+                  const std::string &value,
+                  std::optional<double> &target)
+        {
+            const auto percent = ParseDecimal(value);
+            if (!percent || !(*percent > 0.0) || *percent > 100.0)
+            {
+                return Wrong(name,
+                             "a percentage above 0 and at most 100",
+                             value);
+            }
+            target = *percent / 100.0;
+            Forward(options, name, value);
+            return Status::Ok();
+        }
+
+        Status
+        ReadSeconds(Options &options,
+                    std::string_view name,
+                    const std::string &value,
+                    bool zeroAllowed,
+                    std::optional<std::chrono::nanoseconds> &target)
+        {
+            constexpr double kNanosecond = 1e-9;
+            const auto seconds = ParseDecimal(value);
+            const bool zero = seconds && !(*seconds > 0.0);
+            if (!seconds || *seconds > kMaximumSeconds
+                || (*seconds < kNanosecond && !(zeroAllowed && zero)))
+            {
+                return Wrong(name,
+                             zeroAllowed ? "seconds from 0 to 3600"
+                                         : "seconds from 0.000000001 to 3600",
+                             value);
+            }
+            target = std::chrono::nanoseconds(std::llround(*seconds * 1e9));
+            Forward(options, name, value);
+            return Status::Ok();
+        }
+
+        Status
+        Switch(Options &options, std::string_view name, bool &target)
+        {
+            target = true;
+            Forward(options, name, {});
+            return Status::Ok();
+        }
+    } // namespace
+
+    const std::vector<BenchFlag> &
+    BenchFlags()
+    {
+        static const auto *flags = new std::vector<BenchFlag>{
+            { "bench",
+              "",
+              "run only the benchmarks, one at a time unless --jobs says "
+              "otherwise",
+              [](Options &options, const std::string &) {
+                  options.bench.only = true;
+                  options.skipBenchmarks = false;
+                  return Status::Ok();
+              } },
+            { "bench-precision",
+              "PCT",
+              "measure until the median is known to this percentage",
+              [](Options &options, const std::string &value) {
+                  return ReadShare(options,
+                                   "bench-precision",
+                                   value,
+                                   Values(options).precision);
+              } },
+            { "bench-min-time",
+              "SEC",
+              "measure each case for at least this long",
+              [](Options &options, const std::string &value) {
+                  return ReadSeconds(options,
+                                     "bench-min-time",
+                                     value,
+                                     false,
+                                     Values(options).minimumTime);
+              } },
+            { "bench-max-time",
+              "SEC",
+              "measure each case for about this long at most",
+              [](Options &options, const std::string &value) {
+                  return ReadSeconds(options,
+                                     "bench-max-time",
+                                     value,
+                                     false,
+                                     Values(options).maximumTime);
+              } },
+            { "bench-warmup",
+              "SEC",
+              "run each case this long before measuring",
+              [](Options &options, const std::string &value) {
+                  return ReadSeconds(options,
+                                     "bench-warmup",
+                                     value,
+                                     true,
+                                     Values(options).warmup);
+              } },
+            { "bench-interleave",
+              "on|off",
+              "let the candidates of a group take turns (default on)",
+              [](Options &options, const std::string &value) {
+                  auto status
+                      = ReadChoice<bool>(value,
+                                         "bench-interleave",
+                                         { { "on", true }, { "off", false } },
+                                         options.bench.settings.interleave);
+                  if (status)
+                  {
+                      Forward(options, "bench-interleave", value);
+                  }
+                  return status;
+              } },
+            { "bench-pin-cpu",
+              "N",
+              "pin a thread that measures alone to CPU N",
+              [](Options &options, const std::string &value) {
+                  const auto cpu = ParseUnsigned(value);
+                  if (!cpu || *cpu > kMaximumCpu)
+                  {
+                      return Wrong("bench-pin-cpu",
+                                   "a CPU number from 0 to 65535",
+                                   value);
+                  }
+                  options.bench.settings.pinCpu = static_cast<int>(*cpu);
+                  Forward(options, "bench-pin-cpu", value);
+                  return Status::Ok();
+              } },
+            { "bench-counters",
+              "auto|all|none",
+              "the processor and system counters to read and show",
+              [](Options &options, const std::string &value) {
+                  BenchCounterMode mode = BenchCounterMode::kAuto;
+                  auto status = ReadChoice<BenchCounterMode>(
+                      value,
+                      "bench-counters",
+                      { { "auto", BenchCounterMode::kAuto },
+                        { "all", BenchCounterMode::kAll },
+                        { "none", BenchCounterMode::kNone } },
+                      mode);
+                  if (status)
+                  {
+                      Values(options).counters = mode;
+                      Forward(options, "bench-counters", value);
+                  }
+                  return status;
+              } },
+            { "bench-alloc",
+              "",
+              "count the allocations of the measured loops",
+              [](Options &options, const std::string &) {
+                  Values(options).trackAllocations = true;
+                  Forward(options, "bench-alloc", {});
+                  return Status::Ok();
+              } },
+            { "bench-strict",
+              "",
+              "fail a benchmark when the environment disturbs measurements",
+              [](Options &options, const std::string &) {
+                  return Switch(options,
+                                "bench-strict",
+                                options.bench.settings.strict);
+              } },
+            { "bench-no-assert",
+              "",
+              "do not fail a test for a benchmark's budget",
+              [](Options &options, const std::string &) {
+                  return Switch(options,
+                                "bench-no-assert",
+                                options.bench.settings.noAssert);
+              } },
+            { "bench-threshold",
+              "PCT",
+              "the smallest difference from a baseline that counts",
+              [](Options &options, const std::string &value) {
+                  return ReadShare(options,
+                                   "bench-threshold",
+                                   value,
+                                   Values(options).threshold);
+              } },
+            { "bench-confidence",
+              "X",
+              "the confidence of the intervals, between 0 and 1",
+              [](Options &options, const std::string &value) {
+                  const auto confidence = ParseDecimal(value);
+                  if (!confidence || !(*confidence > 0.0)
+                      || !(*confidence < 1.0))
+                  {
+                      return Wrong("bench-confidence",
+                                   "a number above 0 and below 1",
+                                   value);
+                  }
+                  Values(options).confidence = *confidence;
+                  Forward(options, "bench-confidence", value);
+                  return Status::Ok();
+              } },
+            { "bench-format",
+              "console|json|markdown|csv",
+              "how results are written; all but console have standard output "
+              "to themselves",
+              [](Options &options, const std::string &value) {
+                  return ReadChoice<BenchReportFormat>(
+                      value,
+                      "bench-format",
+                      { { "console", BenchReportFormat::kConsole },
+                        { "json", BenchReportFormat::kJson },
+                        { "markdown", BenchReportFormat::kMarkdown },
+                        { "csv", BenchReportFormat::kCsv } },
+                      options.bench.format);
+              } },
+        };
+        return *flags;
+    }
+} // namespace Canonique::Catch3::Runner
+// Copyright (c) 2027 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// The catch3-bench document around the entries of the benchmarks.
+
+
+namespace Canonique::Catch3::Runner
+{
+    namespace
+    {
+        using Progmasoft::Catch3::Runner::JsonValue;
+
+        /// The bytes of the well-formed UTF-8 character at `at`, or 0.
+        std::size_t
+        CharacterLength(std::string_view text, std::size_t at) noexcept
+        {
+            const auto lead = static_cast<unsigned char>(text[at]);
+            if (lead < 0x80U)
+            {
+                return 1;
+            }
+            std::size_t length = 0;
+            // The range of the second byte leaves out overlong forms,
+            // surrogates and what lies beyond U+10FFFF.
+            unsigned low = 0x80U;
+            unsigned high = 0xBFU;
+            if (lead >= 0xC2U && lead <= 0xDFU)
+            {
+                length = 2;
+            }
+            else if (lead >= 0xE0U && lead <= 0xEFU)
+            {
+                length = 3;
+                low = lead == 0xE0U ? 0xA0U : 0x80U;
+                high = lead == 0xEDU ? 0x9FU : 0xBFU;
+            }
+            else if (lead >= 0xF0U && lead <= 0xF4U)
+            {
+                length = 4;
+                low = lead == 0xF0U ? 0x90U : 0x80U;
+                high = lead == 0xF4U ? 0x8FU : 0xBFU;
+            }
+            if (length == 0 || text.size() - at < length)
+            {
+                return 0;
+            }
+            for (std::size_t index = 1; index < length; ++index)
+            {
+                const auto next = static_cast<unsigned char>(text[at + index]);
+                if (next < (index == 1 ? low : 0x80U)
+                    || next > (index == 1 ? high : 0xBFU))
+                {
+                    return 0;
+                }
+            }
+            return length;
+        }
+
+    } // namespace
+
+    std::string
+    ValidUtf8(std::string_view text)
+    {
+        std::string valid;
+        valid.reserve(text.size());
+        for (std::size_t at = 0; at < text.size();)
+        {
+            const std::size_t length = CharacterLength(text, at);
+            if (length == 0)
+            {
+                valid += "\xEF\xBF\xBD";
+                ++at;
+                continue;
+            }
+            valid.append(text.substr(at, length));
+            at += length;
+        }
+        return valid;
+    }
+
+    JsonValue
+    BenchDocument(std::string_view binary, std::vector<JsonValue> entries)
+    {
+        JsonValue document = JsonValue::Object();
+        document.Set("format", "catch3-bench");
+        document.Set("version", kBenchReportVersion);
+        document.Set("catch3", Progmasoft::Catch3::kVersion);
+        document.Set("binary", ValidUtf8(binary));
+        document.Set("benchmarks", JsonValue::Array(std::move(entries)));
+        return document;
+    }
+} // namespace Canonique::Catch3::Runner
+// Copyright (c) 2027 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// The single-file distribution has the runner but not the benchmark engine, so
+// what calls into the engine is left out there.
+
+
+#if !defined(CATCH_AMALGAMATED_HPP_INCLUDED)
+#    include <Canonique/Catch3/Benchmark/Affinity.hpp>
+
+#    include "../BenchmarkEngine.hpp"
+#endif
+
+#if defined(_WIN32)
+#    include <fcntl.h>
+#    include <io.h>
+#else
+#    include <fcntl.h>
+#    include <unistd.h>
+#endif
+
+namespace Canonique::Catch3::Runner
+{
+    namespace
+    {
+        using Progmasoft::Catch3::Runner::Error;
+        using Progmasoft::Catch3::Runner::JsonValue;
+        using Progmasoft::Catch3::Runner::Mode;
+        using Progmasoft::Catch3::Runner::Options;
+        using Progmasoft::Catch3::Runner::Status;
+
+        /// A second handle to standard output, with the first one turned to
+        /// standard error; -1 when the system refuses.
+        int
+        TakeStandardOutput() noexcept
+        {
+#if defined(_WIN32)
+            const int saved = _dup(1);
+            if (saved >= 0 && _dup2(2, 1) != 0)
+            {
+                _close(saved);
+                return -1;
+            }
+#else
+            // Programs that a test starts must not hold the report's pipe.
+            const int saved = fcntl(1, F_DUPFD_CLOEXEC, 3);
+            if (saved >= 0 && dup2(2, 1) < 0)
+            {
+                close(saved);
+                return -1;
+            }
+#endif
+            return saved;
+        }
+
+        void
+        ReturnStandardOutput(int saved) noexcept
+        {
+#if defined(_WIN32)
+            static_cast<void>(_dup2(saved, 1));
+            static_cast<void>(_close(saved));
+#else
+            static_cast<void>(dup2(saved, 1));
+            static_cast<void>(close(saved));
+#endif
+        }
+
+        bool
+        WriteAll(int handle, std::string_view text) noexcept
+        {
+#if defined(_WIN32)
+            // The document has its line ends already.
+            static_cast<void>(_setmode(handle, _O_BINARY));
+#endif
+            while (!text.empty())
+            {
+#if defined(_WIN32)
+                const auto size = static_cast<unsigned>(
+                    text.size() < (1U << 20U) ? text.size() : (1U << 20U));
+                const int written = _write(handle, text.data(), size);
+#else
+                const auto written = write(handle, text.data(), text.size());
+                if (written < 0 && errno == EINTR)
+                {
+                    continue;
+                }
+#endif
+                if (written <= 0)
+                {
+                    return false;
+                }
+                text.remove_prefix(static_cast<std::size_t>(written));
+            }
+            return true;
+        }
+
+        void
+        FlushStandardOutput()
+        {
+            std::cout.flush();
+            static_cast<void>(std::fflush(stdout));
+        }
+
+        /// Which counters the tables have columns for. "none" of catch3.json
+        /// is only where the code starts, so what it counts anyway is shown.
+        BenchCounterMode
+        ShownCounters(const Options &options)
+        {
+            const BenchSettings &settings = options.bench.settings;
+            if (settings.commandLine.counters)
+            {
+                return *settings.commandLine.counters;
+            }
+            return settings.project.counters == BenchCounterMode::kAll
+                       ? BenchCounterMode::kAll
+                       : BenchCounterMode::kAuto;
+        }
+
+        std::vector<JsonValue>
+        Entries(const Progmasoft::Catch3::RunResult &run)
+        {
+            std::vector<JsonValue> entries;
+            for (const auto &test : run.tests)
+            {
+                if (test.attempts.empty())
+                {
+                    continue;
+                }
+                for (const std::string &text :
+                     test.attempts.back().benchmarkReports)
+                {
+                    auto report = Progmasoft::Catch3::Runner::ParseJson(
+                        text,
+                        Progmasoft::Catch3::Runner::JsonNumbers::kKeepText);
+                    if (!report)
+                    {
+                        continue;
+                    }
+                    JsonValue entry = JsonValue::Object();
+                    entry.Set("test", ValidUtf8(test.name));
+                    for (const auto &[name, value] : report->Members())
+                    {
+                        entry.Set(name, value);
+                    }
+                    entries.push_back(std::move(entry));
+                }
+            }
+            return entries;
+        }
+    } // namespace
+
+    Status
+    FinishBenchOptions(Options &options)
+    {
+        if (options.mode != Mode::kRun && options.mode != Mode::kListTests
+            && options.mode != Mode::kListTags)
+        {
+            return Status::Ok();
+        }
+        const BenchSettings &settings = options.bench.settings;
+        // Only a pair of one source can be wrong: across sources, the higher
+        // one wins when a run starts.
+        const BenchValues &typed = settings.commandLine;
+        const bool bothTyped = typed.minimumTime && typed.maximumTime;
+        const bool neitherTyped = !typed.minimumTime && !typed.maximumTime;
+        const BenchValues &pair = bothTyped ? typed : settings.project;
+        if ((bothTyped || neitherTyped) && pair.minimumTime && pair.maximumTime
+            && *pair.minimumTime > *pair.maximumTime)
+        {
+            return Error{ "--bench-min-time is above --bench-max-time" };
+        }
+#if !defined(CATCH_AMALGAMATED_HPP_INCLUDED)
+        if (options.mode == Mode::kRun && settings.pinCpu)
+        {
+            const CpuPin pin(*settings.pinCpu);
+            // Where pinning is not possible at all, the audit says that the
+            // benchmarks ran unpinned.
+            if (pin.Status() != PinStatus::kOk
+                && pin.Status() != PinStatus::kUnsupported)
+            {
+                return Error{ "--bench-pin-cpu="
+                              + std::to_string(*settings.pinCpu)
+                              + " takes the number of a CPU that this process "
+                                "may run on" };
+            }
+        }
+#endif
+        if (options.bench.only)
+        {
+            if (options.testSpecs.empty())
+            {
+                // Names the hidden tests too.
+                options.testSpecs.emplace_back("[!benchmark]");
+            }
+            // Benchmarks that share the machine disturb each other.
+            if (options.jobs == 0)
+            {
+                options.jobs = 1;
+            }
+        }
+        return Status::Ok();
+    }
+
+#if defined(CATCH_AMALGAMATED_HPP_INCLUDED)
+    BenchConnection::BenchConnection(
+        const Options & /*options*/,
+        std::function<void(const JsonValue &)> /*send*/)
+    {}
+
+    BenchConnection::~BenchConnection() = default;
+#else
+    BenchConnection::BenchConnection(
+        const Options &options,
+        std::function<void(const JsonValue &)> send)
+    {
+        BenchSettings settings = options.bench.settings;
+        settings.skip = options.skipBenchmarks;
+        Detail::UseBenchSettings(settings);
+        Detail::SetBenchObserver(
+            [send = std::move(send)](const BenchReport &report) {
+                JsonValue message
+                    = Progmasoft::Catch3::Runner::Message("bench-report");
+                // As text, so that the runner keeps every digit.
+                message.Set("report", Detail::BenchEntry(report).ToString());
+                send(message);
+            });
+    }
+
+    BenchConnection::~BenchConnection()
+    {
+        Detail::SetBenchObserver({});
+        Detail::UseBenchSettings({});
+    }
+#endif
+
+    BenchOutput::BenchOutput(const Options &options)
+        : options_(options)
+    {
+        if (options.mode == Mode::kRun
+            && options.bench.format != BenchReportFormat::kConsole)
+        {
+            FlushStandardOutput();
+            saved_ = TakeStandardOutput();
+            ok_ = saved_ >= 0;
+        }
+    }
+
+    BenchOutput::~BenchOutput()
+    {
+        if (saved_ >= 0)
+        {
+            FlushStandardOutput();
+            ReturnStandardOutput(saved_);
+        }
+    }
+
+    void
+    BenchOutput::Report(const Progmasoft::Catch3::RunResult &run,
+                        std::FILE *console)
+    {
+        const BenchReportFormat format = options_.bench.format;
+        const BenchCounterMode counters = ShownCounters(options_);
+        std::vector<JsonValue> entries = Entries(run);
+        if (format == BenchReportFormat::kConsole)
+        {
+            // A quiet run says nothing about the benchmarks that happen to
+            // be among its tests.
+            const bool wanted
+                = options_.verbosity
+                      != Progmasoft::Catch3::Runner::Verbosity::kQuiet
+                  || options_.bench.only;
+            if (wanted && !entries.empty())
+            {
+                const std::string text
+                    = BenchTable(BenchDocument(run.binary, std::move(entries)),
+                                 counters);
+                static_cast<void>(
+                    std::fwrite(text.data(), 1, text.size(), console));
+                static_cast<void>(std::fflush(console));
+            }
+            return;
+        }
+        if (saved_ < 0)
+        {
+            return;
+        }
+        const JsonValue document
+            = BenchDocument(run.binary, std::move(entries));
+        std::string text;
+        if (format == BenchReportFormat::kJson)
+        {
+            text = document.ToPrettyString();
+        }
+        else if (format == BenchReportFormat::kMarkdown)
+        {
+            text = BenchMarkdown(document, counters);
+        }
+        else
+        {
+            text = BenchCsv(document);
+        }
+        ok_ = WriteAll(saved_, text);
+    }
+} // namespace Canonique::Catch3::Runner
+// Copyright (c) 2027 Canonique.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// The console and Markdown forms of a catch3-bench document. Both round for
+// a reader and say below the table why a value is missing.
+
+#include <locale>
+
+namespace Canonique::Catch3::Runner
+{
+    namespace
+    {
+        template<typename Wanted>
+        bool
+        AnyResult(const std::vector<Row> &rows, Wanted wanted)
+        {
+            return std::any_of(rows.begin(), rows.end(), [&](const Row &row) {
+                return wanted(*row.result);
+            });
+        }
+
+        /// `value` as the classic locale writes it, whatever the program's is.
+        std::string
+        Number(double value, int precision, bool fixed)
+        {
+            std::ostringstream text;
+            text.imbue(std::locale::classic());
+            if (fixed)
+            {
+                text << std::fixed;
+            }
+            text << std::setprecision(precision) << value;
+            return text.str();
+        }
+
+        /// About three digits.
+        std::string
+        Rounded(double value)
+        {
+            const double size = std::abs(value);
+            if (size >= 100.0)
+            {
+                return Number(value, 0, true);
+            }
+            if (size >= 10.0)
+            {
+                return Number(value, 1, true);
+            }
+            if (size >= 1.0)
+            {
+                return Number(value, 2, true);
+            }
+            return Number(value, 3, false);
+        }
+
+        std::string
+        Duration(double nanoseconds)
+        {
+            constexpr std::array<const char *, 4> units{ "ns",
+                                                         "us",
+                                                         "ms",
+                                                         "s" };
+            std::size_t unit = 0;
+            while (unit + 1 < units.size() && std::abs(nanoseconds) >= 999.5)
+            {
+                nanoseconds /= 1000.0;
+                ++unit;
+            }
+            return Rounded(nanoseconds) + " " + units[unit];
+        }
+
+        std::string
+        Quantity(double value)
+        {
+            constexpr std::array<const char *, 5> units{ "",
+                                                         "k",
+                                                         "M",
+                                                         "G",
+                                                         "T" };
+            std::size_t unit = 0;
+            while (unit + 1 < units.size() && std::abs(value) >= 999.5)
+            {
+                value /= 1000.0;
+                ++unit;
+            }
+            return Rounded(value) + units[unit];
+        }
+
+        std::string
+        SignedPercent(double share)
+        {
+            return (share > 0.0 ? "+" : "") + Rounded(share * 100.0) + "%";
+        }
+
+        /// A name on one line: control characters show as escapes, so that a
+        /// name cannot break a table or steer a terminal.
+        std::string
+        Visible(std::string_view text)
+        {
+            constexpr std::string_view digits = "0123456789abcdef";
+            std::string visible;
+            for (const char character : text)
+            {
+                const auto code = static_cast<unsigned char>(character);
+                if (character == '\n')
+                {
+                    visible += "\\n";
+                }
+                else if (character == '\r')
+                {
+                    visible += "\\r";
+                }
+                else if (character == '\t')
+                {
+                    visible += "\\t";
+                }
+                else if (code < 0x20U || code == 0x7FU)
+                {
+                    visible += "\\x";
+                    visible += digits[code >> 4U];
+                    visible += digits[code & 0xFU];
+                }
+                else
+                {
+                    visible += character;
+                }
+            }
+            return visible;
+        }
+
+        struct Column final
+        {
+            std::string header;
+            bool number = true;
+            std::vector<std::string> cells;
+        };
+
+        /// The table both readable formats show.
+        struct Table final
+        {
+            std::vector<Column> columns;
+            std::vector<std::string> notes;
+            std::vector<std::string> warnings;
+
+            /// What a cell without a value shows: a mark that leads to the
+            /// reason below the table.
+            std::string
+            Missing(const std::string &reason)
+            {
+                if (reason.empty())
+                {
+                    return "-";
+                }
+                auto found = std::find(notes.begin(), notes.end(), reason);
+                if (found == notes.end())
+                {
+                    notes.push_back(reason);
+                    found = notes.end() - 1;
+                }
+                return "n/a (" + std::to_string(found - notes.begin() + 1)
+                       + ")";
+            }
+
+            template<typename Show>
+            void
+            Add(std::string header,
+                const std::vector<Row> &rows,
+                Show show,
+                bool number = true)
+            {
+                Column column;
+                column.header = std::move(header);
+                column.number = number;
+                column.cells.reserve(rows.size());
+                for (const Row &row : rows)
+                {
+                    column.cells.push_back(show(row));
+                }
+                columns.push_back(std::move(column));
+            }
+        };
+
+        std::string
+        Label(const Row &row)
+        {
+            const std::string &test = (*row.entry)["test"].AsString();
+            const std::string &name = (*row.entry)["name"].AsString();
+            const std::string &candidate = (*row.result)["name"].AsString();
+            std::string label
+                = test == name || test.empty() ? name : test + " / " + name;
+            if (candidate != name)
+            {
+                label += " / " + candidate;
+            }
+            return label;
+        }
+
+        /// The type, the parameters and the threads of a cell.
+        std::string
+        CaseText(const JsonValue &cell)
+        {
+            std::string text = cell["type"].AsString();
+            for (const auto &argument : cell["arguments"].Items())
+            {
+                text += text.empty() ? "" : ", ";
+                text += argument.ToString();
+            }
+            if (Has(cell, "threads"))
+            {
+                text += text.empty() ? "" : ", ";
+                text += cell["threads"].ToString() + " threads";
+            }
+            return text;
+        }
+
+        std::string
+        TimeText(Table &table, const Row &row)
+        {
+            const JsonValue &result = *row.result;
+            if (!Has(result, "nanosecondsPerIteration"))
+            {
+                return table.Missing(result["timeReason"].AsString());
+            }
+            return Duration(result["nanosecondsPerIteration"].AsNumber());
+        }
+
+        std::string
+        IntervalText(Table &table, const Row &row)
+        {
+            const JsonValue &result = *row.result;
+            const JsonValue &interval = result["interval"];
+            if (interval.IsNull())
+            {
+                return table.Missing(Has(result, "timeReason")
+                                         ? result["timeReason"].AsString()
+                                         : result["intervalReason"].AsString());
+            }
+            return Duration(interval["lower"].AsNumber()) + " .. "
+                   + Duration(interval["upper"].AsNumber());
+        }
+
+        std::string
+        ComparisonText(Table &table, const Row &row)
+        {
+            const JsonValue &result = *row.result;
+            if (result["baseline"].AsBoolean())
+            {
+                return "baseline";
+            }
+            const JsonValue &comparison = result["comparison"];
+            if (comparison.IsNull())
+            {
+                return table.Missing(result["comparisonReason"].AsString());
+            }
+            std::string text = comparison["verdict"].AsString();
+            if (Has(comparison, "relativeChange"))
+            {
+                text += " ("
+                        + SignedPercent(comparison["relativeChange"].AsNumber())
+                        + ")";
+            }
+            if (Has(comparison, "reason"))
+            {
+                text += ", " + comparison["reason"].AsString();
+            }
+            return text;
+        }
+
+        std::string
+        BudgetText(const Row &row)
+        {
+            std::string text;
+            for (const auto &budget : (*row.result)["budgets"].Items())
+            {
+                text += text.empty() ? "" : "; ";
+                text += budget["kind"].AsString() + " "
+                        + budget["status"].AsString();
+                if (Has(budget, "reason"))
+                {
+                    text += " (" + budget["reason"].AsString() + ")";
+                }
+            }
+            return text.empty() ? "-" : text;
+        }
+
+        /// A counter's name in the document and its column in the tables.
+        struct CounterColumn final
+        {
+            const char *name;
+            const char *header;
+            /// Whether it counts nanoseconds.
+            bool time;
+        };
+
+        constexpr std::array<CounterColumn, 8> kCounterColumns{ {
+            { "cpu time", "CPU time/op", true },
+            { "cycles", "Cycles/op", false },
+            { "instructions", "Instructions/op", false },
+            { "branches", "Branches/op", false },
+            { "branch misses", "Branch misses/op", false },
+            { "cache misses", "Cache misses/op", false },
+            { "page faults", "Page faults/op", false },
+            { "context switches", "Switches/op", false },
+        } };
+
+        void
+        AddCounters(Table &table,
+                    const std::vector<Row> &rows,
+                    BenchCounterMode mode)
+        {
+            if (mode == BenchCounterMode::kNone)
+            {
+                return;
+            }
+            for (const CounterColumn &column : kCounterColumns)
+            {
+                if (mode == BenchCounterMode::kAuto
+                    && !AnyResult(rows, [&](const JsonValue &result) {
+                           return Has(Counted(result, column.name),
+                                      "perIteration");
+                       }))
+                {
+                    continue;
+                }
+                table.Add(column.header, rows, [&](const Row &row) {
+                    const JsonValue &counter
+                        = Counted(*row.result, column.name);
+                    if (!Has(counter, "perIteration"))
+                    {
+                        return table.Missing(std::string{ column.name } + ": "
+                                             + counter["reason"].AsString());
+                    }
+                    const double value = counter["perIteration"].AsNumber();
+                    return column.time ? Duration(value) : Quantity(value);
+                });
+            }
+            if (AnyResult(rows, [](const JsonValue &result) {
+                    return Has(result, "instructionsPerCycle");
+                }))
+            {
+                table.Add("IPC", rows, [](const Row &row) {
+                    const JsonValue &result = *row.result;
+                    return Has(result, "instructionsPerCycle")
+                               ? Rounded(
+                                     result["instructionsPerCycle"].AsNumber())
+                               : std::string{ "-" };
+                });
+            }
+        }
+
+        void
+        AddWarnings(Table &table, const JsonValue &document)
+        {
+            for (const auto &entry : document["benchmarks"].Items())
+            {
+                for (const auto &finding : entry["environment"].Items())
+                {
+                    if (finding["verdict"].AsString() != "warning")
+                    {
+                        continue;
+                    }
+                    std::string warning = finding["check"].AsString() + ": "
+                                          + finding["detail"].AsString();
+                    if (std::find(table.warnings.begin(),
+                                  table.warnings.end(),
+                                  warning)
+                        == table.warnings.end())
+                    {
+                        table.warnings.push_back(std::move(warning));
+                    }
+                }
+            }
+        }
+
+        void
+        AddThroughput(Table &table,
+                      const std::vector<Row> &rows,
+                      const char *header,
+                      const char *key)
+        {
+            table.Add(header, rows, [&](const Row &row) {
+                const JsonValue &result = *row.result;
+                return Has(result, key)
+                           ? Quantity(result[key].AsNumber())
+                           : table.Missing(
+                                 result["throughputReason"].AsString());
+            });
+        }
+
+        Table
+        MakeTable(const JsonValue &document, BenchCounterMode mode)
+        {
+            const std::vector<Row> rows = Rows(document);
+            Table table;
+            table.Add("Benchmark", rows, Label, false);
+            if (std::any_of(rows.begin(), rows.end(), [](const Row &row) {
+                    return !CaseText(*row.cell).empty();
+                }))
+            {
+                table.Add(
+                    "Case",
+                    rows,
+                    [](const Row &row) {
+                        const std::string text = CaseText(*row.cell);
+                        return text.empty() ? std::string{ "-" } : text;
+                    },
+                    false);
+            }
+            table.Add("Time/op", rows, [&](const Row &row) {
+                return TimeText(table, row);
+            });
+            std::string interval = "CI";
+            if (!rows.empty())
+            {
+                const double confidence
+                    = (*rows.front().entry)["confidence"].AsNumber();
+                if (std::all_of(rows.begin(), rows.end(), [&](const Row &row) {
+                        const double other
+                            = (*row.entry)["confidence"].AsNumber();
+                        return !(other < confidence) && !(other > confidence);
+                    }))
+                {
+                    interval = Number(confidence * 100.0, 6, false) + "% CI";
+                }
+            }
+            table.Add(interval, rows, [&](const Row &row) {
+                return IntervalText(table, row);
+            });
+            AddThroughput(table, rows, "Ops/s", "iterationsPerSecond");
+            if (AnyResult(rows, [](const JsonValue &result) {
+                    return Has(result, "bytesPerSecond");
+                }))
+            {
+                AddThroughput(table, rows, "Bytes/s", "bytesPerSecond");
+            }
+            if (AnyResult(rows, [](const JsonValue &result) {
+                    return Has(result, "itemsPerSecond");
+                }))
+            {
+                AddThroughput(table, rows, "Items/s", "itemsPerSecond");
+            }
+            if (AnyResult(rows, [](const JsonValue &result) {
+                    return Has(result, "comparison")
+                           || result["baseline"].AsBoolean();
+                }))
+            {
+                table.Add(
+                    "vs baseline",
+                    rows,
+                    [&](const Row &row) {
+                        return ComparisonText(table, row);
+                    },
+                    false);
+            }
+            const auto tracked = [](const JsonValue &result) {
+                return Has(result, "allocations")
+                       || (Has(result, "allocationsReason")
+                           && result["allocationsReason"].AsString()
+                                  != "allocations were not tracked");
+            };
+            if (AnyResult(rows, tracked))
+            {
+                table.Add("Allocs/op", rows, [&](const Row &row) {
+                    const JsonValue &result = *row.result;
+                    const JsonValue &allocations = result["allocations"];
+                    if (!allocations.IsNull())
+                    {
+                        return Rounded(allocations["perIteration"].AsNumber());
+                    }
+                    return table.Missing(
+                        tracked(result) ? result["allocationsReason"].AsString()
+                                        : std::string{});
+                });
+            }
+            AddCounters(table, rows, mode);
+            if (AnyResult(rows, [](const JsonValue &result) {
+                    return Has(result, "scalingEfficiency");
+                }))
+            {
+                table.Add("Scaling", rows, [&](const Row &row) {
+                    const JsonValue &result = *row.result;
+                    return Has(result, "scalingEfficiency")
+                               ? Rounded(result["scalingEfficiency"].AsNumber()
+                                         * 100.0)
+                                     + "%"
+                               : table.Missing(
+                                     result["scalingReason"].AsString());
+                });
+            }
+            if (AnyResult(rows, [](const JsonValue &result) {
+                    return !result["budgets"].Items().empty();
+                }))
+            {
+                table.Add("Budgets", rows, BudgetText, false);
+            }
+            for (Column &column : table.columns)
+            {
+                for (std::string &cell : column.cells)
+                {
+                    cell = Visible(cell);
+                }
+            }
+            AddWarnings(table, document);
+            return table;
+        }
+
+        /// The characters of UTF-8 text, which is what aligns on a terminal
+        /// for most scripts.
+        std::size_t
+        Width(std::string_view text) noexcept
+        {
+            return static_cast<std::size_t>(
+                std::count_if(text.begin(), text.end(), [](char character) {
+                    return (static_cast<unsigned char>(character) & 0xC0U)
+                           != 0x80U;
+                }));
+        }
+
+        std::string
+        MarkdownText(std::string_view text)
+        {
+            std::string escaped;
+            for (const char character : text)
+            {
+                if (character == '<')
+                {
+                    escaped += "&lt;";
+                    continue;
+                }
+                if (character == '&')
+                {
+                    escaped += "&amp;";
+                    continue;
+                }
+                if (std::string_view{ "\\`*_[]~|" }.find(character)
+                    != std::string_view::npos)
+                {
+                    escaped += '\\';
+                }
+                escaped += character;
+            }
+            return escaped;
+        }
+
+    } // namespace
+
+    std::string
+    BenchTable(const JsonValue &document, BenchCounterMode counters)
+    {
+        const Table table = MakeTable(document, counters);
+        const std::size_t rows = table.columns.front().cells.size();
+        if (rows == 0)
+        {
+            return "No benchmark results.\n";
+        }
+        std::vector<std::size_t> widths;
+        for (const Column &column : table.columns)
+        {
+            std::size_t width = Width(column.header);
+            for (const std::string &cell : column.cells)
+            {
+                width = std::max(width, Width(cell));
+            }
+            widths.push_back(width);
+        }
+        std::string text = "\nbenchmarks:\n";
+        const auto line = [&](auto cellOf) {
+            std::string out = " ";
+            for (std::size_t index = 0; index < widths.size(); ++index)
+            {
+                const Column &column = table.columns[index];
+                const std::string &cell = cellOf(column);
+                const std::string padding(widths[index] - Width(cell), ' ');
+                out += ' ';
+                out += column.number ? padding + cell : cell + padding;
+                out += ' ';
+            }
+            out.erase(out.find_last_not_of(' ') + 1);
+            text += out + "\n";
+        };
+        line([](const Column &column) -> const std::string & {
+            return column.header;
+        });
+        for (std::size_t row = 0; row < rows; ++row)
+        {
+            line([row](const Column &column) -> const std::string & {
+                return column.cells[row];
+            });
+        }
+        for (std::size_t index = 0; index < table.notes.size(); ++index)
+        {
+            text += "  (" + std::to_string(index + 1) + ") "
+                    + Visible(table.notes[index]) + "\n";
+        }
+        for (const std::string &warning : table.warnings)
+        {
+            text += "  environment: " + Visible(warning) + "\n";
+        }
+        return text;
+    }
+
+    std::string
+    BenchMarkdown(const JsonValue &document, BenchCounterMode counters)
+    {
+        const Table table = MakeTable(document, counters);
+        const std::size_t rows = table.columns.front().cells.size();
+        if (rows == 0)
+        {
+            return "No benchmark results.\n";
+        }
+        std::string text = "|";
+        for (const Column &column : table.columns)
+        {
+            text += " " + MarkdownText(column.header) + " |";
+        }
+        text += "\n|";
+        for (const Column &column : table.columns)
+        {
+            text += column.number ? " ---: |" : " --- |";
+        }
+        text += "\n";
+        for (std::size_t row = 0; row < rows; ++row)
+        {
+            text += "|";
+            for (const Column &column : table.columns)
+            {
+                text += " " + MarkdownText(column.cells[row]) + " |";
+            }
+            text += "\n";
+        }
+        if (!table.notes.empty())
+        {
+            text += "\n";
+        }
+        for (std::size_t index = 0; index < table.notes.size(); ++index)
+        {
+            text += "- (" + std::to_string(index + 1) + ") "
+                    + MarkdownText(Visible(table.notes[index])) + "\n";
+        }
+        if (!table.warnings.empty())
+        {
+            text += "\nThe environment disturbs measurements:\n\n";
+        }
+        for (const std::string &warning : table.warnings)
+        {
+            text += "- " + MarkdownText(Visible(warning)) + "\n";
+        }
+        return text;
     }
 } // namespace Canonique::Catch3::Runner
 // Copyright (c) 2026 Canonique.

@@ -7,6 +7,7 @@
 
 #include <Canonique/Catch3/Benchmark/Clock.hpp>
 #include <Canonique/Catch3/Benchmark/Counters.hpp>
+#include <Canonique/Catch3/Benchmark/Environment.hpp>
 #include <Canonique/Catch3/Benchmark/Stats.hpp>
 #include <array>
 #include <cstddef>
@@ -228,6 +229,12 @@ namespace Canonique::Catch3
         std::string name;
         std::uint64_t seed = 0;
         ClockCalibration calibration;
+        /// Of the intervals.
+        double confidence = 0.95;
+        /// The smallest relative difference from a baseline that counted.
+        double threshold = 0.03;
+        /// The audit of the environment the run took place in.
+        std::vector<EnvironmentFinding> environment;
         /// By type, then parameters, then number of threads.
         std::vector<BenchCell> cells;
 

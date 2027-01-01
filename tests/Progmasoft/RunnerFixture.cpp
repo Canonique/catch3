@@ -4,6 +4,7 @@
 // A test binary whose tests misbehave on purpose. The runner's integration
 // tests start it and check what the runner made of each misbehaviour.
 
+#include <Canonique/Catch3/Benchmark.hpp>
 #include <Canonique/Catch3/Fixture.hpp>
 #include <Progmasoft/Catch3/Matchers/String.hpp>
 #include <Progmasoft/Catch3/Mock.hpp>
@@ -444,4 +445,38 @@ CATCH3_PERSISTENT_FIXTURE_TEST_CASE(ThrowsInTearDown,
                                     "[.][lifecycle]")
 {
     SUCCEED();
+}
+
+// Benchmarks with a fixed amount of work, so that the tests of their reports
+// depend on no speed. BENCHMARK_CASE hides them from every other run.
+BENCHMARK_CASE("fixture benchmark", "[benchfixture]")
+{
+    Canonique::Catch3::BenchGroup("names, \"quoted\" | piped")
+        .epochs(3)
+        .iterations(5)
+        .baseline("base",
+                  [] {
+                      return 1;
+                  })
+        .candidate("other\nline",
+                   [] {
+                       return 2;
+                   })
+        .run();
+}
+
+BENCHMARK_CASE("fixture benchmark budget", "[benchfixture]")
+{
+    // The fixture has no allocation hooks, so the budget cannot be known,
+    // and an unknown budget is not kept.
+    Canonique::Catch3::Bench("budget")
+        // Settings of its own, for what catch3.json and the command line
+        // make of them.
+        .threshold(0.2)
+        .counters(true)
+        .epochs(2)
+        .iterations(1)
+        .expectZeroAllocations()
+        .run([] {
+        });
 }

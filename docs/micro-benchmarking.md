@@ -8,8 +8,9 @@ counters, allocation counting, CPU pinning and an audit of the environment. The
 header is not part of `<Canonique/Catch3.hpp>`, so tests that do not measure do
 not compile it. The single-file distribution does not include it either.
 
-A run returns a report and holds budgets against it. It prints nothing by
-itself.
+A run returns a report and holds budgets against it. In a test binary the
+runner also shows the reports after the run, and takes options for them:
+[Benchmark options and reports](benchmark-reports.md#top).
 
 The [`BENCHMARK` macros](benchmarks.md#top) are separate and unchanged.
 
@@ -251,6 +252,10 @@ for each type, set of parameters and number of threads. A cell has one
 
 Every value that can be missing is an `std::optional`, and a string next to it
 says why it is empty.
+
+The report also has the `confidence` and `threshold` it was made with and the
+[audit](#auditing-the-environment) of the `environment`. With
+`--skip-benchmarks` it has no cells.
 
 ## Budgets
 

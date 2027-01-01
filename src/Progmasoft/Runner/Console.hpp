@@ -42,6 +42,13 @@ namespace Progmasoft::Catch3::Runner
         [[nodiscard]] std::string
         Paint(std::string_view text, const char *colour) const;
 
+        /// Whether the report of the benchmarks could be written.
+        [[nodiscard]] bool
+        Ok() const noexcept
+        {
+            return benchmarks_.Ok();
+        }
+
     private:
         void
         ClearProgress();
@@ -57,6 +64,7 @@ namespace Progmasoft::Catch3::Runner
         std::size_t finished_ = 0;
         std::size_t failed_ = 0;
         bool progressShown_ = false;
+        Canonique::Catch3::Runner::BenchOutput benchmarks_;
     };
 
     /// Writes a trace of the run in the Trace Event Format that
