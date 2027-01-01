@@ -628,19 +628,19 @@ namespace Canonique::Catch3::Runner
         {
             text += column.number ? " ---: |" : " --- |";
         }
-        text += "\n";
+        text += '\n';
         for (std::size_t row = 0; row < rows; ++row)
         {
-            text += "|";
+            text += '|';
             for (const Column &column : table.columns)
             {
                 text += " " + MarkdownText(column.cells[row]) + " |";
             }
-            text += "\n";
+            text += '\n';
         }
         if (!table.notes.empty())
         {
-            text += "\n";
+            text += '\n';
         }
         for (std::size_t index = 0; index < table.notes.size(); ++index)
         {

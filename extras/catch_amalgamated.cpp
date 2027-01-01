@@ -1285,6 +1285,7 @@ namespace Canonique::Catch3::Runner
         BenchConnection(BenchConnection &&) = delete;
         BenchConnection &
         operator=(BenchConnection &&) = delete;
+        // NOLINTNEXTLINE(performance-trivially-destructible)
         ~BenchConnection();
     };
 
@@ -27408,7 +27409,7 @@ namespace Canonique::Catch3::Runner
                                    "a number above 0 and below 1",
                                    value);
                   }
-                  Values(options).confidence = *confidence;
+                  Values(options).confidence = confidence;
                   Forward(options, "bench-confidence", value);
                   return Status::Ok();
               } },
@@ -27730,6 +27731,7 @@ namespace Canonique::Catch3::Runner
 #if defined(CATCH_AMALGAMATED_HPP_INCLUDED)
     BenchConnection::BenchConnection(
         const Options & /*options*/,
+        // NOLINTNEXTLINE(performance-unnecessary-value-param)
         std::function<void(const JsonValue &)> /*send*/)
     {}
 
@@ -28449,19 +28451,19 @@ namespace Canonique::Catch3::Runner
         {
             text += column.number ? " ---: |" : " --- |";
         }
-        text += "\n";
+        text += '\n';
         for (std::size_t row = 0; row < rows; ++row)
         {
-            text += "|";
+            text += '|';
             for (const Column &column : table.columns)
             {
                 text += " " + MarkdownText(column.cells[row]) + " |";
             }
-            text += "\n";
+            text += '\n';
         }
         if (!table.notes.empty())
         {
-            text += "\n";
+            text += '\n';
         }
         for (std::size_t index = 0; index < table.notes.size(); ++index)
         {

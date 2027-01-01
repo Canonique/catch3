@@ -263,7 +263,7 @@ namespace Canonique::Catch3::Runner
                                    "a number above 0 and below 1",
                                    value);
                   }
-                  Values(options).confidence = *confidence;
+                  Values(options).confidence = confidence;
                   Forward(options, "bench-confidence", value);
                   return Status::Ok();
               } },

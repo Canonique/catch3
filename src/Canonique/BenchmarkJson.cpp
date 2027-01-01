@@ -260,6 +260,36 @@ namespace Canonique::Catch3::Detail
             object.Set("comparison", std::move(comparison));
         }
 
+        std::string_view
+        UnitName(BenchUnit unit) noexcept
+        {
+            switch (unit)
+            {
+                case BenchUnit::kIterations:
+                    break;
+                case BenchUnit::kBytes:
+                    return "bytes";
+                case BenchUnit::kItems:
+                    return "items";
+            }
+            return "iterations";
+        }
+
+        std::string_view
+        BudgetStatusName(BenchBudgetStatus status) noexcept
+        {
+            switch (status)
+            {
+                case BenchBudgetStatus::kUnknown:
+                    break;
+                case BenchBudgetStatus::kPassed:
+                    return "passed";
+                case BenchBudgetStatus::kFailed:
+                    return "failed";
+            }
+            return "unknown";
+        }
+
         JsonValue
         Budget(const BenchBudgetResult &from)
         {
@@ -276,17 +306,10 @@ namespace Canonique::Catch3::Detail
                 case BenchBudgetKind::kMinimumThroughput:
                     budget.Set("kind", "min-throughput");
                     SetNumber(budget, "limit", from.budget.limit);
-                    budget.Set("unit",
-                               from.budget.unit == BenchUnit::kBytes ? "bytes"
-                               : from.budget.unit == BenchUnit::kItems
-                                   ? "items"
-                                   : "iterations");
+                    budget.Set("unit", UnitName(from.budget.unit));
                     break;
             }
-            budget.Set("status",
-                       from.status == BenchBudgetStatus::kPassed   ? "passed"
-                       : from.status == BenchBudgetStatus::kFailed ? "failed"
-                                                                   : "unknown");
+            budget.Set("status", BudgetStatusName(from.status));
             SetNumber(budget, "actual", from.actual);
             SetReason(budget, "reason", from.reason);
             SetText(budget, "file", from.budget.line.file);

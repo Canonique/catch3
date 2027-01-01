@@ -182,22 +182,28 @@ namespace
         }
     };
 
-    const std::string kAwkward = "a \"b\", c|d\ne\x01\xff";
+    constexpr const char *kAwkward = "a \"b\", c|d\ne\x01\xff";
 } // namespace
 
 TEST_CASE("Only well-formed UTF-8 leaves a benchmark report",
           "[canonique][benchmark][report]")
 {
-    const std::string replaced = "\xEF\xBF\xBD";
+    const auto replaced = [](int count) {
+        std::string text;
+        for (int index = 0; index < count; ++index)
+        {
+            text += "\xEF\xBF\xBD";
+        }
+        return text;
+    };
     CHECK(Reports::ValidUtf8("plain \xC3\xA9 \xE2\x82\xAC \xF0\x9F\x90\xA6")
           == "plain \xC3\xA9 \xE2\x82\xAC \xF0\x9F\x90\xA6");
-    CHECK(Reports::ValidUtf8("\xff") == replaced);
+    CHECK(Reports::ValidUtf8("\xff") == replaced(1));
     // Overlong, a surrogate, beyond U+10FFFF and cut short.
-    CHECK(Reports::ValidUtf8("\xC0\xAF") == replaced + replaced);
-    CHECK(Reports::ValidUtf8("\xED\xA0\x80") == replaced + replaced + replaced);
-    CHECK(Reports::ValidUtf8("\xF4\x90\x80\x80")
-          == replaced + replaced + replaced + replaced);
-    CHECK(Reports::ValidUtf8("\xE2\x82") == replaced + replaced);
+    CHECK(Reports::ValidUtf8("\xC0\xAF") == replaced(2));
+    CHECK(Reports::ValidUtf8("\xED\xA0\x80") == replaced(3));
+    CHECK(Reports::ValidUtf8("\xF4\x90\x80\x80") == replaced(4));
+    CHECK(Reports::ValidUtf8("\xE2\x82") == replaced(2));
 }
 
 TEST_CASE("The JSON report leaves out what is not known and says why",

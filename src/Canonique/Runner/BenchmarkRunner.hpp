@@ -65,6 +65,7 @@ namespace Canonique::Catch3::Runner
         BenchConnection(BenchConnection &&) = delete;
         BenchConnection &
         operator=(BenchConnection &&) = delete;
+        // NOLINTNEXTLINE(performance-trivially-destructible)
         ~BenchConnection();
     };
 

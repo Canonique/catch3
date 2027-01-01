@@ -214,6 +214,7 @@ namespace Canonique::Catch3::Runner
 #if defined(CATCH_AMALGAMATED_HPP_INCLUDED)
     BenchConnection::BenchConnection(
         const Options & /*options*/,
+        // NOLINTNEXTLINE(performance-unnecessary-value-param)
         std::function<void(const JsonValue &)> /*send*/)
     {}
 
