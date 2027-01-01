@@ -75,10 +75,14 @@ target("ProgmasoftPropertyTests")
         "tests/Progmasoft/Snapshot.tests.cpp",
         "tests/Canonique/StructuredSnapshot.tests.cpp",
         "tests/Canonique/Approval.tests.cpp",
+        "tests/Canonique/BenchmarkAffinity.tests.cpp",
+        "tests/Canonique/BenchmarkAllocations.tests.cpp",
         "tests/Canonique/BenchmarkClock.tests.cpp",
         "tests/Canonique/BenchmarkCompare.tests.cpp",
         "tests/Canonique/BenchmarkComplexity.tests.cpp",
+        "tests/Canonique/BenchmarkCounters.tests.cpp",
         "tests/Canonique/BenchmarkDiagnosis.tests.cpp",
+        "tests/Canonique/BenchmarkEnvironment.tests.cpp",
         "tests/Canonique/BenchmarkOptimizer.tests.cpp",
         "tests/Canonique/BenchmarkStats.tests.cpp",
         "tests/Canonique/ChangeImpact.tests.cpp",
@@ -97,4 +101,15 @@ target("ProgmasoftPropertyTests")
     -- MSVC's linker does not discover an otherwise unreferenced main() in a
     -- static archive. Compile the compatibility entry point into this test
     -- executable while retaining catch3_main for downstream consumers.
+    add_deps("catch3")
+
+-- The counting operator new and delete replace those of a whole program, so
+-- their tests are a program of their own.
+target("AllocationHooksTest")
+    set_kind("binary")
+    add_files(
+        "tests/Canonique/Allocations/BenchmarkAllocationHooks.tests.cpp",
+        "src/Progmasoft/Catch3/Internal/Main.cpp"
+    )
+    add_includedirs("src", generated_include)
     add_deps("catch3")

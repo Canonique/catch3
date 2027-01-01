@@ -53,14 +53,14 @@ jobs:
 
       - name: Run Progmasoft property tests on Windows
         if: runner.os == 'Windows'
-        run: bazel test tests/Progmasoft:property_tests
+        run: bazel test tests/Progmasoft:property_tests tests/Canonique:allocation_hooks_tests
         shell: bash
         env:
           BAZEL_SH: C:\Program Files\Git\bin\bash.exe
 
       - name: Run Progmasoft property tests on Linux
         if: runner.os == 'Linux'
-        run: bazel test tests/Progmasoft:property_tests
+        run: bazel test tests/Progmasoft:property_tests tests/Canonique:allocation_hooks_tests
         env:
           CC: clang
 

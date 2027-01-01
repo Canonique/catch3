@@ -90,10 +90,14 @@ progmasoft_property_tests = executable(
     'Progmasoft/Snapshot.tests.cpp',
     'Canonique/StructuredSnapshot.tests.cpp',
     'Canonique/Approval.tests.cpp',
+    'Canonique/BenchmarkAffinity.tests.cpp',
+    'Canonique/BenchmarkAllocations.tests.cpp',
     'Canonique/BenchmarkClock.tests.cpp',
     'Canonique/BenchmarkCompare.tests.cpp',
     'Canonique/BenchmarkComplexity.tests.cpp',
+    'Canonique/BenchmarkCounters.tests.cpp',
     'Canonique/BenchmarkDiagnosis.tests.cpp',
+    'Canonique/BenchmarkEnvironment.tests.cpp',
     'Canonique/BenchmarkOptimizer.tests.cpp',
     'Canonique/BenchmarkStats.tests.cpp',
     'Canonique/ChangeImpact.tests.cpp',
@@ -111,6 +115,18 @@ progmasoft_property_tests = executable(
   dependencies: [catch3_with_main_dep],
   override_options: ['cpp_std=c++17'],
 )
+
+# The counting operator new and delete replace those of a whole program, so
+# their tests are a program of their own.
+allocation_hooks_tests = executable(
+  'AllocationHooksTest',
+  'Canonique/Allocations/BenchmarkAllocationHooks.tests.cpp',
+  include_directories: '../src',
+  dependencies: [catch3_with_main_dep],
+  override_options: ['cpp_std=c++17'],
+)
+
+test('AllocationHooksTest', allocation_hooks_tests, args: ['--no-history'])
 
 # Tests that misbehave on purpose, for the runner's integration tests.
 runner_fixture = executable(

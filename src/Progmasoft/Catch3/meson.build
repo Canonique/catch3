@@ -307,11 +307,16 @@ runner_sources = files(
 # Property testing and snapshots.
 property_sources = files(
   '../../Canonique/Approval.cpp',
+  '../../Canonique/BenchmarkAffinity.cpp',
+  '../../Canonique/BenchmarkAllocations.cpp',
   '../../Canonique/BenchmarkBootstrap.cpp',
   '../../Canonique/BenchmarkClock.cpp',
   '../../Canonique/BenchmarkComparison.cpp',
   '../../Canonique/BenchmarkComplexity.cpp',
+  '../../Canonique/BenchmarkCounterSystem.cpp',
+  '../../Canonique/BenchmarkCounters.cpp',
   '../../Canonique/BenchmarkDiagnosis.cpp',
+  '../../Canonique/BenchmarkEnvironment.cpp',
   '../../Canonique/BenchmarkStats.cpp',
   '../../Canonique/GuidedGeneration.cpp',
   '../../Canonique/GuidedGenerationOutput.cpp',

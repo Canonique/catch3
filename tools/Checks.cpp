@@ -28,9 +28,10 @@ namespace Progmasoft::Catch3::Tools
 
         // The copyright lines of Progmasoft's and Canonique's files; their
         // license line follows them.
-        constexpr std::array<std::string_view, 3> kProgmasoftCopyrights{
+        constexpr std::array<std::string_view, 4> kProgmasoftCopyrights{
             "// Copyright (c) 2026 Progmasoft.\n",
             "// Copyright (c) 2026 Canonique.\n",
+            "// Copyright (c) 2027 Canonique.\n",
             "// SPDX-FileCopyrightText: 2026 Canonique "
             "<contact@canonique.co>\n",
         };

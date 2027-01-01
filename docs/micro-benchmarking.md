@@ -2,8 +2,9 @@
 
 `<Canonique/Catch3/Benchmark.hpp>` holds the parts needed to measure small
 pieces of code and to judge the numbers: barriers against the optimizer, clock
-calibration, statistics over samples, and complexity fitting. It does not run
-benchmarks for you. You collect the samples and call these functions. The
+calibration, statistics over samples, complexity fitting, processor and system
+counters, allocation counting, CPU pinning and an audit of the environment. It
+does not run benchmarks for you. You collect the samples and call these functions. The
 header is not part of `<Canonique/Catch3.hpp>`, so tests that do not measure do
 not compile it. The single-file distribution does not include it either.
 
@@ -20,6 +21,10 @@ The [`BENCHMARK` macros](benchmarks.md#top) are separate and unchanged.
 [The verdict](#the-verdict)<br>
 [Signs of trouble](#signs-of-trouble)<br>
 [Complexity](#complexity)<br>
+[Counters](#counters)<br>
+[Counting allocations](#counting-allocations)<br>
+[Pinning the thread](#pinning-the-thread)<br>
+[Auditing the environment](#auditing-the-environment)<br>
 
 ## An example
 
@@ -249,6 +254,198 @@ a poor fit at small sizes. Over a narrow range of sizes, several curves match
 about equally well; measure sizes that differ by factors of hundreds or more
 before trusting the choice. R^2 is negative for a curve worse than the mean,
 and NaN when all times are equal.
+
+## Counters
+
+`ThreadCounters` asks the processor and the operating system what a piece of
+work did. It belongs to the thread that makes it.
+
+```cpp
+C3::ThreadCounters counters;
+counters.Start();
+Work();
+const C3::CounterReadings readings = counters.Stop();
+
+const auto &cycles = readings[C3::Counter::kCycles];
+if (cycles.value)
+{
+    INFO("cycles " << *cycles.value);
+}
+else
+{
+    INFO("no cycles: " << C3::CounterStatusName(cycles.status));
+}
+if (const auto ratio = readings.InstructionsPerCycle())
+{
+    INFO("instructions per cycle " << *ratio);
+}
+```
+
+A value is there only when it was counted. Otherwise `status` says why, and
+`systemError` holds the `errno` or `GetLastError` value behind it. Nothing
+throws because a system refuses.
+
+| Status | Meaning |
+| --- | --- |
+| `kOk` | The value was counted. |
+| `kUnsupported` | This system, or this build of it, cannot count this. |
+| `kPermissionDenied` | The system refused. |
+| `kNoHardwareCounter` | There is no such hardware counter, as in most virtual machines. |
+| `kNotCounted` | The counter was opened but never ran while it was measured. |
+| `kNotStarted` | `Stop` without `Start`. |
+| `kOtherThread` | `Start` or `Stop` was called on another thread. |
+| `kSystemError` | A call into the system failed. |
+
+### What each system counts
+
+| Counter | Linux | macOS | Windows |
+| --- | --- | --- | --- |
+| `kCpuTime`, nanoseconds | thread | thread | thread |
+| `kCycles` | thread, user space | **process** | thread |
+| `kInstructions` | thread, user space | **process** | no |
+| `kBranches`, `kBranchMisses`, `kCacheMisses` | thread, user space | no | no |
+| `kPageFaults` | thread | **process** | **process** |
+| `kContextSwitches` | thread | **process** | no |
+
+Each reading says whose work it counts in `scope`, and in `includesKernel`
+whether it counts work of the operating system too. A value of the process
+counts every thread of it, so another busy thread changes it. It cannot be
+divided among the threads.
+
+* **Linux** counts cycles, instructions, branches, branch misses and cache
+  misses with `perf_event_open`, in user space only. Page faults and context
+  switches come from `getrusage`, which needs no permission. A user-space
+  `perf` event would report no context switches at all.
+* `/proc/sys/kernel/perf_event_paranoid` above 2, and the default rules of
+  many containers, refuse `perf_event_open`. The five hardware counters are
+  then `kPermissionDenied` or `kUnsupported`. The others still work.
+* **macOS** reads instructions and cycles with `proc_pid_rusage`, and page
+  faults and context switches with `proc_pidinfo`, both without root. A machine
+  that reports no cycles, as a virtual one may, gives `kNoHardwareCounter`.
+* **Windows** cycles come from `QueryThreadCycleTime`. They are cycles of a
+  fixed reference clock on most processors, not of the core as it runs, and
+  must not be turned into time. CPU time comes from `GetThreadTimes`, which
+  advances in steps of about 16 ms, so short work reads as 0. Page faults are
+  those of `GetProcessMemoryInfo`.
+* **Other systems** report CPU time where they have a thread clock.
+
+### Shared hardware counters
+
+A processor has few counters. Linux counts cycles with instructions in one
+group, and branches, their misses and cache misses in another, so that the two
+numbers of a ratio cover the same time. When it has to share the hardware, as
+with `perf` or a watchdog running, a group is counted only part of the time.
+The value is then scaled up to the whole measurement, and `countedFraction`
+says how much was really counted. The smaller it is, the rougher the estimate.
+A group that never ran is `kNotCounted`.
+
+A cache miss is what the processor calls one, usually a miss of the last level
+cache. On processors with two kinds of cores, the hardware counters follow one
+kind: pin the thread to such a core.
+
+`Start` and `Stop` make system calls. Measure many iterations at once, not one.
+
+## Counting allocations
+
+Allocations are seen through the global `operator new` and `operator delete`.
+Replacing them changes the whole program, so the library never does it by
+itself. Ask for it in **exactly one** source file of the program:
+
+```cpp
+#include <Canonique/Catch3/Benchmark/AllocationHooks.hpp>
+
+CATCH3_DEFINE_ALLOCATION_HOOKS();
+```
+
+Then count inside a scope:
+
+```cpp
+#include <Canonique/Catch3/Benchmark/Allocations.hpp>
+
+std::optional<C3::AllocationCounts> counts;
+{
+    const C3::AllocationScope scope;
+    Work();
+    counts = scope.Counts();
+}
+REQUIRE(counts.has_value());
+CHECK(counts->allocations == 0);
+```
+
+Take the counts before an assertion, since assertions allocate too.
+
+| Member | Counts |
+| --- | --- |
+| `allocations` | calls of `operator new` that returned memory |
+| `frees` | calls of `operator delete` with a pointer that is not null |
+| `bytes` | the sizes asked for, summed |
+| `peakLiveBytes` | the most held at once: allocated minus freed since the scope began |
+
+Divide by the number of iterations for allocations and bytes per operation.
+
+* `Counts()` returns nothing when the program has no hooks. That is not the
+  same as no allocation. `AllocationHooksInstalled()` asks the same question.
+* The counts are those of one thread. Memory that another thread frees counts
+  as freed there and stays live here.
+* The peak uses the sizes the allocator really handed out, which may exceed the
+  sizes asked for. It is empty where the allocator cannot tell them.
+* Only `operator new` and `operator delete` are seen. `malloc`, `mmap` and
+  custom pools are not.
+* The compiler may remove a `new` whose result is not used, with its `delete`.
+  Pass the pointer to `DoNotOptimize`.
+* Scopes may nest. They end in the reverse order, on the thread that made them.
+* Without a scope the hooks add two cheap checks to each call.
+  Without the hooks nothing changes at all.
+* Do not use the macro in a program that replaces `operator new` itself. Under
+  a sanitizer it takes the place of the sanitizer's operators, which then no
+  longer report memory freed with the wrong form of `delete`.
+* On Windows a DLL has operators of its own, which the hooks of the program do
+  not see.
+
+## Pinning the thread
+
+```cpp
+{
+    const C3::CpuPin pin(2);
+    if (pin.Status() != C3::PinStatus::kOk)
+    {
+        WARN("not pinned: " << C3::PinStatusName(pin.Status()));
+    }
+    Measure();
+} // The thread may run where it could before.
+```
+
+`CpuPin` uses `sched_setaffinity` on Linux and `SetThreadAffinityMask` on
+Windows, where the number is that of a CPU within the processor group of the
+thread. macOS has no way to pin a thread, and the status is `kUnsupported`.
+Pinning keeps the thread on one CPU. It does not keep other work off it.
+
+## Auditing the environment
+
+`AuditEnvironment()` returns one finding for each condition below. It prints
+nothing and changes nothing. A finding has a `verdict` and a short `detail`.
+`kOk` and `kWarning` say what was read. `kUnknown` means that it could not be
+read, not that it is fine.
+
+| Check | Warns when | Unknown when |
+| --- | --- | --- |
+| `kOptimization` | the code was not optimized | MSVC without its debug runtime |
+| `kAssertions` | `NDEBUG` is not defined | |
+| `kSanitizer` | address, thread or memory sanitizer | an unknown compiler |
+| `kUndefinedBehaviorSanitizer` | built with it | GCC, which does not say |
+| `kCoverage` | coverage or profile instrumentation | Windows and macOS, unless Clang names it |
+| `kFrequencyGovernor` | a CPU of the thread is not on `performance` | not Linux, or no file |
+| `kSimultaneousMultithreading` | it is on | not Linux, or no file |
+| `kTurbo` | turbo or boost is on | not Linux, or no file |
+| `kPinning` | the thread may run on several CPUs | macOS, or the system refused |
+
+The build checks describe the file that calls `AuditEnvironment`, not the other
+files of the program and not the library. Call it from the file that holds the
+measured code, after pinning.
+
+The governor, multithreading and turbo are read from
+`/sys/devices/system/cpu`. A container may not show these files, and a virtual
+machine does not show the settings of its host.
 
 ---
 
