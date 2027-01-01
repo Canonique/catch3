@@ -6,7 +6,10 @@ load("@rules_cc//cc:defs.bzl", "cc_test")
 # //tests/Progmasoft:property_tests.
 filegroup(
     name = "tests",
-    srcs = glob(["*.tests.cpp"]),
+    srcs = glob([
+        "*.tests.cpp",
+        "*Fakes.hpp",
+    ]),
     visibility = ["//tests/Progmasoft:__pkg__"],
 )
 

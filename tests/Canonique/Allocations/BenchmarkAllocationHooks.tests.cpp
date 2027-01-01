@@ -3,6 +3,7 @@
 
 // A program of its own: it replaces operator new and delete.
 
+#include <Canonique/Catch3/Benchmark.hpp>
 #include <Canonique/Catch3/Benchmark/AllocationHooks.hpp>
 #include <Canonique/Catch3/Benchmark/Allocations.hpp>
 #include <Canonique/Catch3/Benchmark/Environment.hpp>
@@ -385,6 +386,83 @@ TEST_CASE("Without memory the new handler is asked and then new fails",
     CHECK_THROWS_AS(::operator new(tooMuch), std::bad_alloc);
     CHECK(::operator new(tooMuch, std::nothrow) == nullptr);
     std::set_new_handler(nullptr);
+}
+
+namespace
+{
+    /// An allocating setup, one allocation of an int by each call of the work
+    /// and an allocating teardown.
+    void
+    AllocateOnce(Canonique::Catch3::BenchMeter &meter)
+    {
+        meter.measure(
+            [] {
+                return std::vector<int>(8, 0);
+            },
+            [](std::vector<int> &) {
+                int *one = new int(1);
+                DoNotOptimize(one);
+                delete one;
+            },
+            [](std::vector<int> &state) {
+                state.assign(64, 1);
+            });
+    }
+} // namespace
+
+TEST_CASE("A benchmark counts the allocations of the work alone",
+          "[canonique][benchmark][allocations][budget]")
+{
+    const auto report = Canonique::Catch3::Bench("one int")
+                            .epochs(3)
+                            .iterations(10)
+                            .trackAllocations()
+                            .threads({ 1, 2 })
+                            .run(AllocateOnce);
+
+    REQUIRE(report.cells.size() == 2);
+    for (const auto &cell : report.cells)
+    {
+        const auto &result = cell.results.at(0);
+        REQUIRE(result.allocations.has_value());
+        CHECK(result.allocations->allocations == 30 * *cell.threads);
+        CHECK(result.allocations->allocationsPerIteration == 1.0);
+        CHECK(result.allocations->freesPerIteration == 1.0);
+        CHECK(result.allocations->bytesPerIteration == sizeof(int));
+        CHECK(result.allocations->peakLiveBytes.value_or(0) >= sizeof(int));
+        CHECK(result.allocationsReason.empty());
+    }
+}
+
+TEST_CASE("Work that does not allocate keeps its budget",
+          "[canonique][benchmark][allocations][budget]")
+{
+    const auto report = Canonique::Catch3::BenchGroup("no allocation")
+                            .epochs(2)
+                            .iterations(10)
+                            .expectZeroAllocations()
+                            .baseline("nothing",
+                                      [] {
+                                      })
+                            .candidate("a sum",
+                                       [] {
+                                           return Opaque(1) + Opaque(2);
+                                       })
+                            .run();
+
+    CHECK(report.Passed());
+    CHECK(report.cells.at(0).results.at(1).budgets.at(0).actual == 0.0);
+}
+
+// The broken budget fails the test case, as it should.
+TEST_CASE("Work that allocates breaks a budget of no allocation",
+          "[canonique][benchmark][allocations][budget][!shouldfail]")
+{
+    Canonique::Catch3::Bench("one int")
+        .epochs(1)
+        .iterations(1)
+        .expectZeroAllocations()
+        .run(AllocateOnce);
 }
 
 #endif

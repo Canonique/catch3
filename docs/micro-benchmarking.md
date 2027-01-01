@@ -1,18 +1,28 @@
-# <a id="top"></a>Micro-benchmarking building blocks
+# <a id="top"></a>Micro-benchmarking
 
-`<Canonique/Catch3/Benchmark.hpp>` holds the parts needed to measure small
-pieces of code and to judge the numbers: barriers against the optimizer, clock
+`<Canonique/Catch3/Benchmark.hpp>` measures small pieces of code and judges the
+numbers. `Bench` measures one piece of work and `BenchGroup` compares several.
+Their parts can be used by themselves: barriers against the optimizer, clock
 calibration, statistics over samples, complexity fitting, processor and system
-counters, allocation counting, CPU pinning and an audit of the environment. It
-does not run benchmarks for you. You collect the samples and call these
-functions. The header is not part of `<Canonique/Catch3.hpp>`, so tests that do
-not measure do not compile it. The single-file distribution does not include it
-either.
+counters, allocation counting, CPU pinning and an audit of the environment. The
+header is not part of `<Canonique/Catch3.hpp>`, so tests that do not measure do
+not compile it. The single-file distribution does not include it either.
+
+A run returns a report and holds budgets against it. It prints nothing by
+itself.
 
 The [`BENCHMARK` macros](benchmarks.md#top) are separate and unchanged.
 
 **Contents**<br>
-[An example](#an-example)<br>
+[A benchmark](#a-benchmark)<br>
+[Comparing candidates](#comparing-candidates)<br>
+[Setup, work and teardown](#setup-work-and-teardown)<br>
+[Parameters and types](#parameters-and-types)<br>
+[Threads](#threads)<br>
+[How a run is scheduled](#how-a-run-is-scheduled)<br>
+[The report](#the-report)<br>
+[Budgets](#budgets)<br>
+[Measuring by hand](#measuring-by-hand)<br>
 [Optimizer barriers](#optimizer-barriers)<br>
 [Time and calibration](#time-and-calibration)<br>
 [When a result says nothing](#when-a-result-says-nothing)<br>
@@ -27,7 +37,249 @@ The [`BENCHMARK` macros](benchmarks.md#top) are separate and unchanged.
 [Pinning the thread](#pinning-the-thread)<br>
 [Auditing the environment](#auditing-the-environment)<br>
 
-## An example
+## A benchmark
+
+```cpp
+#include <Canonique/Catch3.hpp>
+#include <Canonique/Catch3/Benchmark.hpp>
+
+#include <chrono>
+#include <numeric>
+#include <vector>
+
+namespace C3 = Canonique::Catch3;
+
+BENCHMARK_CASE("Summing a vector", "[sum]")
+{
+    const std::vector<int> values(1000, 1);
+
+    const C3::BenchReport report
+        = C3::Bench("accumulate")
+              .expectMaxLatency(std::chrono::microseconds(50))
+              .run([&] {
+                  const auto &input = C3::Opaque(values);
+                  return std::accumulate(input.begin(), input.end(), 0);
+              });
+
+    const C3::BenchResult &result = report.cells.front().results.front();
+    if (result.nanosecondsPerIteration)
+    {
+        WARN("median " << *result.nanosecondsPerIteration << " ns");
+    }
+}
+```
+
+`BENCHMARK_CASE(name)` and `BENCHMARK_CASE(name, tags)` are test cases with the
+tag `[!benchmark]`. A run of all tests leaves them out: name one, or select its
+tag. `Bench` works in any test case, and outside of one.
+
+The work is what `run` is given. What it returns is kept from the optimizer; a
+returned object is destroyed inside the timed loop. Hide inputs that the
+compiler could know with `Opaque`. Build with optimization: times of an
+unoptimized build say little about the code.
+
+## Comparing candidates
+
+```cpp
+C3::BenchGroup("sum")
+    .baseline("accumulate", [&] { return SumWithAccumulate(values); })
+    .candidate("loop", [&] { return SumWithLoop(values); })
+    .candidate("unrolled", [&] { return SumUnrolled(values); })
+    .run();
+```
+
+The candidates take turns: every round runs one epoch of each, in a random
+order. A change of the machine's speed then reaches all of them alike. Each
+candidate is compared with the baseline by
+[`CompareSamples`](#the-verdict), with `threshold()` as the smallest effect of
+interest. Names are unique in a group, and there is at most one baseline.
+Without a baseline there are no comparisons.
+
+A group keeps its bodies, by copy or move. What a body refers to has to live
+until `run` returns. `Bench::run` does not copy its body.
+
+## Setup, work and teardown
+
+A body may take a `BenchMeter` to say what is measured:
+
+```cpp
+C3::Bench("sort").run([](C3::BenchMeter &meter) {
+    meter.measure(
+        [] { return MakeShuffled(1000); },                  // setup
+        [](std::vector<int> &data) { std::sort(data.begin(), data.end()); },
+        [](std::vector<int> &data) { CheckSorted(data); }); // teardown
+});
+```
+
+`setup` runs once for each iteration, before the clock starts. `work` then runs
+once on each state. `teardown` and the destructors run after the clock has
+stopped, the last state first. The clock is read twice for an epoch and never
+paused. Teardown is optional, and so is setup: `meter.measure(work)`.
+
+All states of an epoch exist at once, so `maximumBatch()` (4096) limits the
+iterations that are found for such a body. Very short work on a state may then
+be too short to time.
+
+`meter.construct<Object>(arguments...).measure(work)` builds one `Object` for
+each iteration, from copies of the arguments. The object need not be copyable
+or movable.
+
+A body is called many times, once for every epoch, and calls `measure` once
+each time. What setup, work or teardown throw leaves `run`, after the states
+that were built are torn down and destroyed. A teardown that throws does not
+stop the others.
+
+## Parameters and types
+
+```cpp
+C3::Bench("push_back")
+    .range(8, 8 << 10)
+    .types<int, std::string>()
+    .run([](C3::BenchMeter &meter, auto type) {
+        using Value = typename decltype(type)::type;
+        const auto count = meter.argument();
+        meter.measure([&] {
+            std::vector<Value> values;
+            for (std::int64_t i = 0; i < count; ++i)
+            {
+                values.push_back(Value{});
+            }
+            return values;
+        });
+    });
+```
+
+| Call | Adds the parameters |
+| --- | --- |
+| `range(lo, hi, multiplier = 8)` | `lo`, `lo` times the powers of `multiplier` below `hi`, and `hi`; from 0 the next is 1 |
+| `denseRange(lo, hi, step = 1)` | every `step`th number from `lo` up to `hi` |
+| `args({a, b})` | one set of several |
+| `cartesian({{a, b}, {c, d}})` | every combination, the first axis changing slowest |
+
+The calls add up, to at most 10000 sets. Read a parameter with
+`meter.argument(index)` or all with `meter.arguments()`.
+
+With `types<...>()` the body takes a `C3::BenchType<T>`, after the meter if it
+takes one. In a group, call `types` before the candidates. Every combination of
+a type, a set of parameters and a number of threads is a cell of its own, with
+its own comparison.
+
+## Threads
+
+```cpp
+std::atomic<std::uint64_t> counter{0};
+C3::Bench("fetch_add")
+    .threads({1, 2, 4, 8})
+    .run([&] { counter.fetch_add(1, std::memory_order_relaxed); });
+```
+
+Each epoch every thread builds its states, waits for the others and then runs
+its loop. The body is called on all threads at once, so it has to be safe for
+that, and it should make no assertion. `meter.threadIndex()` and
+`meter.threadCount()` tell them apart. If one thread throws before its loop,
+the others skip theirs. The exception leaves `run`; of several, that of the
+lowest thread.
+
+* The time of an iteration is the mean over the threads, and
+  `threadSummaries` summarizes each thread, with its `percentile99`.
+* The throughput is the iterations of all threads over the time from the first
+  start to the last end.
+* `scalingEfficiency` is the throughput with `T` threads over `T` times the
+  throughput with 1 thread. It needs 1 among the numbers. Unlike candidates,
+  numbers of threads are measured one after the other.
+* Counters that a system only has for the whole process are empty with more
+  than one thread.
+
+The waiting threads spin. With more threads than processors they also yield,
+and the numbers show the scheduler of the system as much as the work. On Linux
+new threads inherit the affinity of the thread that calls `run`, so do not pin
+it with `CpuPin` for a threaded benchmark.
+
+## How a run is scheduled
+
+For each cell, and each candidate in it:
+
+1. The iterations of an epoch are found. They grow by 2 to 10 times until a
+   loop takes `epochTime()`, up to 10^9. `iterations()` sets them instead.
+2. `warmup()` runs rounds that are not kept.
+3. Rounds of one epoch of every candidate follow, in random order, until one of
+   these holds: `epochs()` of them ran; or, without `epochs()`, `maxTime()`
+   passed, or 1000 rounds ran, or after at least 20 rounds and `minTime()`
+   every median is as precise as `precision()` asks, looked at every 10 rounds.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `epochs(n)` | not set | exactly `n` rounds, whatever the times below say |
+| `iterations(n)` | found | iterations of an epoch, on each thread |
+| `epochTime(t)` | 1 ms, or 1000 steps of the clock | what an epoch should take |
+| `warmup(t)` | 0 | rounds that are not kept |
+| `minTime(t)` | 100 ms | measure at least this long |
+| `maxTime(t)` | 3 s | begin no round after this long |
+| `precision(f)` | 0.02 | half-width of the interval over the median; 0 asks for none |
+| `confidence(c)` | 0.95 | coverage of the intervals |
+| `threshold(f)` | 0.03 | smallest effect of interest |
+| `seed(s)` | fixed | order of the rounds and resamples of the bootstrap |
+| `maximumBatch(n)` | 4096 | limit of the iterations found for a body with states |
+| `counters(on)` | on | read processor and system counters |
+| `trackAllocations()` | off | count allocations |
+
+The same seed gives the same order of the measured rounds of each cell. The
+times and what follows from them, such as the iterations found and when a run
+stops, differ from run to run.
+
+## The report
+
+A `BenchReport` has the calibration of the clock, the seed and one `BenchCell`
+for each type, set of parameters and number of threads. A cell has one
+`BenchResult` for each candidate; `cell.Find(name)` gets one.
+
+* `samples` are the nanoseconds of an iteration in each epoch, with the costs of
+  the clock and the empty loop [taken off](#time-and-calibration). `summary`,
+  `interval` (of the median) and `diagnosis` describe them.
+* `nanosecondsPerIteration` is the median. It is empty when most epochs were
+  within the overhead or below the resolution of the clock, as `timeStatus`
+  says. Throughput and comparisons are then empty too.
+* `bytesPerSecond` and `itemsPerSecond` need `bytesPerIteration()` and
+  `itemsPerIteration()`.
+* `allocations` needs `trackAllocations()` or `expectZeroAllocations()`, and
+  the [hooks](#counting-allocations). Only the timed loops are counted, on the
+  threads that measure: not setup or teardown, and not threads that the work
+  starts itself.
+* `Of(counter)` gives a [counter](#counters) per iteration. It covers the timed
+  loop and the two reads of the clock, and the cost of the empty loop is not
+  taken off.
+
+Every value that can be missing is an `std::optional`, and a string next to it
+says why it is empty.
+
+## Budgets
+
+```cpp
+C3::Bench("parse")
+    .bytesPerIteration(input.size())
+    .expectZeroAllocations()
+    .expectMaxLatency(std::chrono::microseconds(2))
+    .expectMinThroughput(5e8, C3::BenchUnit::kBytes)
+    .run([&] { return Parse(C3::Opaque(input)); });
+```
+
+Every candidate in every cell has to keep every budget. `expectMaxLatency`
+judges the median time, and `expectMinThroughput` counts iterations unless
+told otherwise. `expectZeroAllocations` counts the allocations by itself.
+
+In a test case each judgement is an assertion, reported where the budget was
+asked for. A broken one fails the test case and the run goes on. A budget whose
+value cannot be known fails too: allocations without the hooks or under a
+sanitizer that keeps its operators, the time of work that the optimizer
+removed, bytes without `bytesPerIteration()`. Outside a test case, look at
+`report.Passed()` and at `budgets` of each result.
+
+A time limit depends on the machine and the build. Leave room, and run such
+tests where the machine is quiet.
+
+## Measuring by hand
+
+The rest of this page describes the parts on their own.
 
 ```cpp
 #include <Canonique/Catch3.hpp>
@@ -66,9 +318,6 @@ TEST_CASE("Summing a vector")
     SUCCEED();
 }
 ```
-
-Build with optimization. Times of an unoptimized build say little about the
-code.
 
 ## Optimizer barriers
 
