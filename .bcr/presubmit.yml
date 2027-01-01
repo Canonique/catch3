@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
 
 # The Bazel Central Registry builds and runs the test module, which depends on
-# progmasoft_catch3 as a user's module does, on each platform and Bazel line.
+# canonique_catch3 as a user's module does, on each platform and Bazel line.
 bcr_test_module:
   module_path: tests/Progmasoft/BazelModule
   matrix:

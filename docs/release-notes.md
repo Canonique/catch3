@@ -23,6 +23,12 @@ based on Catch2 3.16.1; Catch2's own history is in
 
 ## Unreleased
 
+### Breaking changes
+
+* The Bazel module is `canonique_catch3`; it was `progmasoft_catch3`. Change the
+  name in `bazel_dep` and in the labels: `@canonique_catch3//:catch3` and
+  `@canonique_catch3//:catch3_main`. The targets are the same.
+
 ### Features
 
 * Micro-benchmarks can run in several processes (`--bench-processes=N`),

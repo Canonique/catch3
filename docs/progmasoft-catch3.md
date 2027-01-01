@@ -433,18 +433,30 @@ c++ -std=c++17 tests.cpp $(pkg-config --cflags --libs catch3-with-main)
 The pkg-config modules are `catch3` and `catch3-with-main`. CMake, Meson,
 Xmake and the deprecated Premake build make the files under the same names.
 
-In the Bazel Central Registry, from 0.5.0 on, the module is
-`progmasoft_catch3`, for Bazel 8 and later:
+The Bazel module is `canonique_catch3`, for Bazel 8 and later. Up to 0.8.2 its
+name was `progmasoft_catch3`:
 
 ```starlark
-bazel_dep(name = "progmasoft_catch3", version = "0.8.2")
+bazel_dep(name = "canonique_catch3", version = "0.8.2")
 ```
 
-Its targets are `@progmasoft_catch3//:catch3` and
-`@progmasoft_catch3//:catch3_main`, which brings `main`. Code that includes
+Its targets are `@canonique_catch3//:catch3` and
+`@canonique_catch3//:catch3_main`, which brings `main`. Code that includes
 the headers is C++17 or later, so a module that is not already set to it
 passes `--cxxopt=-std=c++17` (`--cxxopt=/std:c++17` with MSVC, which defaults
 to C++14).
+
+The Bazel Central Registry has not accepted the module yet. Until it does, name
+the archive of a release, which `bazel_dep` alone cannot find:
+
+```starlark
+archive_override(
+    module_name = "canonique_catch3",
+    integrity = "sha256-...",
+    strip_prefix = "catch3-<version>",
+    urls = ["https://github.com/Canonique/catch3/releases/download/catch3-<version>/catch3-<version>.tar.xz"],
+)
+```
 
 In this repository the Bazel target is `//:catch3`; its tests are
 `//tests/Progmasoft:property_tests`, and `tests/Progmasoft/BazelModule` is a
