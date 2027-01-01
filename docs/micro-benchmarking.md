@@ -174,11 +174,11 @@ C3::Bench("fetch_add")
 ```
 
 Each epoch every thread builds its states, waits for the others and then runs
-its loop. No thread tears down before the last loop has ended. The body is called on all threads at once, so it has to be safe for
-that, and it should make no assertion. `meter.threadIndex()` and
-`meter.threadCount()` tell them apart. If one thread throws before its loop,
-the others skip theirs. The exception leaves `run`; of several, that of the
-lowest thread.
+its loop. No thread tears down before the last loop has ended. The body is
+called on all threads at once, so it has to be safe for that, and it should
+make no assertion. `meter.threadIndex()` and `meter.threadCount()` tell them
+apart. If one thread throws before its loop, the others skip theirs. The
+exception leaves `run`; of several, that of the lowest thread.
 
 * The time of an iteration is the mean over the threads, and
   `threadSummaries` summarizes each thread, with its `percentile99`.
