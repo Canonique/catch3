@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Progmasoft.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// Tests linked with @progmasoft_catch3//:catch3_main, which brings main.
+// Tests linked with @canonique_catch3//:catch3_main, which brings main.
 #include <Progmasoft/Catch3/Generators/Generators.hpp>
 #include <Progmasoft/Catch3/TestMacros.hpp>
 #include <string>

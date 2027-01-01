@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
 
 # Opens the pull request that adds a release to the Bazel Central Registry as
-# progmasoft_catch3, from the templates in .bcr/. The registry builds the test
+# canonique_catch3, from the templates in .bcr/. The registry builds the test
 # module of .bcr/presubmit.yml before it accepts the version.
 name: Publish to BCR
 
