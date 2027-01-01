@@ -5,6 +5,7 @@
 #include <Progmasoft/Catch3/TestMacros.hpp>
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
@@ -159,6 +160,45 @@ TEST_CASE("Every thread has its state ready before any of them works",
                                                             { 3, 4 } });
 }
 
+TEST_CASE("No thread tears down while another still works",
+          "[canonique][benchmark][threads]")
+{
+    constexpr int kThreads = 3;
+    constexpr int kIterations = 2;
+    FakeSystem system;
+    std::atomic<int> worked{ 0 };
+    std::atomic<int> early{ 0 };
+
+    Bench("finish", system)
+        .epochs(2)
+        .iterations(kIterations)
+        .threads({ kThreads })
+        .run([&](BenchMeter &meter) {
+            const int before = worked.load() / (kThreads * kIterations);
+            meter.measure(
+                [before] {
+                    return (before + 1) * kThreads * kIterations;
+                },
+                [&](int &) {
+                    if (meter.threadIndex() == 0)
+                    {
+                        std::this_thread::sleep_for(
+                            std::chrono::milliseconds(10));
+                    }
+                    ++worked;
+                },
+                [&](const int &all) {
+                    if (worked.load() < all)
+                    {
+                        ++early;
+                    }
+                });
+        });
+
+    CHECK(worked == 2 * kThreads * kIterations);
+    CHECK(early == 0);
+}
+
 TEST_CASE("What a thread throws leaves run, and no thread is left waiting",
           "[canonique][benchmark][threads]")
 {
@@ -167,7 +207,7 @@ TEST_CASE("What a thread throws leaves run, and no thread is left waiting",
     std::atomic<int> built{ 0 };
     std::atomic<int> tornDown{ 0 };
     std::atomic<int> worked{ 0 };
-    const auto run = [&](std::string failing) {
+    const auto run = [&](const std::string &failing) {
         return Bench("failing", system)
             .epochs(1)
             .iterations(2)

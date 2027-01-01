@@ -29,6 +29,7 @@ namespace Canonique::Catch3
     namespace Detail
     {
         class BenchBarrier;
+        class BenchFinish;
 
         /// What one thread measured in one epoch.
         struct BenchEpoch final
@@ -58,12 +59,16 @@ namespace Canonique::Catch3
             /// Where the threads of a contention benchmark wait for each other;
             /// null without threads.
             BenchBarrier *barrier = nullptr;
+            /// Where they wait for the last loop to end; null without threads.
+            BenchFinish *finish = nullptr;
             /// Set when a thread failed before the start.
             const std::atomic<bool> *abandoned = nullptr;
             /// measure() was called.
             bool claimed = false;
             /// This thread was at the barrier.
             bool arrived = false;
+            /// This thread was at the finish.
+            bool finished = false;
             BenchEpoch epoch;
         };
 
@@ -189,11 +194,10 @@ namespace Canonique::Catch3
             static constexpr bool kOverAligned
                 = alignof(State) > __STDCPP_DEFAULT_NEW_ALIGNMENT__;
 
-            [[nodiscard]] unsigned char *
+            [[nodiscard]] char *
             Slot(std::size_t index) noexcept
             {
-                return static_cast<unsigned char *>(storage_)
-                       + index * sizeof(State);
+                return static_cast<char *>(storage_) + index * sizeof(State);
             }
 
             [[nodiscard]] State *
@@ -346,7 +350,8 @@ namespace Canonique::Catch3
         [[nodiscard]] bool
         Enter() noexcept;
 
-        /// Stop the counters and record the times.
+        /// Stop the counters, record the times and wait for the other threads
+        /// to end their loops.
         void
         Leave(std::int64_t start, std::int64_t end) noexcept;
 

@@ -9,9 +9,11 @@
 #include <Canonique/Catch3/Benchmark/Bench.hpp>
 #include <array>
 #include <atomic>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -93,6 +95,28 @@ namespace Canonique::Catch3::Detail
         std::size_t count_;
         std::atomic<std::size_t> waiting_{ 0 };
         std::atomic<std::uint64_t> round_{ 0 };
+    };
+
+    /// Where the threads of an epoch wait until the last of them has finished
+    /// its timed loop. What follows a loop, tearing down the states above all,
+    /// would otherwise take the processor and its caches from loops that are
+    /// still timed. They sleep here for the same reason.
+    class BenchFinish final
+    {
+    public:
+        explicit BenchFinish(std::size_t count) noexcept
+            : count_(count)
+        {}
+
+        void
+        Wait() noexcept;
+
+    private:
+        std::size_t count_;
+        std::size_t waiting_ = 0;
+        std::uint64_t round_ = 0;
+        std::mutex mutex_;
+        std::condition_variable all_;
     };
 
     /// Runs epochs on the calling thread, or, with `threads`, on threads of its

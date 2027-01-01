@@ -26,6 +26,7 @@ namespace Canonique::Catch3::Detail
     {
         explicit Pool(std::size_t count)
             : barrier(count)
+            , finish(count)
             , failures(count)
         {}
 
@@ -59,6 +60,7 @@ namespace Canonique::Catch3::Detail
         bool stop = false;
         BenchRunnable *body = nullptr;
         BenchBarrier barrier;
+        BenchFinish finish;
         std::atomic<bool> abandoned{ false };
         std::vector<std::exception_ptr> failures;
         std::vector<std::thread> threads;
@@ -81,6 +83,7 @@ namespace Canonique::Catch3::Detail
         }
         pool_ = std::make_unique<Pool>(contexts_.size());
         pattern_.barrier = &pool_->barrier;
+        pattern_.finish = &pool_->finish;
         pattern_.abandoned = &pool_->abandoned;
         Pool &pool = *pool_;
         pool.threads.reserve(contexts_.size());
@@ -144,9 +147,15 @@ namespace Canonique::Catch3::Detail
                     pool.abandoned.store(true, std::memory_order_release);
                 }
             }
+            // Every thread is at both once in each epoch, whatever its body
+            // did.
             if (!context.arrived)
             {
                 pool.barrier.Wait();
+            }
+            if (!context.finished)
+            {
+                pool.finish.Wait();
             }
             {
                 const std::scoped_lock lock(pool.mutex);

@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -114,6 +115,24 @@ namespace Canonique::Catch3
                 }
             }
         }
+
+        void
+        BenchFinish::Wait() noexcept
+        {
+            std::unique_lock<std::mutex> lock(mutex_);
+            const std::uint64_t round = round_;
+            if (++waiting_ == count_)
+            {
+                waiting_ = 0;
+                ++round_;
+                lock.unlock();
+                all_.notify_all();
+                return;
+            }
+            all_.wait(lock, [this, round] {
+                return round_ != round;
+            });
+        }
     } // namespace Detail
 
     std::int64_t
@@ -172,5 +191,10 @@ namespace Canonique::Catch3
         context.epoch.start = start;
         context.epoch.end = end;
         context.epoch.measured = true;
+        if (context.finish != nullptr)
+        {
+            context.finished = true;
+            context.finish->Wait();
+        }
     }
 } // namespace Canonique::Catch3
