@@ -753,7 +753,7 @@ TEST_CASE("A benchmark report that cannot be read fails the run",
     broken.Report(run, console);
     CHECK(!broken.Ok());
 
-    std::rewind(console);
+    REQUIRE(std::fseek(console, 0, SEEK_SET) == 0);
     char text[128] = {};
     const std::size_t size = std::fread(text, 1, sizeof(text) - 1U, console);
     static_cast<void>(std::fclose(console));
