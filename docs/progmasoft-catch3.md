@@ -437,7 +437,7 @@ The Bazel module is `canonique_catch3`, for Bazel 8 and later. Up to 0.8.2 its
 name was `progmasoft_catch3`:
 
 ```starlark
-bazel_dep(name = "canonique_catch3", version = "0.8.2")
+bazel_dep(name = "canonique_catch3", version = "0.9.0")
 ```
 
 Its targets are `@canonique_catch3//:catch3` and

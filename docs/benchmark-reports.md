@@ -306,7 +306,7 @@ benchmarks:
 {
   "format": "catch3-bench",
   "version": 1,
-  "catch3": "0.8.2",
+  "catch3": "0.9.0",
   "binary": "tests",
   "benchmarks": [
     {
