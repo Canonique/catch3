@@ -1,0 +1,12 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "Catch3",
+  "description": "C++17 test framework that keeps the test macros of Catch2, with a parallel runner, mocks, death tests, property testing, snapshots and micro-benchmarks.",
+  "folders": ["docs"],
+  "excludeFiles": ["contributing.md", "progmasoft-roadmap.md", "upstream-status.md"],
+  "rules": [
+    "Headers are below Progmasoft/Catch3/, for example: #include <Progmasoft/Catch3/TestMacros.hpp>",
+    "With CMake, use find_package(Catch3) and link Catch3::Catch3WithMain, or Catch3::Catch3 with a main function of your own.",
+    "Catch3 is not Catch2: it began as a fork of Catch2 3.16.1 and does not guarantee compatibility. The release notes list the differences."
+  ]
+}
