@@ -78,7 +78,7 @@ namespace Canonique::Catch3
         AsyncTimeoutError(AsyncClock::duration elapsed,
                           AsyncClock::duration timeout,
                           std::size_t pendingTimers,
-                          std::string detail = {});
+                          const std::string &detail = {});
 
         [[nodiscard]] AsyncClock::duration
         VirtualElapsed() const noexcept
@@ -145,7 +145,7 @@ namespace Canonique::Catch3
                                    bool passed,
                                    std::string message);
 
-        enum class AsyncStateKind
+        enum class AsyncStateKind : std::uint8_t
         {
             kPending,
             kValue,
@@ -192,7 +192,7 @@ namespace Canonique::Catch3
                     Kind = AsyncStateKind::kValue;
                     callbacks.swap(Callbacks);
                 }
-                for (auto &callback : callbacks)
+                for (const auto &callback : callbacks)
                 {
                     callback();
                 }
@@ -213,7 +213,7 @@ namespace Canonique::Catch3
                     Kind = AsyncStateKind::kException;
                     callbacks.swap(Callbacks);
                 }
-                for (auto &callback : callbacks)
+                for (const auto &callback : callbacks)
                 {
                     callback();
                 }
@@ -233,7 +233,7 @@ namespace Canonique::Catch3
                     Kind = AsyncStateKind::kCancelled;
                     callbacks.swap(Callbacks);
                 }
-                for (auto &callback : callbacks)
+                for (const auto &callback : callbacks)
                 {
                     callback();
                 }
@@ -243,7 +243,7 @@ namespace Canonique::Catch3
             void
             OnComplete(std::function<void()> callback)
             {
-                bool runNow = false;
+                std::function<void()> immediate;
                 {
                     std::scoped_lock<std::mutex> lock(Mutex);
                     if (Kind == AsyncStateKind::kPending)
@@ -252,12 +252,12 @@ namespace Canonique::Catch3
                     }
                     else
                     {
-                        runNow = true;
+                        immediate = std::move(callback);
                     }
                 }
-                if (runNow)
+                if (immediate)
                 {
-                    callback();
+                    immediate();
                 }
             }
 
@@ -330,7 +330,7 @@ namespace Canonique::Catch3
                     Kind = AsyncStateKind::kValue;
                     callbacks.swap(Callbacks);
                 }
-                for (auto &callback : callbacks)
+                for (const auto &callback : callbacks)
                 {
                     callback();
                 }
@@ -351,7 +351,7 @@ namespace Canonique::Catch3
                     Kind = AsyncStateKind::kException;
                     callbacks.swap(Callbacks);
                 }
-                for (auto &callback : callbacks)
+                for (const auto &callback : callbacks)
                 {
                     callback();
                 }
@@ -371,7 +371,7 @@ namespace Canonique::Catch3
                     Kind = AsyncStateKind::kCancelled;
                     callbacks.swap(Callbacks);
                 }
-                for (auto &callback : callbacks)
+                for (const auto &callback : callbacks)
                 {
                     callback();
                 }
@@ -381,7 +381,7 @@ namespace Canonique::Catch3
             void
             OnComplete(std::function<void()> callback)
             {
-                bool runNow = false;
+                std::function<void()> immediate;
                 {
                     std::scoped_lock<std::mutex> lock(Mutex);
                     if (Kind == AsyncStateKind::kPending)
@@ -390,12 +390,12 @@ namespace Canonique::Catch3
                     }
                     else
                     {
-                        runNow = true;
+                        immediate = std::move(callback);
                     }
                 }
-                if (runNow)
+                if (immediate)
                 {
-                    callback();
+                    immediate();
                 }
             }
 
@@ -521,7 +521,7 @@ namespace Canonique::Catch3
             auto source = state_;
             auto func
                 = std::make_shared<std::decay_t<Fn>>(std::forward<Fn>(fn));
-            source->OnComplete([source, next, func]() {
+            source->OnComplete([source, next, func] {
                 const auto kind = source->State();
                 if (kind == Detail::AsyncStateKind::kCancelled)
                 {
@@ -641,7 +641,7 @@ namespace Canonique::Catch3
             auto source = state_;
             auto func
                 = std::make_shared<std::decay_t<Fn>>(std::forward<Fn>(fn));
-            source->OnComplete([source, next, func]() {
+            source->OnComplete([source, next, func] {
                 const auto kind = source->State();
                 if (kind == Detail::AsyncStateKind::kCancelled)
                 {
@@ -847,7 +847,7 @@ namespace Canonique::Catch3
         using Result = std::decay_t<std::invoke_result_t<Fn>>;
         auto promise = std::make_shared<AsyncPromise<Result>>();
         auto func = std::make_shared<std::decay_t<Fn>>(std::forward<Fn>(fn));
-        AsyncClock::After(delay, [promise, func]() {
+        AsyncClock::After(delay, [promise, func] {
             try
             {
                 if constexpr (std::is_void_v<Result>)
@@ -891,8 +891,8 @@ namespace Canonique::Catch3
 
         for (std::size_t index = 0; index < futures.size(); ++index)
         {
-            const auto future = futures[index];
-            future.OnComplete([join, future, index]() {
+            const auto &future = futures[index];
+            future.OnComplete([join, future, index] {
                 if (future.IsCancelled())
                 {
                     join->Output.Cancel();
@@ -953,7 +953,7 @@ namespace Canonique::Catch3
 
         for (const auto &future : futures)
         {
-            future.OnComplete([join, future]() {
+            future.OnComplete([join, future] {
                 if (future.IsCancelled())
                 {
                     join->Output.Cancel();
@@ -1000,8 +1000,8 @@ namespace Canonique::Catch3
             = std::make_shared<AsyncPromise<std::pair<std::size_t, T>>>();
         for (std::size_t index = 0; index < futures.size(); ++index)
         {
-            const auto future = futures[index];
-            future.OnComplete([output, future, index]() {
+            const auto &future = futures[index];
+            future.OnComplete([output, future, index] {
                 if (output->IsResolved())
                 {
                     return;
@@ -1036,8 +1036,8 @@ namespace Canonique::Catch3
         auto output = std::make_shared<AsyncPromise<std::size_t>>();
         for (std::size_t index = 0; index < futures.size(); ++index)
         {
-            const auto future = futures[index];
-            future.OnComplete([output, future, index]() {
+            const auto &future = futures[index];
+            future.OnComplete([output, future, index] {
                 if (output->IsResolved())
                 {
                     return;
@@ -1263,7 +1263,7 @@ namespace Canonique::Catch3
             throw std::invalid_argument("Await: AsyncFuture is empty");
         }
         (void)Detail::AwaitPredicateOnVirtualClock(
-            [&future]() {
+            [&future] {
                 return future.IsReady();
             },
             options,
@@ -1291,7 +1291,7 @@ namespace Canonique::Catch3
             throw std::invalid_argument("Await: std::future is not valid");
         }
         (void)Detail::AwaitPredicateOnVirtualClock(
-            [&future]() {
+            [&future] {
                 return future.wait_for(std::chrono::nanoseconds::zero())
                        == std::future_status::ready;
             },
@@ -1321,7 +1321,7 @@ namespace Canonique::Catch3
                 "Await: std::shared_future is not valid");
         }
         (void)Detail::AwaitPredicateOnVirtualClock(
-            [&future]() {
+            [&future] {
                 return future.wait_for(std::chrono::nanoseconds::zero())
                        == std::future_status::ready;
             },
@@ -1348,7 +1348,7 @@ namespace Canonique::Catch3
                const AsyncWaitOptions &options = {})
     {
         (void)Detail::AwaitPredicateOnVirtualClock(
-            [&probe, expectedCount]() {
+            [&probe, expectedCount] {
                 return probe.CallCount() >= expectedCount;
             },
             options,
@@ -1439,7 +1439,7 @@ namespace Canonique::Catch3
         if constexpr (Detail::IsAsyncFuture<Bare>::value)
         {
             return Detail::ExpectNeverReadyOnVirtualClock(
-                [&target]() {
+                [&target] {
                     return target.IsReady();
                 },
                 duration,
@@ -1449,7 +1449,7 @@ namespace Canonique::Catch3
         else if constexpr (Detail::IsStdFuture<Bare>::value)
         {
             return Detail::ExpectNeverReadyOnVirtualClock(
-                [&target]() {
+                [&target] {
                     return target.valid()
                            && target.wait_for(std::chrono::nanoseconds::zero())
                                   == std::future_status::ready;
@@ -1461,7 +1461,7 @@ namespace Canonique::Catch3
         else if constexpr (Detail::IsCallbackProbe<Bare>::value)
         {
             return Detail::ExpectNeverReadyOnVirtualClock(
-                [&target]() {
+                [&target] {
                     return target.WasCalled();
                 },
                 duration,

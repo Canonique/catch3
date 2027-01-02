@@ -15,7 +15,7 @@ namespace Canonique::Catch3
     AsyncTimeoutError::AsyncTimeoutError(AsyncClock::duration elapsed,
                                          AsyncClock::duration timeout,
                                          std::size_t pendingTimers,
-                                         std::string detail)
+                                         const std::string &detail)
         : std::runtime_error(Detail::BuildTimeoutMessage(elapsed,
                                                          timeout,
                                                          pendingTimers,
