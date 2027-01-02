@@ -79,6 +79,13 @@ namespace Canonique::Catch3
                           AsyncClock::duration timeout,
                           std::size_t pendingTimers,
                           const std::string &detail = {});
+        AsyncTimeoutError(const AsyncTimeoutError &) = default;
+        AsyncTimeoutError(AsyncTimeoutError &&) noexcept = default;
+        AsyncTimeoutError &
+        operator=(const AsyncTimeoutError &) = default;
+        AsyncTimeoutError &
+        operator=(AsyncTimeoutError &&) noexcept = default;
+        ~AsyncTimeoutError() override;
 
         [[nodiscard]] AsyncClock::duration
         VirtualElapsed() const noexcept
@@ -110,6 +117,13 @@ namespace Canonique::Catch3
     public:
         explicit AsyncCancelledError(const std::string &message
                                      = "Async operation was cancelled");
+        AsyncCancelledError(const AsyncCancelledError &) = default;
+        AsyncCancelledError(AsyncCancelledError &&) noexcept = default;
+        AsyncCancelledError &
+        operator=(const AsyncCancelledError &) = default;
+        AsyncCancelledError &
+        operator=(AsyncCancelledError &&) noexcept = default;
+        ~AsyncCancelledError() override;
     };
 
     namespace Detail

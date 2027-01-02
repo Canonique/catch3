@@ -25,9 +25,13 @@ namespace Canonique::Catch3
         , pendingTimers_(pendingTimers)
     {}
 
+    AsyncTimeoutError::~AsyncTimeoutError() = default;
+
     AsyncCancelledError::AsyncCancelledError(const std::string &message)
         : std::runtime_error(message)
     {}
+
+    AsyncCancelledError::~AsyncCancelledError() = default;
 
     namespace Detail
     {
