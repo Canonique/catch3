@@ -88,29 +88,29 @@ namespace Canonique::Catch3
         {
             if (options.Timeout < AsyncClock::duration::zero())
             {
-                throw std::invalid_argument(
-                    "AsyncWaitOptions::Timeout must not be negative");
+                Detail::ThrowOrAbort(std::invalid_argument(
+                    "AsyncWaitOptions::Timeout must not be negative"));
             }
             if (options.Step.has_value()
                 && *options.Step <= AsyncClock::duration::zero())
             {
-                throw std::invalid_argument(
-                    "AsyncWaitOptions::Step must be positive");
+                Detail::ThrowOrAbort(std::invalid_argument(
+                    "AsyncWaitOptions::Step must be positive"));
             }
             if (options.MaxSteps == 0)
             {
-                throw std::invalid_argument(
-                    "AsyncWaitOptions::MaxSteps must be positive");
+                Detail::ThrowOrAbort(std::invalid_argument(
+                    "AsyncWaitOptions::MaxSteps must be positive"));
             }
             if (options.RealTimeout < std::chrono::milliseconds::zero())
             {
-                throw std::invalid_argument(
-                    "AsyncWaitOptions::RealTimeout must not be negative");
+                Detail::ThrowOrAbort(std::invalid_argument(
+                    "AsyncWaitOptions::RealTimeout must not be negative"));
             }
             if (options.RealPollInterval <= std::chrono::microseconds::zero())
             {
-                throw std::invalid_argument(
-                    "AsyncWaitOptions::RealPollInterval must be positive");
+                Detail::ThrowOrAbort(std::invalid_argument(
+                    "AsyncWaitOptions::RealPollInterval must be positive"));
             }
         }
 
@@ -145,12 +145,12 @@ namespace Canonique::Catch3
                     }
                     if (++steps > options.MaxSteps)
                     {
-                        throw AsyncTimeoutError(
+                        Detail::ThrowOrAbort(AsyncTimeoutError(
                             AsyncClock::now() - start,
                             options.Timeout,
                             AsyncClock::Pending(),
                             "exceeded MaxSteps ("
-                                + std::to_string(options.MaxSteps) + ")");
+                                + std::to_string(options.MaxSteps) + ")"));
                     }
                     const auto next = std::min(deadline, now + *options.Step);
                     AsyncClock::AdvanceTo(next);
@@ -161,13 +161,13 @@ namespace Canonique::Catch3
                 {
                     if (++steps > options.MaxSteps)
                     {
-                        throw AsyncTimeoutError(
+                        Detail::ThrowOrAbort(AsyncTimeoutError(
                             AsyncClock::now() - start,
                             options.Timeout,
                             AsyncClock::Pending(),
                             "exceeded MaxSteps ("
                                 + std::to_string(options.MaxSteps)
-                                + "); a timer keeps rescheduling");
+                                + "); a timer keeps rescheduling"));
                     }
                     continue;
                 }
@@ -210,9 +210,9 @@ namespace Canonique::Catch3
                 }
             }
 
-            throw AsyncTimeoutError(AsyncClock::now() - start,
-                                    options.Timeout,
-                                    AsyncClock::Pending());
+            Detail::ThrowOrAbort(AsyncTimeoutError(AsyncClock::now() - start,
+                                                   options.Timeout,
+                                                   AsyncClock::Pending()));
         }
 
         bool
@@ -223,18 +223,18 @@ namespace Canonique::Catch3
         {
             if (duration < AsyncClock::duration::zero())
             {
-                throw std::invalid_argument(
-                    "ExpectNeverReady: duration must not be negative");
+                Detail::ThrowOrAbort(std::invalid_argument(
+                    "ExpectNeverReady: duration must not be negative"));
             }
             if (step.has_value() && *step <= AsyncClock::duration::zero())
             {
-                throw std::invalid_argument(
-                    "ExpectNeverReady: step must be positive");
+                Detail::ThrowOrAbort(std::invalid_argument(
+                    "ExpectNeverReady: step must be positive"));
             }
             if (maxSteps == 0)
             {
-                throw std::invalid_argument(
-                    "ExpectNeverReady: maxSteps must be positive");
+                Detail::ThrowOrAbort(std::invalid_argument(
+                    "ExpectNeverReady: maxSteps must be positive"));
             }
 
             const auto start = AsyncClock::now();
@@ -256,8 +256,8 @@ namespace Canonique::Catch3
                     }
                     if (++steps > maxSteps)
                     {
-                        throw std::runtime_error(
-                            "ExpectNeverReady: exceeded maxSteps");
+                        Detail::ThrowOrAbort(std::runtime_error(
+                            "ExpectNeverReady: exceeded maxSteps"));
                     }
                     const auto next = std::min(deadline, now + *step);
                     AsyncClock::AdvanceTo(next);
@@ -272,8 +272,8 @@ namespace Canonique::Catch3
                 {
                     if (++steps > maxSteps)
                     {
-                        throw std::runtime_error(
-                            "ExpectNeverReady: exceeded maxSteps");
+                        Detail::ThrowOrAbort(std::runtime_error(
+                            "ExpectNeverReady: exceeded maxSteps"));
                     }
                     if (isReady())
                     {

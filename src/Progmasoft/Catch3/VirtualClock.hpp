@@ -6,6 +6,8 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <map>
 #include <mutex>
@@ -60,8 +62,8 @@ namespace Progmasoft::Catch3
         {
             if (step < duration::zero())
             {
-                throw std::invalid_argument(
-                    "VirtualClock::Advance: the clock does not go back");
+                ThrowOrAbort(std::invalid_argument(
+                    "VirtualClock::Advance: the clock does not go back"));
             }
 
             AdvanceTo(now() + step);
@@ -80,9 +82,9 @@ namespace Progmasoft::Catch3
                     auto &state = State();
                     if (target < state.Now)
                     {
-                        throw std::invalid_argument(
+                        ThrowOrAbort(std::invalid_argument(
                             "VirtualClock::AdvanceTo: the target is in the "
-                            "past");
+                            "past"));
                     }
 
                     const auto first = state.Timers.begin();
@@ -110,8 +112,8 @@ namespace Progmasoft::Catch3
         {
             if (delay < duration::zero())
             {
-                throw std::invalid_argument(
-                    "VirtualClock::After: the delay is negative");
+                ThrowOrAbort(std::invalid_argument(
+                    "VirtualClock::After: the delay is negative"));
             }
 
             std::scoped_lock<std::mutex> lock(State().Mutex);
@@ -198,9 +200,9 @@ namespace Progmasoft::Catch3
                 auto &state = State();
                 if (limit < state.Now)
                 {
-                    throw std::invalid_argument(
+                    ThrowOrAbort(std::invalid_argument(
                         "VirtualClock::AdvanceNextBefore: the limit is in the "
-                        "past");
+                        "past"));
                 }
 
                 const auto first = state.Timers.begin();
@@ -241,10 +243,10 @@ namespace Progmasoft::Catch3
 
                 if (++ran > limit)
                 {
-                    throw std::runtime_error(
+                    ThrowOrAbort(std::runtime_error(
                         "VirtualClock::RunUntilIdle: more than "
                         + std::to_string(limit)
-                        + " timers ran; one keeps setting another");
+                        + " timers ran; one keeps setting another"));
                 }
 
                 AdvanceToOne(next);
@@ -287,6 +289,19 @@ namespace Progmasoft::Catch3
         };
 
     private:
+        template<typename Exception>
+        [[noreturn]] static void
+        ThrowOrAbort(const Exception &exception)
+        {
+#if defined(__cpp_exceptions) || defined(__EXCEPTIONS) || defined(_CPPUNWIND)
+            throw exception;
+#else
+            std::fputs(exception.what(), stderr);
+            std::fputc('\n', stderr);
+            std::abort();
+#endif
+        }
+
         struct Shared
         {
             std::mutex Mutex;

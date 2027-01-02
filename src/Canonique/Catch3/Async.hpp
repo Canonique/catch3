@@ -9,6 +9,8 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <exception>
 #include <functional>
 #include <future>
@@ -128,6 +130,33 @@ namespace Canonique::Catch3
 
     namespace Detail
     {
+        template<typename Exception>
+        [[noreturn]] void
+        ThrowOrAbort(const Exception &exception)
+        {
+#if defined(__cpp_exceptions) || defined(__EXCEPTIONS) || defined(_CPPUNWIND)
+            throw exception;
+#else
+            std::fputs(exception.what(), stderr);
+            std::fputc('\n', stderr);
+            std::abort();
+#endif
+        }
+
+        [[noreturn]] inline void
+        RethrowOrAbort(const std::exception_ptr &exception)
+        {
+#if defined(__cpp_exceptions) || defined(__EXCEPTIONS) || defined(_CPPUNWIND)
+            std::rethrow_exception(exception);
+#else
+            (void)exception;
+            std::fputs(
+                "AsyncFuture: exception thrown with exceptions disabled\n",
+                stderr);
+            std::abort();
+#endif
+        }
+
         [[nodiscard]] std::string
         FormatVirtualDuration(AsyncClock::duration span);
 
@@ -282,16 +311,17 @@ namespace Canonique::Catch3
                 switch (Kind)
                 {
                     case AsyncStateKind::kPending:
-                        throw std::logic_error(
-                            "AsyncFuture::Get: future is not ready");
+                        Detail::ThrowOrAbort(std::logic_error(
+                            "AsyncFuture::Get: future is not ready"));
                     case AsyncStateKind::kCancelled:
-                        throw AsyncCancelledError();
+                        Detail::ThrowOrAbort(AsyncCancelledError());
                     case AsyncStateKind::kException:
-                        std::rethrow_exception(Exception);
+                        Detail::RethrowOrAbort(Exception);
                     case AsyncStateKind::kValue:
                         return *Value;
                 }
-                throw std::logic_error("AsyncFuture::Get: invalid state");
+                Detail::ThrowOrAbort(
+                    std::logic_error("AsyncFuture::Get: invalid state"));
             }
 
             std::optional<T>
@@ -420,16 +450,17 @@ namespace Canonique::Catch3
                 switch (Kind)
                 {
                     case AsyncStateKind::kPending:
-                        throw std::logic_error(
-                            "AsyncFuture::Get: future is not ready");
+                        Detail::ThrowOrAbort(std::logic_error(
+                            "AsyncFuture::Get: future is not ready"));
                     case AsyncStateKind::kCancelled:
-                        throw AsyncCancelledError();
+                        Detail::ThrowOrAbort(AsyncCancelledError());
                     case AsyncStateKind::kException:
-                        std::rethrow_exception(Exception);
+                        Detail::RethrowOrAbort(Exception);
                     case AsyncStateKind::kValue:
                         return;
                 }
-                throw std::logic_error("AsyncFuture::Get: invalid state");
+                Detail::ThrowOrAbort(
+                    std::logic_error("AsyncFuture::Get: invalid state"));
             }
         };
     } // namespace Detail
@@ -490,7 +521,8 @@ namespace Canonique::Catch3
         {
             if (state_ == nullptr)
             {
-                throw std::logic_error("AsyncFuture::Get: empty future");
+                Detail::ThrowOrAbort(
+                    std::logic_error("AsyncFuture::Get: empty future"));
             }
             return state_->Consume();
         }
@@ -514,7 +546,8 @@ namespace Canonique::Catch3
         {
             if (state_ == nullptr)
             {
-                throw std::logic_error("AsyncFuture::OnComplete: empty future");
+                Detail::ThrowOrAbort(
+                    std::logic_error("AsyncFuture::OnComplete: empty future"));
             }
             state_->OnComplete(std::move(callback));
         }
@@ -529,7 +562,8 @@ namespace Canonique::Catch3
             using Result = std::decay_t<std::invoke_result_t<Fn, T>>;
             if (state_ == nullptr)
             {
-                throw std::logic_error("AsyncFuture::Then: empty future");
+                Detail::ThrowOrAbort(
+                    std::logic_error("AsyncFuture::Then: empty future"));
             }
             auto next = std::make_shared<AsyncPromise<Result>>();
             auto source = state_;
@@ -552,6 +586,7 @@ namespace Canonique::Catch3
                     next->TrySetException(error);
                     return;
                 }
+#if defined(__cpp_exceptions) || defined(__EXCEPTIONS) || defined(_CPPUNWIND)
                 try
                 {
                     if constexpr (std::is_void_v<Result>)
@@ -568,6 +603,17 @@ namespace Canonique::Catch3
                 {
                     next->TrySetException(std::current_exception());
                 }
+#else
+                if constexpr (std::is_void_v<Result>)
+                {
+                    (*func)(source->Consume());
+                    next->TrySetValue();
+                }
+                else
+                {
+                    next->TrySetValue((*func)(source->Consume()));
+                }
+#endif
             });
             return next->GetFuture();
         }
@@ -626,7 +672,8 @@ namespace Canonique::Catch3
         {
             if (state_ == nullptr)
             {
-                throw std::logic_error("AsyncFuture::Get: empty future");
+                Detail::ThrowOrAbort(
+                    std::logic_error("AsyncFuture::Get: empty future"));
             }
             state_->Consume();
         }
@@ -636,7 +683,8 @@ namespace Canonique::Catch3
         {
             if (state_ == nullptr)
             {
-                throw std::logic_error("AsyncFuture::OnComplete: empty future");
+                Detail::ThrowOrAbort(
+                    std::logic_error("AsyncFuture::OnComplete: empty future"));
             }
             state_->OnComplete(std::move(callback));
         }
@@ -649,7 +697,8 @@ namespace Canonique::Catch3
             using Result = std::decay_t<std::invoke_result_t<Fn>>;
             if (state_ == nullptr)
             {
-                throw std::logic_error("AsyncFuture::Then: empty future");
+                Detail::ThrowOrAbort(
+                    std::logic_error("AsyncFuture::Then: empty future"));
             }
             auto next = std::make_shared<AsyncPromise<Result>>();
             auto source = state_;
@@ -672,6 +721,7 @@ namespace Canonique::Catch3
                     next->TrySetException(error);
                     return;
                 }
+#if defined(__cpp_exceptions) || defined(__EXCEPTIONS) || defined(_CPPUNWIND)
                 try
                 {
                     if constexpr (std::is_void_v<Result>)
@@ -688,6 +738,17 @@ namespace Canonique::Catch3
                 {
                     next->TrySetException(std::current_exception());
                 }
+#else
+                if constexpr (std::is_void_v<Result>)
+                {
+                    (*func)();
+                    next->TrySetValue();
+                }
+                else
+                {
+                    next->TrySetValue((*func)());
+                }
+#endif
             });
             return next->GetFuture();
         }
@@ -722,8 +783,8 @@ namespace Canonique::Catch3
         {
             if (!state_->TrySetValue(std::move(value)))
             {
-                throw std::logic_error(
-                    "AsyncPromise::SetValue: promise already resolved");
+                Detail::ThrowOrAbort(std::logic_error(
+                    "AsyncPromise::SetValue: promise already resolved"));
             }
         }
 
@@ -738,8 +799,8 @@ namespace Canonique::Catch3
         {
             if (!state_->TrySetException(std::move(exception)))
             {
-                throw std::logic_error(
-                    "AsyncPromise::SetException: promise already resolved");
+                Detail::ThrowOrAbort(std::logic_error(
+                    "AsyncPromise::SetException: promise already resolved"));
             }
         }
 
@@ -785,8 +846,8 @@ namespace Canonique::Catch3
         {
             if (!state_->TrySetValue())
             {
-                throw std::logic_error(
-                    "AsyncPromise::SetValue: promise already resolved");
+                Detail::ThrowOrAbort(std::logic_error(
+                    "AsyncPromise::SetValue: promise already resolved"));
             }
         }
 
@@ -801,8 +862,8 @@ namespace Canonique::Catch3
         {
             if (!state_->TrySetException(std::move(exception)))
             {
-                throw std::logic_error(
-                    "AsyncPromise::SetException: promise already resolved");
+                Detail::ThrowOrAbort(std::logic_error(
+                    "AsyncPromise::SetException: promise already resolved"));
             }
         }
 
@@ -862,6 +923,7 @@ namespace Canonique::Catch3
         auto promise = std::make_shared<AsyncPromise<Result>>();
         auto func = std::make_shared<std::decay_t<Fn>>(std::forward<Fn>(fn));
         AsyncClock::After(delay, [promise, func] {
+#if defined(__cpp_exceptions) || defined(__EXCEPTIONS) || defined(_CPPUNWIND)
             try
             {
                 if constexpr (std::is_void_v<Result>)
@@ -878,6 +940,17 @@ namespace Canonique::Catch3
             {
                 promise->TrySetException(std::current_exception());
             }
+#else
+                if constexpr (std::is_void_v<Result>)
+                {
+                    (*func)();
+                    promise->TrySetValue();
+                }
+                else
+                {
+                    promise->TrySetValue((*func)());
+                }
+#endif
         });
         return promise->GetFuture();
     }
@@ -912,6 +985,7 @@ namespace Canonique::Catch3
                     join->Output.Cancel();
                     return;
                 }
+#if defined(__cpp_exceptions) || defined(__EXCEPTIONS) || defined(_CPPUNWIND)
                 try
                 {
                     auto value = future.Get();
@@ -943,6 +1017,32 @@ namespace Canonique::Catch3
                 {
                     join->Output.TrySetException(std::current_exception());
                 }
+#else
+                auto value = future.Get();
+                std::vector<T> ready;
+                bool done = false;
+                {
+                    std::scoped_lock<std::mutex> lock(join->Mutex);
+                    if (join->Output.IsResolved())
+                    {
+                        return;
+                    }
+                    join->Values[index].emplace(std::move(value));
+                    if (--join->Remaining == 0)
+                    {
+                        ready.reserve(join->Values.size());
+                        for (auto &slot : join->Values)
+                        {
+                            ready.push_back(std::move(*slot));
+                        }
+                        done = true;
+                    }
+                }
+                if (done)
+                {
+                    join->Output.TrySetValue(std::move(ready));
+                }
+#endif
             });
         }
         return join->Output.GetFuture();
@@ -973,6 +1073,7 @@ namespace Canonique::Catch3
                     join->Output.Cancel();
                     return;
                 }
+#if defined(__cpp_exceptions) || defined(__EXCEPTIONS) || defined(_CPPUNWIND)
                 try
                 {
                     future.Get();
@@ -994,6 +1095,21 @@ namespace Canonique::Catch3
                 {
                     join->Output.TrySetException(std::current_exception());
                 }
+#else
+                future.Get();
+                bool done = false;
+                {
+                    std::scoped_lock<std::mutex> lock(join->Mutex);
+                    if (!join->Output.IsResolved() && --join->Remaining == 0)
+                    {
+                        done = true;
+                    }
+                }
+                if (done)
+                {
+                    join->Output.TrySetValue();
+                }
+#endif
             });
         }
         return join->Output.GetFuture();
@@ -1007,8 +1123,8 @@ namespace Canonique::Catch3
     {
         if (futures.empty())
         {
-            throw std::invalid_argument(
-                "WhenAny: futures vector must not be empty");
+            Detail::ThrowOrAbort(std::invalid_argument(
+                "WhenAny: futures vector must not be empty"));
         }
         auto output
             = std::make_shared<AsyncPromise<std::pair<std::size_t, T>>>();
@@ -1025,6 +1141,7 @@ namespace Canonique::Catch3
                     output->Cancel();
                     return;
                 }
+#if defined(__cpp_exceptions) || defined(__EXCEPTIONS) || defined(_CPPUNWIND)
                 try
                 {
                     output->TrySetValue(std::make_pair(index, future.Get()));
@@ -1033,6 +1150,9 @@ namespace Canonique::Catch3
                 {
                     output->TrySetException(std::current_exception());
                 }
+#else
+                output->TrySetValue(std::make_pair(index, future.Get()));
+#endif
             });
         }
         return output->GetFuture();
@@ -1044,8 +1164,8 @@ namespace Canonique::Catch3
     {
         if (futures.empty())
         {
-            throw std::invalid_argument(
-                "WhenAny: futures vector must not be empty");
+            Detail::ThrowOrAbort(std::invalid_argument(
+                "WhenAny: futures vector must not be empty"));
         }
         auto output = std::make_shared<AsyncPromise<std::size_t>>();
         for (std::size_t index = 0; index < futures.size(); ++index)
@@ -1061,6 +1181,7 @@ namespace Canonique::Catch3
                     output->Cancel();
                     return;
                 }
+#if defined(__cpp_exceptions) || defined(__EXCEPTIONS) || defined(_CPPUNWIND)
                 try
                 {
                     future.Get();
@@ -1070,6 +1191,10 @@ namespace Canonique::Catch3
                 {
                     output->TrySetException(std::current_exception());
                 }
+#else
+                future.Get();
+                output->TrySetValue(index);
+#endif
             });
         }
         return output->GetFuture();
@@ -1274,7 +1399,8 @@ namespace Canonique::Catch3
     {
         if (!future.Valid())
         {
-            throw std::invalid_argument("Await: AsyncFuture is empty");
+            Detail::ThrowOrAbort(
+                std::invalid_argument("Await: AsyncFuture is empty"));
         }
         (void)Detail::AwaitPredicateOnVirtualClock(
             [&future] {
@@ -1302,7 +1428,8 @@ namespace Canonique::Catch3
     {
         if (!future.valid())
         {
-            throw std::invalid_argument("Await: std::future is not valid");
+            Detail::ThrowOrAbort(
+                std::invalid_argument("Await: std::future is not valid"));
         }
         (void)Detail::AwaitPredicateOnVirtualClock(
             [&future] {
@@ -1331,8 +1458,8 @@ namespace Canonique::Catch3
     {
         if (!future.valid())
         {
-            throw std::invalid_argument(
-                "Await: std::shared_future is not valid");
+            Detail::ThrowOrAbort(std::invalid_argument(
+                "Await: std::shared_future is not valid"));
         }
         (void)Detail::AwaitPredicateOnVirtualClock(
             [&future] {
@@ -1524,6 +1651,7 @@ namespace Canonique::Catch3
         {
             bool passed = false;
             std::string message;
+#if defined(__cpp_exceptions) || defined(__EXCEPTIONS) || defined(_CPPUNWIND)
             try
             {
                 AwaitAnyTarget(std::forward<Target>(target), timeout);
@@ -1562,6 +1690,20 @@ namespace Canonique::Catch3
                 passed = false;
                 message = "Async operation failed with unknown exception";
             }
+#else
+            AwaitAnyTarget(std::forward<Target>(target), timeout);
+            if (expectTimeout)
+            {
+                passed = false;
+                message = "Expected async operation to time out after "
+                          + FormatVirtualDuration(timeout)
+                          + ", but it completed";
+            }
+            else
+            {
+                passed = true;
+            }
+#endif
 
             ReportAsyncAssertionResult(macroName,
                                        line,
