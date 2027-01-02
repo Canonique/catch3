@@ -111,6 +111,7 @@ progmasoft_property_tests = executable(
     'Canonique/BenchmarkStats.tests.cpp',
     'Canonique/BenchmarkThreads.tests.cpp',
     'Canonique/ChangeImpact.tests.cpp',
+    'Canonique/Concurrency.tests.cpp',
     'Canonique/Fixture.tests.cpp',
     'Canonique/GuidedGeneration.tests.cpp',
     'Canonique/IsolatedFilesystem.tests.cpp',

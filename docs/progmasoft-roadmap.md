@@ -33,7 +33,7 @@ The steps are ordered by what each one builds on.
 | 8 | [Micro-benchmarking](#8-micro-benchmarking) | done; see [Micro-benchmarking](micro-benchmarking.md#top) |
 | 9 | [Test environment](#9-test-environment) | done; see [Virtual clock](progmasoft-catch3.md#virtual-clock), [Isolated filesystem](progmasoft-catch3.md#isolated-filesystem) and [Fixture lifecycle extensions](progmasoft-catch3.md#fixture-lifecycle-extensions) |
 | 10 | [Output comparison](#10-output-comparison) | done; see [Structured snapshots](progmasoft-catch3.md#structured-snapshots-json-xml-binary), [Approval testing](progmasoft-catch3.md#approval-testing) and [Golden master testing](progmasoft-catch3.md#golden-master-testing) |
-| 11 | [Asynchrony and concurrency](#11-asynchrony-and-concurrency) | in progress ([Async testing](progmasoft-catch3.md#async-testing) done; concurrency testing next) |
+| 11 | [Asynchrony and concurrency](#11-asynchrony-and-concurrency) | done; see [Async testing](progmasoft-catch3.md#async-testing) and [Concurrency testing](progmasoft-catch3.md#concurrency-testing) |
 | 12 | [Faults, networks and deterministic simulation](#12-faults-networks-and-deterministic-simulation) | planned |
 | 13 | [Property extensions](#13-property-extensions) | planned |
 | 14 | [Compile-time, contracts, architecture and ABI](#14-compile-time-contracts-architecture-and-abi) | planned |
