@@ -6,6 +6,7 @@
 /// Progmasoft/Catch3.hpp and the headers added since the rename to Canonique.
 #include <Canonique/Catch3/Approval.hpp>
 #include <Canonique/Catch3/Async.hpp>
+#include <Canonique/Catch3/Concurrency.hpp>
 #include <Canonique/Catch3/Fixture.hpp>
 #include <Canonique/Catch3/GoldenMaster.hpp>
 #include <Canonique/Catch3/GuidedGeneration.hpp>

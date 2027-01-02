@@ -13,7 +13,7 @@ keep its BSL-1.0 license, and Catch3's own API there is in the
 Features added since the rename are in the `Canonique/Catch3` include tree and
 the `Canonique::Catch3` namespace: the isolated filesystem, fixture lifecycle,
 structured snapshots, approval and golden master testing, micro-benchmarking,
-and deterministic async testing. Their macros start
+deterministic async testing, and concurrency testing. Their macros start
 with `CATCH3_`. `<Canonique/Catch3.hpp>` includes `<Progmasoft/Catch3.hpp>` and
 all of them; `<Progmasoft/Catch3.hpp>` does not include them.
 
@@ -333,6 +333,57 @@ CHECK(onEvent.LastCall()->Arg<0>() == 7);
   `AsyncTimeoutError` with virtual elapsed time and pending timer count on
   timeout). `CATCH3_AWAIT_CHECK`, `CATCH3_AWAIT_REQUIRE`,
   `CATCH3_AWAIT_TIMEOUT_CHECK`, and `CATCH3_AWAIT_TIMEOUT_REQUIRE` report
+  through Catch3's assertion path.
+
+## Concurrency testing
+
+`<Canonique/Catch3/Concurrency.hpp>` provides deterministic interleaving
+exploration, automatic deadlock and logical data-race detection, and
+ThreadSanitizer-aware multi-thread stress testing in
+`namespace Canonique::Catch3`:
+
+```cpp
+using Canonique::Catch3::ConcurrencyModel;
+using Canonique::Catch3::ControlledMutex;
+using Canonique::Catch3::ExploreInterleavings;
+using Canonique::Catch3::SharedCell;
+using Canonique::Catch3::YieldPoint;
+
+auto result = ExploreInterleavings([](ConcurrencyModel &model) {
+    auto mutex = std::make_shared<ControlledMutex>("counter.mutex");
+    auto counter = std::make_shared<SharedCell<int>>(0, "counter");
+    for (int i = 0; i < 2; ++i)
+    {
+        model.Thread([mutex, counter] {
+            std::scoped_lock<ControlledMutex> guard(*mutex);
+            const int value = counter->Read();
+            YieldPoint();
+            counter->Write(value + 1);
+        });
+    }
+    model.Invariant([counter] { return counter->Inspect() == 2; });
+});
+CATCH3_CONCURRENCY_REQUIRE(result);
+```
+
+- **Systematic and randomized exploration:** `ExploreInterleavings` supports
+  bounded-preemption depth-first search (`kBoundedPreemptionDfs`), seeded
+  Probabilistic Concurrency Testing (`kPctRandom`), and exact single-schedule
+  replay (`ReplayInterleaving` / `ExplorationStrategy::kReplayTrace`).
+- **Controlled primitives:** `YieldPoint`, `ControlledMutex`,
+  `ControlledCondVar`, `ControlledSemaphore`, `ControlledBarrier`,
+  `ControlledAtomic<T>`, and `ControlledChannel<T>` drive the deterministic
+  scheduler inside a model and fall back to standard synchronization outside
+  one.
+- **Defect detection:** wait-for-graph deadlock detection (AB-BA lock cycles,
+  recursive self-deadlock, and all-threads-blocked states), lock-misuse checks,
+  step-limit livelock detection, and happens-before vector-clock race detection
+  via `SharedCell<T>`.
+- **Real multi-thread stress & ThreadSanitizer:** `RunConcurrencyStress` and
+  `RunConcurrencyStressWithState` launch synchronized OS threads with
+  `IsThreadSanitizerActive()` awareness (`maxIterationsUnderTsan`).
+- **Assertions:** `CATCH3_CONCURRENCY_CHECK` and `CATCH3_CONCURRENCY_REQUIRE`
+  report failing schedules, defect categories, replay seeds, and thread traces
   through Catch3's assertion path.
 
 ## Isolated filesystem
