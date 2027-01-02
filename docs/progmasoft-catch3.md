@@ -12,7 +12,8 @@ keep its BSL-1.0 license, and Catch3's own API there is in the
 
 Features added since the rename are in the `Canonique/Catch3` include tree and
 the `Canonique::Catch3` namespace: the isolated filesystem, fixture lifecycle,
-structured snapshots, approval and golden master testing. Their macros start
+structured snapshots, approval and golden master testing, micro-benchmarking,
+and deterministic async testing. Their macros start
 with `CATCH3_`. `<Canonique/Catch3.hpp>` includes `<Progmasoft/Catch3.hpp>` and
 all of them; `<Progmasoft/Catch3.hpp>` does not include them.
 
@@ -270,6 +271,10 @@ CHECK_FALSE(cache.Get("key"));
 - `RunUntilIdle(limit)` advances from timer to timer until none is left and
   returns how many ran; more than `limit` (100000 by default) is an error,
   since timers that keep setting each other would never end.
+- `NextTimerTime()` returns the `time_point` of the earliest scheduled timer
+  (or `std::nullopt` when idle). `AdvanceNext()` advances to and executes the
+  earliest timer; `AdvanceNextBefore(limit)` does the same only if that timer
+  falls at or before `limit`.
 - `Pending()` counts the timers that wait; `Reset()` sets the clock to zero and
   drops them. A `VirtualClock::Scope` resets when it is made and when it is
   destroyed, so a test neither sees nor leaves time or timers of another.
@@ -278,6 +283,57 @@ The clock is one per process. One thread advances it, and timers run on that
 thread; any thread may read `now()`. Tests that use it in parallel worker
 processes of the Catch3 runner are independent, but two tests of one process
 must not use it at the same time (`--in-process` runs them one after another).
+
+## Async testing
+
+`<Canonique/Catch3/Async.hpp>` provides deterministic async testing primitives
+built on `VirtualClock`, in `namespace Canonique::Catch3`, so futures,
+promises, continuations, and callbacks can be awaited with virtual time limits
+without sleeping in real time:
+
+```cpp
+using Canonique::Catch3::AsyncExecutor;
+using Canonique::Catch3::Await;
+using Canonique::Catch3::CallbackProbe;
+using Canonique::Catch3::MakeDelayedFuture;
+using Progmasoft::Catch3::VirtualClock;
+using namespace std::chrono_literals;
+
+VirtualClock::Scope time;
+auto future = MakeDelayedFuture(50ms, [] { return 21; })
+                  .Then([](int value) { return value * 2; });
+CHECK(Await(future, 100ms) == 42);
+
+AsyncExecutor executor;
+CallbackProbe<int> onEvent;
+executor.PostAfter(20ms, [&] { onEvent(7); });
+CATCH3_AWAIT_REQUIRE(onEvent, 50ms);
+CHECK(std::get<0>(onEvent.LastArgs()) == 7);
+```
+
+- **`AsyncPromise<T>` and `AsyncFuture<T>`** (including `<void>`):
+  virtual-clock-friendly future/promise pairs with `SetValue`, `SetException`,
+  `Cancel` (storing `AsyncCancelledError`), `IsReady`, `IsValue`, `IsError`,
+  `IsCancelled`, `Get`, `Then`, and `OnComplete`. Factory helpers include
+  `MakeReadyFuture`, `MakeFailedFuture`, and `MakeDelayedFuture`.
+- **Combinators:** `WhenAll(futures...)` (homogeneous vector and heterogeneous
+  variadic forms) resolves when every input future completes or fails on the
+  first error; `WhenAny(futures...)` resolves with the index and value of the
+  first future to settle.
+- **`CallbackProbe<Args...>`:** callable recorder capturing invocation count,
+  arguments, and `VirtualClock::now()` timestamps for each call (`CallCount`,
+  `WasCalled`, `Calls`, `Last`, `LastArgs`, `Reset`).
+- **`AsyncExecutor`:** schedules deferred tasks (`Post`, `PostAfter`,
+  `PostAsync`, `PostAfterAsync`) on `VirtualClock` and drives them via
+  `RunPending`, `RunFor`, `RunUntilIdle`, and `Pending`.
+- **Awaiting and timeout assertions:** `Await` (for `AsyncFuture`, `std::future`,
+  `std::shared_future`, and `CallbackProbe`), `AwaitUntil(predicate, ...)`,
+  `AwaitCalls(probe, count, ...)`, and `ExpectNeverReady(target, duration)`
+  step `VirtualClock` deterministically up to the virtual timeout (throwing
+  `AsyncTimeoutError` with virtual elapsed time and pending timer count on
+  timeout). `CATCH3_AWAIT_CHECK`, `CATCH3_AWAIT_REQUIRE`,
+  `CATCH3_AWAIT_TIMEOUT_CHECK`, and `CATCH3_AWAIT_TIMEOUT_REQUIRE` report
+  through Catch3's assertion path.
 
 ## Isolated filesystem
 

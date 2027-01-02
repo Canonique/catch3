@@ -1,4 +1,4 @@
-# Copyright (c) 2026 Canonique.
+# Copyright (c) 2026-2027 Canonique.
 # SPDX-License-Identifier: LGPL-3.0-or-later
 
 # New headers of Catch3; those from before it was Canonique's are in
@@ -6,6 +6,7 @@
 if get_option('install')
   install_headers('Catch3.hpp', subdir: 'Canonique')
   install_headers('Catch3/Approval.hpp', subdir: 'Canonique/Catch3')
+  install_headers('Catch3/Async.hpp', subdir: 'Canonique/Catch3')
   install_headers('Catch3/Benchmark.hpp', subdir: 'Canonique/Catch3')
   install_headers('Catch3/Benchmark/Affinity.hpp', subdir: 'Canonique/Catch3/Benchmark')
   install_headers('Catch3/Benchmark/AllocationHooks.hpp', subdir: 'Canonique/Catch3/Benchmark')

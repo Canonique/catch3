@@ -357,6 +357,7 @@ set(PROGMASOFT_LIBRARY_FILES
 set(CANONIQUE_FILES
   "${CATCH_DIR}/src/Canonique/Catch3.hpp"
   "${CATCH_DIR}/src/Canonique/Catch3/Approval.hpp"
+  "${CATCH_DIR}/src/Canonique/Catch3/Async.hpp"
   "${CATCH_DIR}/src/Canonique/Catch3/Benchmark.hpp"
   "${CATCH_DIR}/src/Canonique/Catch3/Benchmark/Affinity.hpp"
   "${CATCH_DIR}/src/Canonique/Catch3/Benchmark/AllocationHooks.hpp"
@@ -379,6 +380,7 @@ set(CANONIQUE_FILES
   "${CATCH_DIR}/src/Canonique/Catch3/IsolatedFilesystem.hpp"
   "${CATCH_DIR}/src/Canonique/Catch3/StructuredSnapshot.hpp"
   "${CATCH_DIR}/src/Canonique/Approval.cpp"
+  "${CATCH_DIR}/src/Canonique/Async.cpp"
   "${CATCH_DIR}/src/Canonique/BenchmarkAffinity.cpp"
   "${CATCH_DIR}/src/Canonique/BenchmarkAllocations.cpp"
   "${CATCH_DIR}/src/Canonique/BenchmarkBootstrap.cpp"
