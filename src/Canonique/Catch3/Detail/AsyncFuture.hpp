@@ -67,12 +67,12 @@ namespace Canonique::Catch3
         T
         Get() const
         {
-            if (state_ == nullptr)
+            if (state_ != nullptr)
             {
-                Detail::ThrowOrAbort(
-                    std::logic_error("AsyncFuture::Get: empty future"));
+                return state_->Consume();
             }
-            return state_->Consume();
+            Detail::ThrowOrAbort(
+                std::logic_error("AsyncFuture::Get: empty future"));
         }
 
         /// Returns the value if resolved with a value, otherwise
@@ -92,12 +92,13 @@ namespace Canonique::Catch3
         void
         OnComplete(std::function<void()> callback) const
         {
-            if (state_ == nullptr)
+            if (state_ != nullptr)
             {
-                Detail::ThrowOrAbort(
-                    std::logic_error("AsyncFuture::OnComplete: empty future"));
+                state_->OnComplete(std::move(callback));
+                return;
             }
-            state_->OnComplete(std::move(callback));
+            Detail::ThrowOrAbort(
+                std::logic_error("AsyncFuture::OnComplete: empty future"));
         }
 
         /// Chains a continuation `fn(T)` that runs once this future resolves
@@ -213,23 +214,25 @@ namespace Canonique::Catch3
         void
         Get() const
         {
-            if (state_ == nullptr)
+            if (state_ != nullptr)
             {
-                Detail::ThrowOrAbort(
-                    std::logic_error("AsyncFuture::Get: empty future"));
+                state_->Consume();
+                return;
             }
-            state_->Consume();
+            Detail::ThrowOrAbort(
+                std::logic_error("AsyncFuture::Get: empty future"));
         }
 
         void
         OnComplete(std::function<void()> callback) const
         {
-            if (state_ == nullptr)
+            if (state_ != nullptr)
             {
-                Detail::ThrowOrAbort(
-                    std::logic_error("AsyncFuture::OnComplete: empty future"));
+                state_->OnComplete(std::move(callback));
+                return;
             }
-            state_->OnComplete(std::move(callback));
+            Detail::ThrowOrAbort(
+                std::logic_error("AsyncFuture::OnComplete: empty future"));
         }
 
         template<typename Fn>
