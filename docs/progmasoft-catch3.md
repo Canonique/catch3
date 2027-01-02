@@ -408,7 +408,7 @@ and later. After installation,
 consumers can use:
 
 ```cmake
-find_package(Catch3 0.3 CONFIG REQUIRED)
+find_package(Catch3 0.9 CONFIG REQUIRED)
 target_link_libraries(MyTests PRIVATE Catch3::Catch3WithMain)
 ```
 

@@ -115,7 +115,7 @@ added from now on are not added to them, and Catch3 1.0.0 comes without them.
 For a CMake consumer of the installed library:
 
 ```cmake
-find_package(Catch3 0.3 CONFIG REQUIRED)
+find_package(Catch3 0.9 CONFIG REQUIRED)
 
 target_link_libraries(MyTests PRIVATE Catch3::Catch3WithMain)
 ```

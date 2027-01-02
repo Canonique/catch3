@@ -31,10 +31,11 @@ Catch3's CMake package is `Catch3`. It exports two targets:
 ## CMake targets
 
 Link `Catch3::Catch3WithMain` unless you provide a custom `main`. For an
-installed Catch3:
+installed Catch3, name the minor version that you have. Before 1.0.0 each may
+break the one before, so the package of 0.9 does not answer to `0.8`:
 
 ```cmake
-find_package(Catch3 0.3 CONFIG REQUIRED)
+find_package(Catch3 0.9 CONFIG REQUIRED)
 add_executable(tests test.cpp)
 target_link_libraries(tests PRIVATE Catch3::Catch3WithMain)
 
