@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Canonique.
+// Copyright (c) 2026-2027 Canonique.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #pragma once
 
@@ -331,7 +331,7 @@ namespace Canonique::Catch3
             catch (const std::exception &ex)
             {
                 threwOut = true;
-#    if defined(__cpp_rtti)
+#    if defined(__cpp_rtti) || defined(__GXX_RTTI) || defined(_CPPRTTI)
                 exceptionTypeOut = typeid(ex).name();
 #    else
                 exceptionTypeOut = "std::exception";

@@ -28,10 +28,8 @@ function(add_warnings_to_targets targets)
     foreach(target ${targets})
       # Force MSVC to consider everything as encoded in utf-8
       target_compile_options(${target} PRIVATE /utf-8)
-      # Enable Werror equivalent
-      if(CATCH3_ENABLE_WERROR)
-        target_compile_options(${target} PRIVATE /WX)
-      endif()
+      # Warnings are always errors in development builds
+      target_compile_options(${target} PRIVATE /WX)
 
       # MSVC is currently handled specially
       if(CMAKE_CXX_COMPILER_ID MATCHES "MSVC")
@@ -102,12 +100,10 @@ function(add_warnings_to_targets targets)
       add_cxx_flag_if_supported_to_targets(${warning} "${targets}")
     endforeach()
 
-    if(CATCH3_ENABLE_WERROR)
-      foreach(target ${targets})
-        # Enable Werror equivalent
-        target_compile_options(${target} PRIVATE -Werror)
-      endforeach()
-    endif()
+    # Warnings are always errors in development builds
+    foreach(target ${targets})
+      target_compile_options(${target} PRIVATE -Werror)
+    endforeach()
   endif()
 endfunction()
 
