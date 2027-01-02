@@ -30,11 +30,7 @@ build_dir_path = os.path.join(os.path.abspath(sys.argv[2]), 'CMakeConfigTests', 
 
 configure_and_build(catch2_source_path,
                     build_dir_path,
-                    [("CATCH_CONFIG_DISABLE", "ON"),
-                     # We need to turn off WERROR, because the compilers
-                     # can see that the various variables inside test cases
-                     # are set but unused.
-                     ("CATCH3_ENABLE_WERROR", "OFF")])
+                    [("CATCH_CONFIG_DISABLE", "ON")])
 
 stdout, _ = run_and_return_output(os.path.join(build_dir_path, 'tests'),
                                   'SelfTest',

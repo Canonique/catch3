@@ -22,7 +22,6 @@ cmake_dependent_option(CATCH3_BUILD_EXTRA_TESTS "Build extra tests" OFF "CATCH3_
 cmake_dependent_option(CATCH3_BUILD_FUZZERS "Build fuzzers" OFF "CATCH3_DEVELOPMENT_BUILD" OFF)
 cmake_dependent_option(CATCH3_BUILD_BENCHMARKS "Build the benchmarks" OFF "CATCH3_DEVELOPMENT_BUILD" OFF)
 cmake_dependent_option(CATCH3_ENABLE_COVERAGE "Generate coverage for codecov.io" OFF "CATCH3_DEVELOPMENT_BUILD" OFF)
-cmake_dependent_option(CATCH3_ENABLE_WERROR "Enables Werror during build" ON "CATCH3_DEVELOPMENT_BUILD" OFF)
 cmake_dependent_option(CATCH3_BUILD_SURROGATES "Enable generating and building surrogate TUs for the main headers" OFF "CATCH3_DEVELOPMENT_BUILD" OFF)
 cmake_dependent_option(CATCH3_ENABLE_CONFIGURE_TESTS "Enable CMake configuration tests. WARNING: VERY EXPENSIVE" OFF "CATCH3_DEVELOPMENT_BUILD" OFF)
 cmake_dependent_option(CATCH3_ENABLE_CMAKE_HELPER_TESTS "Enable CMake helper tests. WARNING: VERY EXPENSIVE" OFF "CATCH3_DEVELOPMENT_BUILD" OFF)
@@ -122,6 +121,19 @@ if(CATCH3_DEVELOPMENT_BUILD)
   # noreturn, but not marked as such. This made the warning useless for
   # our test files.
   add_cxx_flag_if_supported_to_targets("-Wno-missing-noreturn" "${CATCH_TEST_TARGETS}")
+  if(CATCH_CONFIG_DISABLE)
+    # Disabling test macros leaves test-only variables unreferenced; keep
+    # -Werror active while silencing expected unused-variable diagnostics on
+    # disabled test targets.
+    if(MSVC)
+      foreach(target ${CATCH_TEST_TARGETS})
+        target_compile_options(${target} PRIVATE /wd4100 /wd4101 /wd4189)
+      endforeach()
+    else()
+      add_cxx_flag_if_supported_to_targets("-Wno-unused" "${CATCH_TEST_TARGETS}")
+      add_cxx_flag_if_supported_to_targets("-Wno-unused-but-set-variable" "${CATCH_TEST_TARGETS}")
+    endif()
+  endif()
 endif()
 
 # Only perform the installation steps when Catch is not being used as

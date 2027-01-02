@@ -207,15 +207,13 @@ By default, Catch does not stringify some types from the standard library. This 
 
 > Introduced in Catch2 2.4.0.
 
-By default, Catch2 uses exceptions to signal errors and to abort tests
-when an assertion from the `REQUIRE` family of assertions fails. We also
-provide an experimental support for disabling exceptions. Catch2 should
-automatically detect when it is compiled with exceptions disabled, but
-it can be forced to compile without exceptions by defining
+Catch3 automatically detects whether C++ exceptions and RTTI are enabled
+from the compiler flags used to build the translation unit (for example
+`-fno-exceptions` / `/EHs-c-` and `-fno-rtti` / `/GR-`). There is no manual
+exception or RTTI toggle option (`CATCH_CONFIG_DISABLE_EXCEPTIONS` has been
+removed).
 
-    CATCH_CONFIG_DISABLE_EXCEPTIONS
-
-Note that when using Catch2 without exceptions, there are 2 major
+Note that when compiling Catch3 without exceptions, there are 2 major
 limitations:
 
 1) If there is an error that would normally be signalled by an exception,

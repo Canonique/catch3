@@ -288,11 +288,12 @@ built. Defaults to `OFF`.
 built. Defaults to `OFF`.
 * `CATCH3_BUILD_FUZZERS` -- When `ON`, Catch3's fuzzing entry points will
 be built. Defaults to `OFF`.
-* `CATCH3_ENABLE_WERROR` -- When `ON`, adds `-Werror` or equivalent flag
-to the compilation. Defaults to `ON`.
 * `CATCH3_BUILD_SURROGATES` -- When `ON`, each header of the engine will be
 compiled separately to ensure that they are self-sufficient.
 Defaults to `OFF`.
+
+Warnings are always treated as errors (`-Werror` / `/WX`) whenever
+`CATCH3_DEVELOPMENT_BUILD` is `ON`.
 
 
 ## `CATCH_CONFIG_*` customization options in CMake
