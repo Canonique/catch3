@@ -321,6 +321,7 @@ runner_sources = files(
 # Property testing and snapshots.
 property_sources = files(
   '../../Canonique/Approval.cpp',
+  '../../Canonique/Async.cpp',
   '../../Canonique/BenchmarkAffinity.cpp',
   '../../Canonique/BenchmarkAllocations.cpp',
   '../../Canonique/BenchmarkBootstrap.cpp',

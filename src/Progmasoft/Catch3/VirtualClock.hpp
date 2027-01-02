@@ -1,13 +1,17 @@
 // Copyright (c) 2026 Progmasoft.
+// Copyright (c) 2027 Canonique.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #pragma once
 
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -44,7 +48,8 @@ namespace Progmasoft::Catch3
         using TimerId = std::uint64_t;
 
         /// The current virtual time.
-        [[nodiscard]] static time_point now() noexcept
+        [[nodiscard]] static time_point
+        now() noexcept
         {
             std::scoped_lock<std::mutex> lock(State().Mutex);
             return State().Now;
@@ -52,11 +57,13 @@ namespace Progmasoft::Catch3
 
         /// Moves the clock forward by `step`, running the timers it passes.
         /// A negative step is refused: the clock is steady.
-        static void Advance(duration step)
+        static void
+        Advance(duration step)
         {
             if (step < duration::zero())
             {
-                throw std::invalid_argument("VirtualClock::Advance: the clock does not go back");
+                ThrowOrAbort(std::invalid_argument(
+                    "VirtualClock::Advance: the clock does not go back"));
             }
 
             AdvanceTo(now() + step);
@@ -64,7 +71,8 @@ namespace Progmasoft::Catch3
 
         /// Moves the clock forward to `target`, running the timers due by
         /// then. A target in the past is refused.
-        static void AdvanceTo(time_point target)
+        static void
+        AdvanceTo(time_point target)
         {
             for (;;)
             {
@@ -74,11 +82,14 @@ namespace Progmasoft::Catch3
                     auto &state = State();
                     if (target < state.Now)
                     {
-                        throw std::invalid_argument("VirtualClock::AdvanceTo: the target is in the past");
+                        ThrowOrAbort(std::invalid_argument(
+                            "VirtualClock::AdvanceTo: the target is in the "
+                            "past"));
                     }
 
                     const auto first = state.Timers.begin();
-                    if (first == state.Timers.end() || first->first.first > target)
+                    if (first == state.Timers.end()
+                        || first->first.first > target)
                     {
                         state.Now = target;
                         return;
@@ -96,23 +107,27 @@ namespace Progmasoft::Catch3
 
         /// Runs `action` once the clock has advanced by `delay` from now; a
         /// zero delay runs it at the next Advance, even Advance(0).
-        static TimerId After(duration delay, std::function<void()> action)
+        static TimerId
+        After(duration delay, std::function<void()> action)
         {
             if (delay < duration::zero())
             {
-                throw std::invalid_argument("VirtualClock::After: the delay is negative");
+                ThrowOrAbort(std::invalid_argument(
+                    "VirtualClock::After: the delay is negative"));
             }
 
             std::scoped_lock<std::mutex> lock(State().Mutex);
             auto &state = State();
             const auto id = ++state.LastId;
-            state.Timers.emplace(std::make_pair(state.Now + delay, id), std::move(action));
+            state.Timers.emplace(std::make_pair(state.Now + delay, id),
+                                 std::move(action));
             return id;
         }
 
         /// Cancels a timer that has not run; false when it has run, was
         /// cancelled or never existed.
-        static bool Cancel(TimerId id)
+        static bool
+        Cancel(TimerId id)
         {
             std::scoped_lock<std::mutex> lock(State().Mutex);
             auto &timers = State().Timers;
@@ -129,16 +144,87 @@ namespace Progmasoft::Catch3
         }
 
         /// How many timers wait to run.
-        [[nodiscard]] static std::size_t Pending()
+        [[nodiscard]] static std::size_t
+        Pending()
         {
             std::scoped_lock<std::mutex> lock(State().Mutex);
             return State().Timers.size();
         }
 
+        /// The due time of the earliest pending timer, if any.
+        [[nodiscard]] static std::optional<time_point>
+        NextTimerTime()
+        {
+            std::scoped_lock<std::mutex> lock(State().Mutex);
+            const auto &timers = State().Timers;
+            if (timers.empty())
+            {
+                return std::nullopt;
+            }
+
+            return timers.begin()->first.first;
+        }
+
+        /// Advances to and runs the single earliest pending timer, returning
+        /// true if one ran or false if no timer was pending.
+        static bool
+        AdvanceNext()
+        {
+            std::function<void()> due;
+            {
+                std::scoped_lock<std::mutex> lock(State().Mutex);
+                auto &state = State();
+                const auto first = state.Timers.begin();
+                if (first == state.Timers.end())
+                {
+                    return false;
+                }
+
+                state.Now = first->first.first;
+                due = std::move(first->second);
+                state.Timers.erase(first);
+            }
+
+            due();
+            return true;
+        }
+
+        /// Advances to and runs the single earliest pending timer if its due
+        /// time is at or before `limit`. Returns true if a timer ran.
+        static bool
+        AdvanceNextBefore(time_point limit)
+        {
+            std::function<void()> due;
+            {
+                std::scoped_lock<std::mutex> lock(State().Mutex);
+                auto &state = State();
+                if (limit < state.Now)
+                {
+                    ThrowOrAbort(std::invalid_argument(
+                        "VirtualClock::AdvanceNextBefore: the limit is in the "
+                        "past"));
+                }
+
+                const auto first = state.Timers.begin();
+                if (first == state.Timers.end() || first->first.first > limit)
+                {
+                    return false;
+                }
+
+                state.Now = first->first.first;
+                due = std::move(first->second);
+                state.Timers.erase(first);
+            }
+
+            due();
+            return true;
+        }
+
         /// Advances from timer to timer until none is left, and returns how
         /// many ran. Timers that keep setting new ones would never end, so
         /// more than `limit` of them is an error.
-        static std::size_t RunUntilIdle(std::size_t limit = 100000)
+        static std::size_t
+        RunUntilIdle(std::size_t limit = 100000)
         {
             std::size_t ran = 0;
             for (;;)
@@ -157,8 +243,10 @@ namespace Progmasoft::Catch3
 
                 if (++ran > limit)
                 {
-                    throw std::runtime_error("VirtualClock::RunUntilIdle: more than " +
-                                             std::to_string(limit) + " timers ran; one keeps setting another");
+                    ThrowOrAbort(std::runtime_error(
+                        "VirtualClock::RunUntilIdle: more than "
+                        + std::to_string(limit)
+                        + " timers ran; one keeps setting another"));
                 }
 
                 AdvanceToOne(next);
@@ -167,10 +255,15 @@ namespace Progmasoft::Catch3
 
         /// A stand-in for std::this_thread::sleep_for in code under test: it
         /// advances the clock instead of waiting.
-        static void SleepFor(duration span) { Advance(span); }
+        static void
+        SleepFor(duration span)
+        {
+            Advance(span);
+        }
 
         /// Sets the clock back to zero and drops every timer.
-        static void Reset()
+        static void
+        Reset()
         {
             std::scoped_lock<std::mutex> lock(State().Mutex);
             State().Now = time_point{};
@@ -182,32 +275,55 @@ namespace Progmasoft::Catch3
         class Scope
         {
         public:
-            Scope() { Reset(); }
-            ~Scope() { Reset(); }
+            Scope()
+            {
+                Reset();
+            }
+            ~Scope()
+            {
+                Reset();
+            }
             Scope(const Scope &) = delete;
-            Scope &operator=(const Scope &) = delete;
+            Scope &
+            operator=(const Scope &) = delete;
         };
 
     private:
+        template<typename Exception>
+        [[noreturn]] static void
+        ThrowOrAbort(const Exception &exception)
+        {
+#if defined(__cpp_exceptions) || defined(__EXCEPTIONS) || defined(_CPPUNWIND)
+            throw exception;
+#else
+            std::fputs(exception.what(), stderr);
+            std::fputc('\n', stderr);
+            std::abort();
+#endif
+        }
+
         struct Shared
         {
             std::mutex Mutex;
             time_point Now;
             TimerId LastId = 0;
             // Ordered by time, then by the order they were set.
-            std::map<std::pair<time_point, TimerId>, std::function<void()>> Timers;
+            std::map<std::pair<time_point, TimerId>, std::function<void()>>
+                Timers;
         };
 
         // Never destroyed: a timer may still read the clock while static
         // objects of the program are destroyed.
-        static Shared &State()
+        static Shared &
+        State()
         {
             static Shared *const state = new Shared();
             return *state;
         }
 
         // Runs the first timer, due at `next`, and nothing after it.
-        static void AdvanceToOne(time_point next)
+        static void
+        AdvanceToOne(time_point next)
         {
             std::function<void()> due;
             {

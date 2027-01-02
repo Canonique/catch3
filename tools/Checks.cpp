@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Progmasoft.
+// Copyright (c) 2027 Canonique.
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 #include <algorithm>
@@ -28,11 +29,16 @@ namespace Progmasoft::Catch3::Tools
 
         // The copyright lines of Progmasoft's and Canonique's files; their
         // license line follows them.
-        constexpr std::array<std::string_view, 4> kProgmasoftCopyrights{
+        constexpr std::array<std::string_view, 7> kProgmasoftCopyrights{
             "// Copyright (c) 2026 Progmasoft.\n",
             "// Copyright (c) 2026 Canonique.\n",
+            "// Copyright (c) 2026-2027 Canonique.\n",
             "// Copyright (c) 2027 Canonique.\n",
             "// SPDX-FileCopyrightText: 2026 Canonique "
+            "<contact@canonique.co>\n",
+            "// SPDX-FileCopyrightText: 2026-2027 Canonique "
+            "<contact@canonique.co>\n",
+            "// SPDX-FileCopyrightText: 2027 Canonique "
             "<contact@canonique.co>\n",
         };
         constexpr std::string_view kProgmasoftLicense
