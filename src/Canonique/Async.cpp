@@ -38,29 +38,29 @@ namespace Canonique::Catch3
         std::string
         FormatVirtualDuration(AsyncClock::duration span)
         {
-            const auto ns
+            const auto nanoseconds
                 = std::chrono::duration_cast<std::chrono::nanoseconds>(span)
                       .count();
             std::ostringstream out;
-            if (ns == 0)
+            if (nanoseconds == 0)
             {
                 return "0ns";
             }
-            if (ns % 1000000000LL == 0)
+            if (nanoseconds % 1000000000LL == 0)
             {
-                out << (ns / 1000000000LL) << "s";
+                out << (nanoseconds / 1000000000LL) << "s";
             }
-            else if (ns % 1000000LL == 0)
+            else if (nanoseconds % 1000000LL == 0)
             {
-                out << (ns / 1000000LL) << "ms";
+                out << (nanoseconds / 1000000LL) << "ms";
             }
-            else if (ns % 1000LL == 0)
+            else if (nanoseconds % 1000LL == 0)
             {
-                out << (ns / 1000LL) << "us";
+                out << (nanoseconds / 1000LL) << "us";
             }
             else
             {
-                out << ns << "ns";
+                out << nanoseconds << "nanoseconds";
             }
             return out.str();
         }
@@ -86,31 +86,31 @@ namespace Canonique::Catch3
         void
         ValidateWaitOptions(const AsyncWaitOptions &options)
         {
-            if (options.Timeout < AsyncClock::duration::zero())
+            if (options.timeout < AsyncClock::duration::zero())
             {
                 Detail::ThrowOrAbort(std::invalid_argument(
-                    "AsyncWaitOptions::Timeout must not be negative"));
+                    "AsyncWaitOptions::timeout must not be negative"));
             }
-            if (options.Step.has_value()
-                && *options.Step <= AsyncClock::duration::zero())
+            if (options.step.has_value()
+                && *options.step <= AsyncClock::duration::zero())
             {
                 Detail::ThrowOrAbort(std::invalid_argument(
-                    "AsyncWaitOptions::Step must be positive"));
+                    "AsyncWaitOptions::step must be positive"));
             }
-            if (options.MaxSteps == 0)
+            if (options.maxSteps == 0)
             {
                 Detail::ThrowOrAbort(std::invalid_argument(
-                    "AsyncWaitOptions::MaxSteps must be positive"));
+                    "AsyncWaitOptions::maxSteps must be positive"));
             }
-            if (options.RealTimeout < std::chrono::milliseconds::zero())
+            if (options.realTimeout < std::chrono::milliseconds::zero())
             {
                 Detail::ThrowOrAbort(std::invalid_argument(
-                    "AsyncWaitOptions::RealTimeout must not be negative"));
+                    "AsyncWaitOptions::realTimeout must not be negative"));
             }
-            if (options.RealPollInterval <= std::chrono::microseconds::zero())
+            if (options.realPollInterval <= std::chrono::microseconds::zero())
             {
                 Detail::ThrowOrAbort(std::invalid_argument(
-                    "AsyncWaitOptions::RealPollInterval must be positive"));
+                    "AsyncWaitOptions::realPollInterval must be positive"));
             }
         }
 
@@ -121,7 +121,7 @@ namespace Canonique::Catch3
         {
             ValidateWaitOptions(options);
             const auto start = AsyncClock::now();
-            const auto deadline = start + options.Timeout;
+            const auto deadline = start + options.timeout;
 
             if (isReady())
             {
@@ -137,36 +137,36 @@ namespace Canonique::Catch3
                 }
 
                 const auto now = AsyncClock::now();
-                if (options.Step.has_value())
+                if (options.step.has_value())
                 {
                     if (now >= deadline)
                     {
                         break;
                     }
-                    if (++steps > options.MaxSteps)
+                    if (++steps > options.maxSteps)
                     {
                         Detail::ThrowOrAbort(AsyncTimeoutError(
                             AsyncClock::now() - start,
-                            options.Timeout,
+                            options.timeout,
                             AsyncClock::Pending(),
-                            "exceeded MaxSteps ("
-                                + std::to_string(options.MaxSteps) + ")"));
+                            "exceeded maxSteps ("
+                                + std::to_string(options.maxSteps) + ")"));
                     }
-                    const auto next = std::min(deadline, now + *options.Step);
+                    const auto next = std::min(deadline, now + *options.step);
                     AsyncClock::AdvanceTo(next);
                     continue;
                 }
 
                 if (AsyncClock::AdvanceNextBefore(deadline))
                 {
-                    if (++steps > options.MaxSteps)
+                    if (++steps > options.maxSteps)
                     {
                         Detail::ThrowOrAbort(AsyncTimeoutError(
                             AsyncClock::now() - start,
-                            options.Timeout,
+                            options.timeout,
                             AsyncClock::Pending(),
-                            "exceeded MaxSteps ("
-                                + std::to_string(options.MaxSteps)
+                            "exceeded maxSteps ("
+                                + std::to_string(options.maxSteps)
                                 + "); a timer keeps rescheduling"));
                     }
                     continue;
@@ -184,10 +184,10 @@ namespace Canonique::Catch3
             }
 
             if (allowRealWait
-                && options.RealTimeout > std::chrono::milliseconds::zero())
+                && options.realTimeout > std::chrono::milliseconds::zero())
             {
                 const auto realStart = std::chrono::steady_clock::now();
-                const auto realDeadline = realStart + options.RealTimeout;
+                const auto realDeadline = realStart + options.realTimeout;
                 while (std::chrono::steady_clock::now() < realDeadline)
                 {
                     if (isReady())
@@ -202,7 +202,7 @@ namespace Canonique::Catch3
                         }
                         continue;
                     }
-                    std::this_thread::sleep_for(options.RealPollInterval);
+                    std::this_thread::sleep_for(options.realPollInterval);
                 }
                 if (isReady())
                 {
@@ -211,7 +211,7 @@ namespace Canonique::Catch3
             }
 
             Detail::ThrowOrAbort(AsyncTimeoutError(AsyncClock::now() - start,
-                                                   options.Timeout,
+                                                   options.timeout,
                                                    AsyncClock::Pending()));
         }
 

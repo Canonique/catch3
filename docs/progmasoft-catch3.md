@@ -308,21 +308,21 @@ AsyncExecutor executor;
 CallbackProbe<int> onEvent;
 executor.PostAfter(20ms, [&] { onEvent(7); });
 CATCH3_AWAIT_REQUIRE(onEvent, 50ms);
-CHECK(std::get<0>(onEvent.LastArgs()) == 7);
+CHECK(onEvent.LastCall()->Arg<0>() == 7);
 ```
 
 - **`AsyncPromise<T>` and `AsyncFuture<T>`** (including `<void>`):
-  virtual-clock-friendly future/promise pairs with `SetValue`, `SetException`,
-  `Cancel` (storing `AsyncCancelledError`), `IsReady`, `IsValue`, `IsError`,
-  `IsCancelled`, `Get`, `Then`, and `OnComplete`. Factory helpers include
-  `MakeReadyFuture`, `MakeFailedFuture`, and `MakeDelayedFuture`.
-- **Combinators:** `WhenAll(futures...)` (homogeneous vector and heterogeneous
-  variadic forms) resolves when every input future completes or fails on the
-  first error; `WhenAny(futures...)` resolves with the index and value of the
-  first future to settle.
+  virtual-clock-friendly future/promise pairs with `Future`, `SetValue`,
+  `SetException`, `Cancel` (storing `AsyncCancelledError`), `IsReady`,
+  `HasValue`, `HasException`, `IsCancelled`, `Get`, `Then`, and `OnComplete`.
+  Factory helpers include `MakeReadyFuture`, `MakeFailedFuture`, and
+  `MakeDelayedFuture`.
+- **Combinators:** `WhenAll(futures...)` resolves when every input future
+  completes or fails on the first error; `WhenAny(futures...)` resolves with
+  the index and value of the first future to settle.
 - **`CallbackProbe<Args...>`:** callable recorder capturing invocation count,
   arguments, and `VirtualClock::now()` timestamps for each call (`CallCount`,
-  `WasCalled`, `Calls`, `Last`, `LastArgs`, `Reset`).
+  `WasCalled`, `Calls`, `LastCall`, `Reset`).
 - **`AsyncExecutor`:** schedules deferred tasks (`Post`, `PostAfter`,
   `PostAsync`, `PostAfterAsync`) on `VirtualClock` and drives them via
   `RunPending`, `RunFor`, `RunUntilIdle`, and `Pending`.

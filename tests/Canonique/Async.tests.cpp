@@ -81,7 +81,7 @@ namespace
         SECTION("value resolution and TryGet")
         {
             AsyncPromise<int> promise;
-            auto future = promise.GetFuture();
+            auto future = promise.Future();
 
             CHECK(future.Valid());
             CHECK_FALSE(future.IsReady());
@@ -113,7 +113,7 @@ namespace
         SECTION("void promise and future")
         {
             AsyncPromise<void> promise;
-            auto future = promise.GetFuture();
+            auto future = promise.Future();
             CHECK(future.Valid());
             CHECK_FALSE(future.IsReady());
 
@@ -138,7 +138,7 @@ namespace
         SECTION("cancellation")
         {
             AsyncPromise<std::string> promise;
-            auto future = promise.GetFuture();
+            auto future = promise.Future();
             CHECK(promise.Cancel());
             CHECK(future.IsReady());
             CHECK(future.IsCancelled());
@@ -181,7 +181,7 @@ namespace
         CHECK_THROWS_WITH(Await(failing, 10ms), "stage failed");
 
         AsyncPromise<int> cancelledPromise;
-        auto cancelledChain = cancelledPromise.GetFuture().Then([](int x) {
+        auto cancelledChain = cancelledPromise.Future().Then([](int x) {
             return x + 1;
         });
         cancelledPromise.Cancel();
@@ -285,13 +285,13 @@ namespace
         });
 
         const auto first = Await(probe, 50ms);
-        CHECK(first.Timestamp == AsyncClock::time_point{} + 10ms);
+        CHECK(first.timestamp == AsyncClock::time_point{} + 10ms);
         CHECK(first.Arg<0>() == 1);
         CHECK(first.Arg<1>() == "first");
 
         const auto both = AwaitCalls(probe, 2, 50ms);
         REQUIRE(both.size() == 2);
-        CHECK(both[1].Timestamp == AsyncClock::time_point{} + 25ms);
+        CHECK(both[1].timestamp == AsyncClock::time_point{} + 25ms);
         CHECK(both[1].Arg<0>() == 2);
         CHECK(both[1].Arg<1>() == "second");
 
@@ -301,7 +301,7 @@ namespace
         CallbackProbe<> signal;
         AsyncClock::After(5ms, signal.Handler());
         const auto hit = Await(signal, 20ms);
-        CHECK(hit.Timestamp == AsyncClock::time_point{} + 30ms);
+        CHECK(hit.timestamp == AsyncClock::time_point{} + 30ms);
     }
 
     TEST_CASE("AsyncExecutor posts, cancels, and drains virtual tasks",
@@ -365,8 +365,8 @@ namespace
             });
 
             AsyncWaitOptions options;
-            options.Timeout = 10ms;
-            options.RealTimeout = 2s;
+            options.timeout = 10ms;
+            options.realTimeout = 2s;
             CHECK(Await(shared, options) == "from-thread");
             worker.join();
         }
@@ -379,8 +379,8 @@ namespace
             });
 
             AsyncWaitOptions stepped;
-            stepped.Timeout = 100ms;
-            stepped.Step = 10ms;
+            stepped.timeout = 100ms;
+            stepped.step = 10ms;
             const auto elapsed = AwaitUntil(
                 [&] {
                     return ticks == 1;
@@ -417,8 +417,8 @@ namespace
             AsyncClock::After(0ns, loop);
 
             AsyncWaitOptions options;
-            options.Timeout = 10ms;
-            options.MaxSteps = 25;
+            options.timeout = 10ms;
+            options.maxSteps = 25;
             CHECK_THROWS_AS(AwaitUntil(
                                 [] {
                                     return false;
@@ -481,7 +481,7 @@ namespace
         AsyncClock::Scope scope;
 
         AsyncWaitOptions negTimeout;
-        negTimeout.Timeout = -1ms;
+        negTimeout.timeout = -1ms;
         CHECK_THROWS_AS(AwaitUntil(
                             [] {
                                 return false;
@@ -490,7 +490,7 @@ namespace
                         std::invalid_argument);
 
         AsyncWaitOptions badStep;
-        badStep.Step = 0ms;
+        badStep.step = 0ms;
         CHECK_THROWS_AS(AwaitUntil(
                             [] {
                                 return false;
@@ -499,7 +499,7 @@ namespace
                         std::invalid_argument);
 
         AsyncWaitOptions zeroSteps;
-        zeroSteps.MaxSteps = 0;
+        zeroSteps.maxSteps = 0;
         CHECK_THROWS_AS(AwaitUntil(
                             [] {
                                 return false;
@@ -508,7 +508,7 @@ namespace
                         std::invalid_argument);
 
         AsyncWaitOptions negReal;
-        negReal.RealTimeout = -5ms;
+        negReal.realTimeout = -5ms;
         CHECK_THROWS_AS(AwaitUntil(
                             [] {
                                 return false;
@@ -517,7 +517,7 @@ namespace
                         std::invalid_argument);
 
         AsyncWaitOptions badPoll;
-        badPoll.RealPollInterval = 0us;
+        badPoll.realPollInterval = 0us;
         CHECK_THROWS_AS(AwaitUntil(
                             [] {
                                 return false;
